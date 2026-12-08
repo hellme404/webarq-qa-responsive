@@ -16,7 +16,7 @@ import {
   COND_ICON,
 } from './conditions.js';
 import { chromeSpec, chromeNodes } from './chrome.js';
-import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, onLighthouseMessage, renderAuditTexts } from './audit.js';
+import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, onLighthouseMessage, onSecurityMessage, onLinksMessage, renderAuditTexts } from './audit.js';
 import { INSPECT_ICON, initInspect, attachInspect, renderInspectTexts, toggleInspect, onInspectMessage, refreshInspect, layoutInspect, isInspecting } from './inspect.js';
 
 const ICONS = {
@@ -376,6 +376,8 @@ class Pane {
     ws.binaryType = 'blob';
     // A Lighthouse run belongs to the old connection's session, which the server cancelled.
     if (this.lighthouse?.status === 'queued' || this.lighthouse?.status === 'running') onLighthouseMessage(this, { status: 'cancelled' });
+    if (this.links?.status === 'collecting' || this.links?.status === 'running') onLinksMessage(this, { status: 'cancelled' });
+    if (this.security?.loading) onSecurityMessage(this, { url: this.security.url, error: 'network' });
     this.ws = ws;
     this.setStatus('loading', 'overlay.preparing');
 
@@ -559,6 +561,12 @@ class Pane {
         break;
       case 'lighthouse':
         onLighthouseMessage(this, msg);
+        break;
+      case 'security':
+        onSecurityMessage(this, msg);
+        break;
+      case 'links':
+        onLinksMessage(this, msg);
         break;
       default:
         onPaneMessage(this, msg);

@@ -5,6 +5,9 @@ import { sanitizeConditions, contextOptions, applyConditions, scrollReporter, ap
 import { inspectAt, collectBreakpoints, sanitizeInspect } from './inspect.js';
 import { auditPage, highlightElement } from './audit.js';
 import { requestLighthouse } from './lighthouse.js';
+import { createProbe } from './probe.js';
+import { checkSecurity } from './security.js';
+import { collectLinksInPage, createLinkChecker, checkCollectedLinks, MAX_LINKS_PER_PAGE } from './links.js';
 
 const ENGINES = { chromium, firefox, webkit };
 // Firefox/WebKit have no CDP screencast, so they are captured by screenshots. The rate adapts:
@@ -950,6 +953,14 @@ export class Session {
           return Promise.resolve();
         }
         return this.startLighthouse(msg);
+      case 'security':
+        return this.startSecurity();
+      case 'links':
+        if (msg.cancel) {
+          this.linkJob?.abort();
+          return Promise.resolve();
+        }
+        return this.startLinks();
       case 'highlight':
         return this.enqueue(async () => {
           if (!this.page || typeof msg.selector !== 'string') return;
@@ -1062,9 +1073,70 @@ export class Session {
     job.handle = requestLighthouse(job);
   }
 
+  /** What the server-side checks send along with each request: this device's identity and the tester's logins. */
+  async requestIdentity() {
+    return {
+      userAgent: this.identity?.userAgent,
+      cookies: (await this.context?.cookies().catch(() => [])) || [],
+      authList: this.authList || [],
+      locale: this.conditions?.locale,
+    };
+  }
+
+  /** Security headers of the page this device shows (outside the input queue: a slow site does not freeze the device). */
+  async startSecurity() {
+    const url = this.page?.url() || '';
+    if (!/^https?:/i.test(url)) {
+      this.io.sendJson({ t: 'security', url, error: 'no_page' });
+      return;
+    }
+    try {
+      const result = await checkSecurity(createProbe(await this.requestIdentity()), url);
+      if (!this.disposed) this.io.sendJson({ t: 'security', ...result });
+    } catch (err) {
+      if (!this.disposed) this.io.sendJson({ t: 'security', url, error: 'network', detail: String(err?.message || err).split('\n')[0].slice(0, 200) });
+    }
+  }
+
+  /** Every link and resource on the page as this device rendered it, checked from the server. */
+  async startLinks() {
+    const url = this.page?.url() || '';
+    if (!/^https?:/i.test(url)) {
+      this.io.sendJson({ t: 'links', status: 'error', code: 'no_page' });
+      return;
+    }
+    this.linkJob?.abort();
+    const job = new AbortController();
+    this.linkJob = job;
+    const send = (m) => this.linkJob === job && !this.disposed && this.io.sendJson({ t: 'links', url, ...m });
+    try {
+      const collected = await this.enqueue(() => this.page.evaluate(collectLinksInPage, { max: MAX_LINKS_PER_PAGE }));
+      if (job.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+      const checker = createLinkChecker({ ...(await this.requestIdentity()), signal: job.signal });
+      send({ status: 'running', done: 0, total: collected.links.length });
+      let last = 0;
+      const result = await checkCollectedLinks({
+        collected,
+        checker,
+        onProgress: (done, total) => {
+          if (Date.now() - last < 400 && done < total) return;
+          last = Date.now();
+          send({ status: 'running', done, total });
+        },
+      });
+      send({ status: 'done', result });
+    } catch (err) {
+      if (job.signal.aborted) send({ status: 'cancelled' });
+      else send({ status: 'error', error: String(err?.message || err).split('\n')[0].slice(0, 300) });
+    } finally {
+      if (this.linkJob === job) this.linkJob = null;
+    }
+  }
+
   async dispose() {
     this.disposed = true;
     this.lighthouseJob?.handle?.cancel();
+    this.linkJob?.abort();
     clearInterval(this.idleTimer);
     for (const [engine, focus] of engineFocus) if (focus.session === this) engineFocus.delete(engine);
     await this.stop();

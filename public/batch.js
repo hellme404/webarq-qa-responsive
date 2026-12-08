@@ -6,6 +6,7 @@ import { t, addStrings } from './i18n.js';
 import { $, el, toast, openModal } from './dom.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
 import { loadDefaults, conditionsLabel } from './conditions.js';
+import { securityChecks, securityHead, securityCounts, netError, linkRow, anchorRows } from './checks.js';
 
 export const BATCH_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>';
@@ -45,6 +46,29 @@ addStrings({
     'batch.conditions': 'Visitor: {label}',
     'batch.conditionsTitle': 'Default visitor conditions. Change them on a device (sliders icon), then “Apply to all devices”. Network and CPU throttling are not used for batches.',
     'batch.waitNone': 'none',
+    'batch.checkSecurity': 'Check security headers',
+    'batch.checkLinks': 'Check links (broken, redirects, staging addresses)',
+    'batch.checksTitle': 'Once per page, on the first device. Links are checked from the server, at most 2 requests at a time per site.',
+    'bchk.linksRunning': 'Checking links… {done} / {total}',
+    'bchk.wait': 'checking…',
+    'bchk.sec': ({ f, w }) => `Security: ${f} problem${f === 1 ? '' : 's'} · ${w} to check`,
+    'bchk.anchors': '#anchors with no target',
+    'bchk.secOk': 'Security OK',
+    'bchk.secErr': 'Security: {error}',
+    'bchk.links': 'Links: {f} broken · {w} to check',
+    'bchk.linksOk': 'Links OK',
+    'bchk.linksProgress': 'Links {done} / {total}',
+    'bchk.linksErr': 'Links: {error}',
+    'bchk.linksBox': 'Links: {total} URLs checked · {fail} broken · {warn} to check',
+    'bchk.secBox': ({ f, w, n }) => `Security headers: ${f} page${f === 1 ? '' : 's'} with problems · ${w} to check · ${n} checked`,
+    'bchk.viewLinks': 'Problem links',
+    'bchk.viewSec': 'Details',
+    'bchk.page': 'Page',
+    'bchk.allPages': 'All pages',
+    'bchk.onPages': ({ n, list }) => `on ${n} page${n === 1 ? '' : 's'}: ${list}`,
+    'bchk.noProblems': 'No problem links found.',
+    'bchk.moreProblems': 'Only the first 500 are listed here; the CSV has every link.',
+    'bchk.notDone': 'not checked',
     'batch.total': ({ u, d, n }) => `${u} URL${u === 1 ? '' : 's'} × ${d} device${d === 1 ? '' : 's'} = ${n} screenshot${n === 1 ? '' : 's'}`,
     'batch.tooMany': 'Too many screenshots (max {max}). Pick fewer pages or devices.',
     'batch.start': 'Start',
@@ -137,6 +161,29 @@ addStrings({
     'batch.conditions': 'Pengunjung: {label}',
     'batch.conditionsTitle': 'Kondisi pengunjung default. Ubah di salah satu perangkat (ikon slider), lalu “Terapkan ke semua perangkat”. Pembatasan jaringan dan CPU tidak dipakai untuk batch.',
     'batch.waitNone': 'tidak',
+    'batch.checkSecurity': 'Cek security header',
+    'batch.checkLinks': 'Cek link (rusak, redirect, alamat staging)',
+    'batch.checksTitle': 'Sekali per halaman, di perangkat pertama. Link dicek dari server, maksimal 2 request sekaligus per situs.',
+    'bchk.linksRunning': 'Mengecek link… {done} / {total}',
+    'bchk.wait': 'mengecek…',
+    'bchk.sec': 'Security: {f} masalah · {w} cek',
+    'bchk.anchors': '#anchor tanpa target',
+    'bchk.secOk': 'Security OK',
+    'bchk.secErr': 'Security: {error}',
+    'bchk.links': 'Link: {f} rusak · {w} cek',
+    'bchk.linksOk': 'Link OK',
+    'bchk.linksProgress': 'Link {done} / {total}',
+    'bchk.linksErr': 'Link: {error}',
+    'bchk.linksBox': 'Link: {total} URL dicek · {fail} rusak · {warn} perlu dicek',
+    'bchk.secBox': 'Security header: {f} halaman bermasalah · {w} perlu dicek · {n} dicek',
+    'bchk.viewLinks': 'Link bermasalah',
+    'bchk.viewSec': 'Detail',
+    'bchk.page': 'Halaman',
+    'bchk.allPages': 'Semua halaman',
+    'bchk.onPages': ({ n, list }) => `di ${n} halaman: ${list}`,
+    'bchk.noProblems': 'Tidak ada link bermasalah.',
+    'bchk.moreProblems': 'Hanya 500 pertama yang ditampilkan di sini; CSV berisi semua link.',
+    'bchk.notDone': 'belum dicek',
     'batch.total': ({ u, d, n }) => `${u} URL × ${d} perangkat = ${n} screenshot`,
     'batch.tooMany': 'Terlalu banyak screenshot (maks {max}). Kurangi halaman atau perangkat.',
     'batch.start': 'Mulai',
@@ -210,7 +257,7 @@ let modal = null;
 let current = null; // latest summary from the server
 let pollTimer = null;
 // The setup form survives closing the window and switching language.
-const form = { urls: '', sitemap: '', selected: null, fullPage: true, autoScroll: true, waitMs: 0, compare: 'off', compareOrigin: '', compareBatch: '' };
+const form = { urls: '', sitemap: '', selected: null, fullPage: true, autoScroll: true, waitMs: 0, compare: 'off', compareOrigin: '', compareBatch: '', checkSecurity: false, checkLinks: false };
 let earlier = []; // finished batches on the server (before / after)
 
 export function initBatch(context) {
@@ -462,6 +509,7 @@ function renderSetup() {
           conditions: { ...batchConditions(), network: 'none', cpu: 1 },
           compare:
             form.compare === 'origin' ? { mode: 'origin', origin: form.compareOrigin.trim() } : form.compare === 'batch' ? { mode: 'batch', id: form.compareBatch } : undefined,
+          checks: { security: form.checkSecurity, links: form.checkLinks },
         },
       });
       sessionStorage.setItem(SESSION_KEY, current.id);
@@ -501,10 +549,11 @@ function renderSetup() {
       title: t('batch.conditionsTitle'),
     }),
   ]);
+  const checkOpts = el('div', { className: 'batch-options batch-checks-opts', title: t('batch.checksTitle') }, [opt('batch.checkSecurity', 'checkSecurity'), opt('batch.checkLinks', 'checkLinks')]);
   const compareRow = compareSetup(() => updateTotal());
   const foot = el('div', { className: 'batch-foot' }, [total, start]);
   const prev = current && current.status !== 'running' ? backToResults() : null;
-  modal.body.replaceChildren(el('div', { className: 'batch-setup' }, [pages, devicesCol]), options, compareRow, foot, ...(prev ? [prev] : []));
+  modal.body.replaceChildren(el('div', { className: 'batch-setup' }, [pages, devicesCol]), options, checkOpts, compareRow, foot, ...(prev ? [prev] : []));
   updateTotal();
 }
 
@@ -574,6 +623,8 @@ function backToResults() {
 /* ---------- Results ---------- */
 
 function statusText(s) {
+  const lk = s.checks?.links;
+  if (s.status === 'running' && s.done === s.total && lk && lk.todo > lk.done) return t('bchk.linksRunning', { done: lk.done, total: lk.todo });
   if (s.status === 'running') return t('batch.running', s);
   return t(s.status === 'done' ? 'batch.done' : 'batch.cancelled', s);
 }
@@ -583,7 +634,9 @@ function renderResults() {
   // Built once per batch, then only changed cells are updated: thumbnails don't flicker.
   if (modal.view !== 'results' || modal.builtFor !== s.id || modal.builtLang !== t('batch.title')) buildResults(s);
   const r = modal.results;
-  r.bar.style.width = `${s.total ? (s.done / s.total) * 100 : 0}%`;
+  const lk = s.checks?.links;
+  const work = s.total + (lk?.todo || 0);
+  r.bar.style.width = `${work ? ((s.done + (lk?.done || 0)) / work) * 100 : 0}%`;
   r.bar.parentElement.classList.toggle('done', s.status !== 'running');
   r.status.textContent = statusText(s);
   r.failed.textContent = s.failed ? t('batch.failedN', { n: s.failed }) : '';
@@ -603,6 +656,148 @@ function renderResults() {
     cell.dataset.sig = sig;
     fillCell(cell, s, it);
   }
+  if (s.checks) {
+    fillChecksBox(r.checksBox, s);
+    s.checks.pages.forEach((p, u) => {
+      const node = r.pageChecks[u];
+      const sig = JSON.stringify([p.security?.state, p.security?.checks?.map((c) => c.level), p.links?.status, p.links?.done, p.links?.counts]);
+      if (node.dataset.sig === sig) return;
+      node.dataset.sig = sig;
+      fillPageChecks(node, s, u);
+    });
+  }
+}
+
+/* ---------- Security headers and links of the batch pages ---------- */
+
+const pathOf = (url) => {
+  try {
+    const u = new URL(url);
+    return u.pathname + u.search;
+  } catch {
+    return url;
+  }
+};
+
+function chip(level, text, onclick) {
+  return el('button', { type: 'button', className: `bchk-chip ${level}`, textContent: text, onclick });
+}
+
+function fillPageChecks(node, s, u) {
+  const p = s.checks.pages[u];
+  const chips = [];
+  if (s.checks.security) {
+    const sec = p.security;
+    if (!sec || sec.state === 'running') chips.push(chip('muted', `Security: ${t('bchk.wait')}`));
+    else if (sec.state !== 'done') chips.push(chip('muted', t('bchk.secErr', { error: sec.state === 'cancelled' ? '—' : sec.error })));
+    else if (sec.error) chips.push(chip('fail', t('bchk.secErr', { error: netError(sec.error) }), () => openSecurity(s, u)));
+    else {
+      const { f, w } = securityCounts(sec.checks);
+      chips.push(chip(f ? 'fail' : w ? 'warn' : 'pass', f || w ? t('bchk.sec', { f, w }) : t('bchk.secOk'), () => openSecurity(s, u)));
+    }
+  }
+  if (s.checks.links) {
+    const l = p.links;
+    if (!l) chips.push(chip('muted', t('bchk.linksProgress', { done: 0, total: '…' })));
+    else if (l.status === 'running') chips.push(chip('muted', t('bchk.linksProgress', l)));
+    else if (l.status !== 'done') chips.push(chip('muted', t('bchk.linksErr', { error: l.status === 'cancelled' ? '—' : l.error })));
+    else {
+      const f = l.counts.fail;
+      const w = l.counts.warn + (l.anchors?.length || 0);
+      chips.push(chip(f ? 'fail' : w ? 'warn' : 'pass', f || w ? t('bchk.links', { f, w }) : t('bchk.linksOk'), () => openLinks(s, u)));
+    }
+  }
+  node.replaceChildren(...chips);
+}
+
+function fillChecksBox(box, s) {
+  const lines = [];
+  const lk = s.checks.links;
+  if (s.checks.links) {
+    lines.push(
+      el('div', { className: 'bchk-line' }, [
+        el('span', { textContent: t('bchk.linksBox', { total: lk.total, fail: lk.counts.fail, warn: lk.counts.warn }) }),
+        lk.staging ? el('strong', { className: 'links-staging', textContent: t('links.staging', { n: lk.staging }) }) : null,
+        el('button', { type: 'button', className: 'btn small', textContent: t('bchk.viewLinks'), disabled: !lk.total, onclick: () => openLinks(current) }),
+        el('a', { className: 'btn small ghost', href: `/api/batch/${s.id}/links.csv`, textContent: 'links.csv' }),
+      ]),
+    );
+  }
+  if (s.checks.security) {
+    const done = s.checks.pages.filter((p) => p.security?.state === 'done');
+    const worst = done.map((p) => (p.security.error ? 'fail' : securityCounts(p.security.checks).f ? 'fail' : securityCounts(p.security.checks).w ? 'warn' : 'pass'));
+    lines.push(
+      el('div', { className: 'bchk-line' }, [
+        el('span', { textContent: t('bchk.secBox', { f: worst.filter((x) => x === 'fail').length, w: worst.filter((x) => x === 'warn').length, n: done.length }) }),
+        el('button', { type: 'button', className: 'btn small', textContent: t('bchk.viewSec'), disabled: !done.length, onclick: () => openSecurity(current, done[0]?.u ?? 0) }),
+        el('a', { className: 'btn small ghost', href: `/api/batch/${s.id}/security.csv`, textContent: 'security.csv' }),
+      ]),
+    );
+  }
+  // Rebuilt only when the text changes, so a click on a button is not lost to the 1 s refresh.
+  const sig = lines.map((l) => l.textContent).join('|');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren(...lines);
+}
+
+/** Problem links of the whole batch, or of one page (u). */
+function openLinks(s, u) {
+  const lk = s.checks.links;
+  const m = openModal({ title: u === undefined ? t('bchk.viewLinks') : `${t('links.title')} · ${pathOf(s.urls[u])}`, className: 'audit-modal bchk-modal' });
+  const pageSel = el('select', {}, [
+    el('option', { value: '', textContent: t('bchk.allPages') }),
+    ...s.urls.map((url, i) => el('option', { value: String(i), textContent: pathOf(url), selected: i === u })),
+  ]);
+  const list = el('div');
+  const pagesOf = (l) =>
+    el('small', {
+      className: 'link-pages',
+      textContent: t('bchk.onPages', { n: l.pageCount, list: l.pages.slice(0, 6).map((i) => pathOf(s.urls[i])).join(', ') + (l.pageCount > 6 ? ', …' : '') }),
+    });
+  const draw = () => {
+    const only = pageSel.value === '' ? null : Number(pageSel.value);
+    const rows = lk.problems.filter((l) => only === null || l.pages.includes(only));
+    const anchors = s.checks.pages.filter((p) => only === null || p.u === only).flatMap((p) => (p.links?.anchors || []).map((a) => ({ ...a, text: [pathOf(s.urls[p.u]), a.text].filter(Boolean).join(' · ') })));
+    list.replaceChildren(
+      ...[
+        rows.length || anchors.length ? null : el('p', { className: 'audit-ok', textContent: t('bchk.noProblems') }),
+        rows.length ? el('ul', { className: 'link-list' }, rows.map((l) => linkRow(l, { pages: pagesOf }))) : null,
+        anchors.length ? el('h5', { className: 'links-sub', textContent: t('bchk.anchors') }) : null,
+        anchors.length ? el('ul', { className: 'link-list' }, anchorRows(anchors)) : null,
+        lk.counts.fail + lk.counts.warn > lk.problems.length ? el('p', { className: 'modal-note', textContent: t('bchk.moreProblems') }) : null,
+      ].filter(Boolean),
+    );
+  };
+  pageSel.addEventListener('change', draw);
+  m.body.replaceChildren(
+    el('div', { className: 'audit-tools' }, [el('label', { className: 'toggle' }, [el('span', { textContent: t('bchk.page') }), pageSel]), el('a', { className: 'btn small ghost', href: `/api/batch/${s.id}/links.csv`, textContent: 'links.csv' })]),
+    list,
+  );
+  draw();
+}
+
+/** Security headers of one page of the batch, with a page picker. */
+function openSecurity(s, u) {
+  const m = openModal({ title: t('sec.title'), className: 'audit-modal bchk-modal' });
+  const pageSel = el(
+    'select',
+    {},
+    s.urls.map((url, i) => el('option', { value: String(i), textContent: pathOf(url), selected: i === u, disabled: s.checks.pages[i]?.security?.state !== 'done' })),
+  );
+  const body = el('div');
+  const draw = () => {
+    const sec = s.checks.pages[Number(pageSel.value)]?.security;
+    if (sec?.state !== 'done') return body.replaceChildren(el('p', { className: 'modal-note', textContent: t('bchk.notDone') }));
+    body.replaceChildren(securityHead(sec), sec.error ? el('p', { className: 'audit-error', textContent: t('sec.failed', { error: netError(sec.error) }) }) : securityChecks(sec.checks));
+  };
+  pageSel.addEventListener('change', draw);
+  m.body.replaceChildren(
+    el('div', { className: 'audit-tools' }, [el('label', { className: 'toggle' }, [el('span', { textContent: t('bchk.page') }), pageSel]), el('a', { className: 'btn small ghost', href: `/api/batch/${s.id}/security.csv`, textContent: 'security.csv' })]),
+    el('p', { className: 'modal-note', textContent: t('sec.sub') }),
+    body,
+  );
+  draw();
 }
 
 function buildResults(s) {
@@ -634,6 +829,7 @@ function buildResults(s) {
     ]),
   );
   const cells = [];
+  const pageChecks = [];
   const rows = s.urls.map((url, u) => {
     const tds = s.devices.map((d) => {
       const it = s.items.find((x) => x.u === u && x.k === d.k);
@@ -641,18 +837,21 @@ function buildResults(s) {
       cells[it.i] = td;
       return td;
     });
-    return el('tr', {}, [el('th', { className: 'batch-url' }, [el('a', { href: url, target: '_blank', rel: 'noopener', textContent: url.replace(/^https?:\/\//, '') })]), ...tds]);
+    pageChecks[u] = el('div', { className: 'bchk-chips' });
+    return el('tr', {}, [el('th', { className: 'batch-url' }, [el('a', { href: url, target: '_blank', rel: 'noopener', textContent: url.replace(/^https?:\/\//, '') }), s.checks ? pageChecks[u] : null]), ...tds]);
   });
   const table = el('table', { className: 'batch-table' }, [el('thead', {}, el('tr', {}, [el('th', { textContent: t('batch.url') }), ...heads])), el('tbody', {}, rows)]);
 
   const compare = s.compare ? el('span', { className: 'batch-compare-note' }) : null;
-  modal.results = { bar, status, failed, cancel, zip, again, heads, cells, compare };
+  const checksBox = el('div', { className: 'bchk-box' });
+  modal.results = { bar, status, failed, cancel, zip, again, heads, cells, compare, pageChecks, checksBox };
   modal.body.replaceChildren(
     el('div', { className: 'batch-progress' }, [
       el('div', { className: 'batch-progress-text' }, [status, failed, compare]),
       el('div', { className: 'batch-actions' }, [cancel, zip, again]),
       el('div', { className: 'batch-bar' }, bar),
     ]),
+    ...(s.checks ? [checksBox] : []),
     el('div', { className: 'batch-matrix' }, table),
     el('p', { className: 'modal-note', textContent: t('batch.keep') }),
   );

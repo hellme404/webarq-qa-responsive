@@ -4,10 +4,11 @@
 
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal } from './dom.js';
+import { securityChecks, securityHead, securityMarkdown, netError, linkRow, anchorRows, linkSummaryText, linksMarkdown } from './checks.js';
 
 addStrings({
   en: {
-    'audit.paneButton': 'Audit: accessibility, SEO and Lighthouse on this device',
+    'audit.paneButton': 'Audit: accessibility, SEO, security headers, links and Lighthouse on this device',
     'audit.title': 'Audit · {device}',
     'audit.running': 'Checking the page…',
     'audit.rerun': 'Run again',
@@ -93,7 +94,7 @@ addStrings({
     'err.no_page': 'Open a page on this device first.',
   },
   id: {
-    'audit.paneButton': 'Audit: aksesibilitas, SEO, dan Lighthouse di perangkat ini',
+    'audit.paneButton': 'Audit: aksesibilitas, SEO, security header, link, dan Lighthouse di perangkat ini',
     'audit.title': 'Audit · {device}',
     'audit.running': 'Memeriksa halaman…',
     'audit.rerun': 'Jalankan ulang',
@@ -200,6 +201,8 @@ function run(pane) {
   if (!hasPage(pane)) return;
   pane.audit = { loading: true, url: pane.currentUrl };
   pane.send({ t: 'audit' });
+  pane.security = { loading: true, url: pane.currentUrl };
+  pane.send({ t: 'security' });
 }
 
 /** Pane button: open this device's audit (re-run when the page changed since the last one). */
@@ -211,6 +214,95 @@ export function startAudit(pane) {
 export function onAuditMessage(pane, msg) {
   pane.audit = msg.error ? { error: msg.error, url: pane.currentUrl } : { result: msg, url: msg.url };
   if (modal) render();
+}
+
+/* ---------- Security headers and links (requested from the server; see checks.js) ---------- */
+
+export function onSecurityMessage(pane, msg) {
+  pane.security = msg.error && !msg.checks?.length ? { error: msg.error, url: msg.url } : { result: msg, url: msg.url };
+  if (modal) render();
+}
+
+const linksBusy = (p) => p.links && (p.links.status === 'collecting' || p.links.status === 'running');
+
+function runLinks(pane) {
+  if (!hasPage(pane) || linksBusy(pane)) return;
+  pane.links = { status: 'collecting', url: pane.currentUrl, result: pane.links?.result, showAll: false };
+  pane.send({ t: 'links' });
+}
+
+export function onLinksMessage(pane, msg) {
+  const prev = pane.links || {};
+  const keep = prev.result;
+  if (msg.status === 'running') {
+    pane.links = { ...prev, status: 'running', done: msg.done, total: msg.total, url: msg.url };
+    // Progress only: update the counter in place so open sections and the scroll position stay.
+    const node = modal?.body.querySelector(`[data-links-pane="${pane.id}"] .lh-progress-text`);
+    if (node && prev.status === 'running') return void (node.textContent = t('links.running', msg));
+  } else if (msg.status === 'done') pane.links = { status: 'done', url: msg.url, result: msg.result, showAll: false };
+  else if (msg.status === 'cancelled') pane.links = keep ? { status: 'done', url: keep.url, result: keep } : null;
+  else pane.links = { status: 'error', error: msg.code ? t(`err.${msg.code}`) : msg.error, url: msg.url, result: keep };
+  if (modal) render();
+}
+
+function securitySection(pane) {
+  const s = pane.security;
+  if (!s) return null;
+  const parts = [el('h4', { textContent: t('sec.title') }), el('p', { className: 'modal-note', textContent: t('sec.sub') })];
+  if (s.loading) parts.push(el('div', { className: 'lh-progress' }, [el('div', { className: 'spinner' }), el('span', { className: 'lh-progress-text', textContent: t('sec.loading') })]));
+  else if (s.error) parts.push(el('p', { className: 'audit-error', textContent: t('sec.failed', { error: netError(s.error) }) }));
+  else {
+    const r = s.result;
+    parts.push(securityHead(r));
+    if (r.error) parts.push(el('p', { className: 'audit-error', textContent: t('sec.failed', { error: netError(r.error) }) }));
+    else parts.push(securityChecks(r.checks));
+  }
+  return el('section', { className: 'audit-section sec' }, parts);
+}
+
+function linksSection(pane) {
+  const L = pane.links;
+  const parts = [el('h4', { textContent: t('links.title') }), el('p', { className: 'modal-note', textContent: t('links.sub') })];
+  if (linksBusy(pane)) {
+    parts.push(
+      el('div', { className: 'lh-progress' }, [
+        el('div', { className: 'spinner' }),
+        el('span', { className: 'lh-progress-text', textContent: L.status === 'collecting' ? t('links.collecting') : t('links.running', L) }),
+        el('button', { type: 'button', className: 'btn small ghost', textContent: t('lh.cancel'), onclick: () => pane.send({ t: 'links', cancel: true }) }),
+      ]),
+    );
+  } else {
+    parts.push(
+      el('div', { className: 'audit-tools' }, [
+        el('button', { type: 'button', className: 'btn small primary', textContent: L?.result ? t('links.rerun') : t('links.run'), disabled: !hasPage(pane), onclick: () => (runLinks(pane), render()) }),
+      ]),
+    );
+  }
+  if (L?.status === 'error') parts.push(el('p', { className: 'audit-error', textContent: t('links.failed', { error: L.error }) }));
+  const r = L?.result;
+  if (r) {
+    if (r.url && pane.currentUrl && r.url !== pane.currentUrl) parts.push(el('p', { className: 'modal-note', textContent: t('lh.otherUrl', { url: r.url }) }));
+    parts.push(el('div', { className: 'audit-head' }, [el('strong', { textContent: linkSummaryText(r) }), r.staging ? el('small', { className: 'links-staging', textContent: t('links.staging', { n: r.staging }) }) : null]));
+    if (r.truncated) parts.push(el('p', { className: 'modal-note', textContent: t('links.truncated', { max: r.total }) }));
+    const problems = r.links.filter((l) => l.level === 'fail' || l.level === 'warn');
+    const shown = L.showAll ? r.links : problems;
+    if (!problems.length && !r.anchors.length) parts.push(el('p', { className: 'audit-ok', textContent: t('links.allGood') }));
+    if (shown.length) parts.push(el('ul', { className: 'link-list' }, shown.map((l) => linkRow(l))));
+    if (r.links.length > problems.length) {
+      parts.push(
+        el('button', {
+          type: 'button',
+          className: 'link-btn',
+          textContent: L.showAll ? t('links.hideOk') : t('links.showAll', { n: r.links.length - problems.length }),
+          onclick: () => ((L.showAll = !L.showAll), render()),
+        }),
+      );
+    }
+    if (r.anchors.length) parts.push(el('h5', { className: 'links-sub', textContent: t('links.anchors') }), el('ul', { className: 'link-list' }, anchorRows(r.anchors)));
+  }
+  const section = el('section', { className: 'audit-section links' }, parts);
+  section.dataset.linksPane = pane.id;
+  return section;
 }
 
 /* ---------- Lighthouse (runs on the server, queued; see server/lighthouse.js) ---------- */
@@ -386,12 +478,14 @@ function renderOne(pane, panes) {
   else if (a?.loading) parts.push(el('div', { className: 'audit-loading' }, [el('div', { className: 'spinner' }), el('span', { textContent: t('audit.running') })]));
   else if (a?.error) parts.push(el('p', { className: 'audit-error', textContent: t('audit.failed', { error: a.error }) }));
   else if (a?.result) parts.push(...resultView(pane, a.result));
+  parts.push(securitySection(pane));
+  if (hasPage(pane) || pane.links) parts.push(linksSection(pane));
   if (hasPage(pane) || pane.lighthouse) {
     const lh = lighthouseSection(pane);
     lh.dataset.lhPane = pane.id;
     parts.push(lh);
   }
-  modal.body.replaceChildren(...parts);
+  modal.body.replaceChildren(...parts.filter(Boolean));
 }
 
 function counts(r) {
@@ -570,6 +664,10 @@ function markdown(pane) {
     lines.push(`- **${t(`level.${c.level}`)}** · ${checkLabel(c)}${val ? `: ${val}` : ''}`);
     for (const x of c.examples || []) lines.push(`  - ${x}`);
   }
+  const sec = pane.security?.result;
+  if (sec) lines.push('', ...securityMarkdown(sec));
+  const lk = pane.links?.result;
+  if (lk) lines.push('', ...linksMarkdown(lk));
   const lr = pane.lighthouse?.result;
   if (lr) {
     lines.push('', `### Lighthouse ${lr.version} (${lr.formFactor}${lr.screen ? ` ${lr.screen.width}×${lr.screen.height}` : ''})`, '');

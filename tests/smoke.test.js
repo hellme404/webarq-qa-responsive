@@ -1,7 +1,8 @@
 /* Smoke tests: start the real server on a spare port, open devices on a local test site in all three
  * engines and run the main features end to end, including recovery after a browser or a tab
- * crashes (by killing the real processes) and a Lighthouse run behind Basic Auth. Needs the
- * Playwright browsers (`npm run setup:browsers`). Takes about two minutes.
+ * crashes (by killing the real processes), a Lighthouse run behind Basic Auth, and the security
+ * header and broken link checks. Needs the Playwright browsers (`npm run setup:browsers`). Takes
+ * about two minutes.
  * Run with `npm run test:smoke`. */
 
 import { test, before, after } from 'node:test';
@@ -65,6 +66,18 @@ function startSite() {
         }
         privateHits++;
       }
+      if (req.url === '/gone') return res.writeHead(404).end('gone');
+      if (req.url === '/hop1') return res.writeHead(302, { location: '/hop2' }).end();
+      if (req.url === '/hop2') return res.writeHead(301, { location: '/about' }).end();
+      if (req.url === '/links') {
+        res.writeHead(200, { 'content-type': 'text/html', server: 'Apache/2.4.41 (Ubuntu)', 'set-cookie': 'laravel_session=1; Path=/', 'x-frame-options': 'DENY' });
+        return res.end(`<!doctype html><html lang="en"><head><title>Links</title></head><body>
+<a href="/about">About</a> <a href="/gone">Gone</a> <a href="/hop1">Chain</a> <a href="#nowhere">Anchor</a> <a href="#s1">Fine</a>
+<a href="http://localhost:${SITE_PORT}/about">Staging</a> <img src="/missing.png" alt=""><section id="s1"></section>
+<script>const a = document.createElement('a'); a.href = '/gone'; a.textContent = 'Added by a script'; document.body.append(a);
+const b = document.createElement('a'); b.href = '/from-script'; b.textContent = 'x'; document.body.append(b);</script></body></html>`);
+      }
+      if (req.url === '/missing.png') return res.writeHead(404).end();
       res.setHeader('content-type', 'text/html');
       res.end(PAGE(req.url === '/' ? 'Smoke home' : `Smoke ${req.url}`));
     });
@@ -372,6 +385,65 @@ test('lighthouse: a page behind Basic Auth, emulating an iPhone, cancel and repo
   } finally {
     dev.close();
   }
+});
+
+/* ---------- Security headers and links ---------- */
+
+test('security headers and link check of a live device', { timeout: 120_000 }, async () => {
+  const url = `http://127.0.0.1:${SITE_PORT}/links`;
+  const dev = await openDevice({ deviceId: 'galaxy-a55', engine: 'chromium', url });
+  try {
+    await dev.waitFor((m) => m.t === 'loaded' && m.url === url, 60_000, 'loaded');
+    dev.send({ t: 'security' });
+    const sec = await dev.waitFor((m) => m.t === 'security', 30_000, 'security');
+    const lvl = (id) => sec.checks.find((c) => c.id === id)?.level;
+    assert.equal(sec.status, 200);
+    assert.equal(lvl('https'), 'fail');
+    assert.equal(lvl('leak'), 'warn');
+    assert.equal(lvl('frame'), 'pass');
+    assert.match(sec.checks.find((c) => c.id === 'cookies').examples.join(), /laravel_session: HttpOnly/);
+
+    dev.send({ t: 'links' });
+    const end = await dev.waitFor((m) => m.t === 'links' && ['done', 'error'].includes(m.status), 60_000, 'links done');
+    assert.equal(end.status, 'done', end.error);
+    const r = end.result;
+    const find = (p) => r.links.find((l) => new URL(l.url).pathname === p && (p !== '/about' || new URL(l.url).hostname === '127.0.0.1'));
+    assert.deepEqual([find('/gone').level, find('/gone').reasons], ['fail', ['not_found']]);
+    assert.equal(find('/gone').count, 2, 'the link added by a script counts too');
+    assert.equal(find('/missing.png').kind, 'resource');
+    assert.deepEqual(find('/hop1').chain, [302, 301, 200]);
+    assert.equal(find('/about').level, 'ok');
+    assert.ok(find('/from-script'), 'links added by scripts are checked');
+    assert.equal(r.staging, 1, 'link to localhost from a 127.0.0.1 page');
+    assert.deepEqual(r.anchors.map((a) => a.href), ['#nowhere']);
+    assert.ok(dev.messages.some((m) => m.t === 'links' && m.status === 'running'), 'progress reported');
+  } finally {
+    dev.close();
+  }
+});
+
+test('batch with security header and link checks', { timeout: 120_000 }, async () => {
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  let b = await json('/batch', { urls: [`${origin}/links`, `${origin}/about`], devices: [{ deviceId: 'desktop-1280' }], autoScroll: false, fullPage: false, checks: { security: true, links: true } });
+  for (let i = 0; i < 90 && b.status === 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    b = await json(`/batch/${b.id}`);
+  }
+  assert.equal(b.status, 'done');
+  assert.ok(b.checks.pages.every((p) => p.security.state === 'done' && p.links.status === 'done'), JSON.stringify(b.checks.pages));
+  const gone = b.checks.links.problems.find((l) => l.url === `${origin}/gone`);
+  assert.deepEqual(gone.pages, [0]);
+  assert.equal(b.checks.links.staging, 1);
+  assert.equal(b.checks.links.done, b.checks.links.todo);
+
+  const csv = await fetch(`${API}/api/batch/${b.id}/links.csv`);
+  assert.equal(csv.status, 200);
+  const text = await csv.text();
+  assert.match(text, /"fail","not_found","http:\/\/127\.0\.0\.1:\d+\/gone"/);
+  assert.match(text, /"missing_anchor"/);
+  assert.match(await (await fetch(`${API}/api/batch/${b.id}/security.csv`)).text(), /"leak","warn"/);
+  const zip = Buffer.from(await (await fetch(`${API}/api/batch/${b.id}/zip`)).arrayBuffer()).toString('latin1');
+  assert.ok(zip.includes('/links.csv') && zip.includes('/security.csv'), 'ZIP has both CSVs');
 });
 
 /* ---------- Batch + comparison ---------- */

@@ -58,6 +58,10 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
     - **Dengan batch sebelumnya (sebelum / sesudah)**: jalankan batch sebelum deploy, lalu batch baru dengan pilihan ini. URL dan perangkat yang sama dicocokkan.
     - Tiap sel matriks mendapat badge **Δ %** (hijau = tidak berubah, kuning < 2 %, merah ≥ 2 %; ↕ = tinggi halaman berbeda). Klik thumbnail untuk viewer: berdampingan (scroll bersama), slider, gambar perbedaan (merah = piksel berbeda), dan tombol lompat ke area yang berubah.
     - Animasi CSS dan kursor teks dimatikan saat capture supaya carousel atau kursor berkedip tidak terhitung sebagai perubahan. ZIP berisi juga folder `B_<situs>` / `before_<jam>` dan `diff/`, dan `summary.csv` mendapat kolom `diff_percent`.
+  - **Cek security header** dan **Cek link** (opsi di bawah pilihan screenshot): sekali per halaman, di perangkat pertama, berjalan di latar belakang sambil screenshot diambil.
+    - Tiap baris URL mendapat chip (mis. "Security: 1 masalah · 4 cek", "Link: 3 rusak · 1 cek"); klik untuk detailnya. Ringkasan di atas matriks menghitung semua link batch, termasuk berapa yang mengarah ke alamat staging.
+    - **Link bermasalah** menampilkan tiap link sekali beserta halaman tempat link itu ditemukan (link menu yang rusak di 40 halaman tampil satu kali), dengan filter per halaman.
+    - Satu URL hanya diminta sekali per batch. ZIP berisi `links.csv` (semua link, yang bermasalah di atas) dan `security.csv` (satu baris per halaman × cek); keduanya juga bisa diunduh langsung dari ringkasan.
 - **Bar perangkat** (toggle **Bar perangkat** di header, default aktif): status bar, notch / Dynamic Island / lubang kamera, dan bar browser (Safari bawah di iPhone, Safari atas di iPad, Chrome atas + gesture bar di Android) digambar di sekitar layar.
   - Bar berada di luar area halaman, sama seperti di perangkat asli: viewport preset adalah area yang benar-benar didapat halaman. Status bar mengambil warna bagian atas halaman, seperti Safari dan Chrome.
   - Preset yang viewport-nya sama dengan layar penuh (iPad, Galaxy S24/A55, iPhone SE, Moto G4) diberi strip arsir merah di bawah: bagian itu tertutup bar browser di perangkat asli sampai bar tersembunyi saat scroll. Di situ biasanya elemen `100vh` dan tombol fixed di bawah terpotong.
@@ -66,10 +70,19 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
   - Klik untuk pin satu elemen, lalu arahkan ke elemen lain untuk melihat jaraknya (gap antar-elemen, atau inset bila satu di dalam yang lain).
   - **Breakpoint** situs dibaca dari CSS (termasuk stylesheet lintas domain dan sintaks `width >= 768px`). Yang aktif di lebar perangkat ini disorot. Klik satu breakpoint untuk membuka perangkat custom selebar itu.
   - Selama inspect, klik tidak diteruskan ke halaman; wheel tetap scroll. `Esc` untuk berhenti.
-- **Audit aksesibilitas, SEO, dan Lighthouse** (ikon clipboard di header perangkat):
+- **Audit aksesibilitas, SEO, security header, link, dan Lighthouse** (ikon clipboard di header perangkat):
   - Aksesibilitas memakai axe-core (WCAG 2.2 A/AA + best practice), dijalankan di perangkat itu dengan viewport, user agent, bahasa, dan mode gelapnya sendiri.
   - SEO dan responsif: scroll ke samping (lebar halaman vs layar, dengan elemen penyebabnya), meta viewport (termasuk yang memblokir zoom), teks < 12px, title, meta description, jumlah H1, `lang`, canonical, noindex, Open Graph, Twitter card, hreflang, alt gambar, link tanpa teks, JSON-LD, favicon, mixed content.
-  - **Tunjukkan di perangkat** menggulir perangkat ke elemen bermasalah dan menyorotnya 4 detik. **Semua perangkat terbuka** menampilkan ringkasan per perangkat. **Salin sebagai Markdown** untuk tiket.
+  - **Tunjukkan di perangkat** menggulir perangkat ke elemen bermasalah dan menyorotnya 4 detik. **Semua perangkat terbuka** menampilkan ringkasan per perangkat. **Salin sebagai Markdown** untuk tiket (termasuk security header dan link bila sudah dicek).
+  - **Security header**, dicek otomatis bersama audit dari satu request biasa ke halaman itu (dan alamat `http://`-nya) dengan user agent, cookie, dan password staging perangkat itu. Pasif, tidak ada yang diserang:
+    - **Masalah**: tidak HTTPS; sertifikat TLS kedaluwarsa, untuk domain lain, self-signed, atau rantainya tidak lengkap; `http://` tidak dialihkan ke `https://`; cookie sesi tanpa `Secure` di HTTPS; `SameSite=None` tanpa `Secure`;
+    - **Cek**: sertifikat habis dalam 21 hari; redirect http→https sementara (302/307, sebaiknya 301/308); HSTS tidak ada atau di bawah 180 hari; Content-Security-Policy tidak ada, hanya Report-Only, atau mengizinkan `'unsafe-inline'` / `'unsafe-eval'`; tanpa proteksi clickjacking (`X-Frame-Options` / `frame-ancestors`); tanpa `X-Content-Type-Options: nosniff`; cookie sesi tanpa `HttpOnly`; versi server terlihat (`Server: Apache/2.4.41`, `X-Powered-By: PHP/7.4`);
+    - **Info**: Referrer-Policy, Permissions-Policy, CORS `*`.
+  - **Cek link** (tombol tersendiri): semua link dan resource (gambar, script, CSS, favicon, iframe, video) di halaman seperti yang tampil di perangkat itu, termasuk yang ditambahkan JavaScript, dicek dari server:
+    - **Masalah**: 404/410, 5xx, domain tidak ditemukan, koneksi ditolak, dan **link ke alamat staging atau lokal** di host lain (sub-domain `dev`, `staging`, `stg`, `uat`, `qa`, `test`, `demo`, `preview`…, `localhost`, `.local`, `.test`, IP privat, plus `STAGING_HOSTS`). Link yang di-redirect ke alamat staging juga tertangkap;
+    - **Cek**: redirect berantai (2 lompatan atau lebih), 401/403 (perlu login, atau situs memblokir bot), 429, timeout, dan `#anchor` di halaman itu yang tidak punya elemen tujuan;
+    - redirect tunggal dihitung tapi disembunyikan (tampilkan lewat **Tampilkan juga link yang normal**);
+    - hanya header yang dibaca: koneksi ditutup begitu header datang, jadi link ke file besar tidak diunduh. Maksimal 6 request bersamaan dan 2 per situs, supaya situs klien tidak terbebani. Maksimal 500 URL per halaman.
   - **Lighthouse** (performa, aksesibilitas, praktik terbaik, SEO), dijalankan dengan tombol tersendiri karena butuh ±20–60 detik:
     - jalan di Chromium tersendiri yang meniru layar dan user agent perangkat itu, dengan throttling standar Lighthouse (mobile untuk HP/tablet, desktop untuk desktop). Skornya sebanding dengan PageSpeed Insights, bukan dengan engine atau setelan jaringan perangkat itu;
     - halaman di balik login tetap bisa diukur: password Basic Auth situs itu (hanya untuk origin-nya, tidak dikirim ke pihak ketiga) dan cookie perangkat itu ikut dipakai;
@@ -127,6 +140,9 @@ Buka <http://localhost:5177>. Untuk pengembangan, `npm run dev` me-restart serve
 | `BATCH_DIR` | `<temp>/wqa-batch` | Folder hasil batch. Dikosongkan setiap server mulai |
 | `LIGHTHOUSE_CONCURRENCY` | `1` | Jumlah run Lighthouse bersamaan. Lebih dari 1 membuat skor performa kurang akurat |
 | `LIGHTHOUSE_TIMEOUT_S` | `150` | Batas waktu satu run Lighthouse |
+| `STAGING_HOSTS` | (kosong) | Domain staging tambahan untuk cek link, dipisah koma (mis. domain staging agency). Sub-domainnya ikut. Pola umum (`dev.`, `staging.`, `localhost`, IP privat…) sudah dikenali tanpa ini |
+| `LINK_CONCURRENCY` | `6` | Request cek link bersamaan per pengecekan (per perangkat atau per batch) |
+| `LINK_PER_HOST` | `2` | Request cek link bersamaan ke satu host |
 
 Contoh menjalankan untuk dipakai bersama di LAN:
 
@@ -156,11 +172,12 @@ Buka `http://<server>:5177`. Compose memberi `shm_size: 2gb` (Chromium crash den
 npm test
 ```
 
-- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse), tanpa browser, ±3 detik.
+- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse, penilaian security header, cookie, deteksi host staging, klasifikasi link) plus pengecek link terhadap server HTTP lokal (redirect, Basic Auth, cookie, batas 2 request per host), tanpa browser, ±3 detik.
 - `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±2 menit:
   - perangkat di Chromium, WebKit, dan Firefox: frame, inspect, breakpoint, audit, scroll, kondisi pengunjung;
   - **pemulihan crash** di ketiga engine, dengan mematikan proses sungguhan: proses browser dimatikan (perangkat dibuka ulang di URL yang sama, server tetap hidup), dimatikan lagi dalam 1 menit (dibuka di halaman kosong), dan proses render tab dimatikan (tab crash, perangkat dibuka ulang);
   - Lighthouse pada halaman ber-Basic Auth dengan iPhone, termasuk batal dan laporan HTML;
+  - security header dan cek link di perangkat live (404, redirect berantai, link ke localhost, link dari JavaScript, anchor kosong), dan batch dengan kedua cek beserta `links.csv`, `security.csv`, dan ZIP;
   - batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap.
 
 ## Cara pakai singkat
@@ -223,7 +240,8 @@ Browser QA (public/)                 Server Node (server/)
 - **Login.** Password staging dikirim bersama pesan `start` dan dipasang sebagai `httpCredentials` context Playwright untuk origin itu saja. Halaman utama yang menjawab 401 dengan `WWW-Authenticate: Basic` memicu pesan `auth_required` ke client. Login bersama memakai `context.storageState()` dari satu perangkat dan membuka ulang perangkat lain dengan state itu.
 - **Kondisi pengunjung** ada di [server/conditions.js](server/conditions.js). Bahasa dan zona waktu adalah opsi context, jadi menggantinya membuka ulang perangkat (cookie dan storage dibawa). Terang/gelap dan reduced motion memakai `page.emulateMedia`. Chromium memakai CDP `Network.emulateNetworkConditions` dan `Emulation.setCPUThrottlingRate`; WebKit/Firefox memakai `context.setOffline` dan `context.route`.
 - **Sinkron scroll**: init script di halaman melaporkan posisi scroll (maks. tiap 100 ms) lewat `exposeBinding`, berupa path elemen di atas layar + seberapa jauh di dalamnya + rasio scroll. Client meneruskannya sebagai `scroll_to` ke perangkat lain; posisi yang menumpuk di antrean diganti dengan yang terbaru.
-- **Batch** berjalan di context terpisah lewat `openDevicePage()` yang sama dengan pane live. API: `POST /api/batch` (opsional `compare: {mode: 'origin', origin}` atau `{mode: 'batch', id}`), `GET /api/batches`, `GET /api/batch/:id`, `GET /api/batch/:id/shot/:i` (`?thumb=1` untuk thumbnail, `?v=b` untuk gambar pembanding, `?v=diff` untuk gambar perbedaan), `GET /api/batch/:id/zip`, `DELETE /api/batch/:id`, `POST /api/sitemap`.
+- **Batch** berjalan di context terpisah lewat `openDevicePage()` yang sama dengan pane live. API: `POST /api/batch` (opsional `compare: {mode: 'origin', origin}` atau `{mode: 'batch', id}`, dan `checks: {security: true, links: true}`), `GET /api/batches`, `GET /api/batch/:id`, `GET /api/batch/:id/shot/:i` (`?thumb=1` untuk thumbnail, `?v=b` untuk gambar pembanding, `?v=diff` untuk gambar perbedaan), `GET /api/batch/:id/zip`, `GET /api/batch/:id/links.csv`, `GET /api/batch/:id/security.csv`, `DELETE /api/batch/:id`, `POST /api/sitemap`.
+- **Security header dan cek link** memakai `http`/`https` Node langsung ([server/probe.js](server/probe.js)), bukan browser: hanya status dan header yang dibutuhkan, sertifikat TLS bisa dibaca dari koneksinya, dan error sertifikat tidak menghentikan request (dilaporkan sebagai temuan). Redirect diikuti satu per satu supaya tiap lompatan tercatat. Link dikumpulkan dari DOM perangkat lewat `page.evaluate`, lalu dicek di luar antrean input, jadi perangkat tetap bisa dipakai selama pengecekan.
 - **Diff piksel** ([server/png.js](server/png.js)) memakai decoder/encoder PNG sendiri (zlib Node, tanpa library native) dan berjalan di worker thread ([server/diff-worker.js](server/diff-worker.js)), jadi stream perangkat live tidak tersendat. Piksel dianggap berbeda bila selisih RGB-nya > 48 (mengabaikan noise anti-aliasing). Area yang hanya ada di satu gambar dihitung berubah. Halaman di atas 60 juta piksel hanya dibandingkan bagian atasnya.
 - **Inspect dan audit** berjalan di dalam halaman lewat `page.evaluate`, jadi hasilnya sama di ketiga engine dan tidak terhalang CSP situs. Stylesheet lintas domain (yang tidak bisa dibaca halaman) diambil lewat `context.request` dengan cookie dan password perangkat itu. axe-core disuntik sekali per dokumen.
 - **Bar perangkat** ([public/chrome.js](public/chrome.js)) hanya digambar di browser QA, di luar canvas. Halaman dan screenshot tidak berubah. Ukurannya dalam pixel CSS lalu diskalakan dengan zoom pane (CSS `zoom`).
@@ -241,9 +259,10 @@ File utama:
 - [server/inspect.js](server/inspect.js): box model di bawah kursor, elemen yang di-pin, breakpoint CSS
 - [server/audit.js](server/audit.js): axe-core dan cek SEO/responsif, sorot elemen
 - [server/lighthouse.js](server/lighthouse.js): antrean Lighthouse, emulasi perangkat, Basic Auth per origin, laporan HTML
+- [server/security.js](server/security.js), [server/links.js](server/links.js), [server/probe.js](server/probe.js): security header, cek link (pengumpulan, antrean per host, deteksi staging), request HTTP dengan identitas perangkat
 - [public/app.js](public/app.js): UI, pane perangkat, penerusan input, log
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
-- [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js): bar perangkat, inspect, audit
+- [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
 - [public/dom.js](public/dom.js): helper DOM, toast dan dialog
 - [tests/](tests/): unit test dan smoke test (`npm test`)
 - [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [.env.example](.env.example): server tim
@@ -265,6 +284,8 @@ File utama:
 - **Diff piksel tidak memahami pergeseran.** Bila satu elemen di atas bertambah tinggi, semua yang di bawahnya bergeser dan ikut dihitung berubah, jadi Δ % bisa besar walau perubahannya kecil. Badge ↕ dan daftar area berubah membantu menemukan titik awalnya. Konten dinamis (jam, slider acak, iklan, video) juga terhitung.
 - **Audit otomatis menemukan sebagian masalah saja.** axe-core menangkap kira-kira sepertiga masalah aksesibilitas; navigasi keyboard, urutan fokus, dan screen reader tetap perlu dicek manual. Audit tidak memeriksa iframe.
 - **Lighthouse selalu Chromium.** Skornya menunjukkan halaman di Chromium dengan layar perangkat itu, bukan di Safari atau Firefox. Halaman dimuat ulang dari awal, jadi status yang dibuat dengan klik di perangkat (menu terbuka, isi form, langkah checkout) tidak ikut; login lewat cookie dan Basic Auth ikut. localStorage tidak ikut. Skor performa bisa berbeda beberapa poin antar-run dan tergantung beban server; bandingkan dengan beberapa run.
+- **Security header dibaca dari request server, bukan dari browser perangkat.** Header biasanya sama, tapi CDN atau WAF yang membedakan bot bisa memberi header lain. Sertifikat dinilai dengan daftar CA bawaan Node (Mozilla), sama seperti browser umum. Cek ini tidak menggantikan penetration test: tidak ada XSS, SQL injection, atau scan port.
+- **Cek link berjalan dari server.** Situs yang memblokir bot (LinkedIn, sebagian situs ber-Cloudflare) bisa menjawab 403/999 walau link itu normal di browser; karena itu hasilnya "Cek", bukan "Masalah". Link di dalam iframe, `srcset` selain gambar yang dipakai, `background-image` di CSS, dan `#anchor` di halaman lain tidak dicek. Batch hanya mengecek link dari perangkat pertama; menu yang hanya muncul di mobile ikut bila perangkat pertamanya mobile.
 - **Inspect membaca elemen teratas di titik kursor** (`elementFromPoint`). Elemen di dalam iframe dan shadow DOM tertutup tidak bisa dipilih.
 - **Password staging terikat ke satu context per situs.** Pindah ke situs lain yang juga berpassword membuat perangkat dibuka ulang (±1 detik); cookie dan localStorage ikut dibawa.
 - **Password staging disimpan apa adanya di localStorage browser QA.** Jangan simpan password produksi atau akun pribadi di sini.

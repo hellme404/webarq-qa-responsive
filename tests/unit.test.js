@@ -12,6 +12,10 @@ import { normalizeUrl, sanitizeAuthList, credentialsFor, sanitizeStorageState, e
 import { lighthouseConfig, summarize } from '../server/lighthouse.js';
 import { parseBreakpoints, sanitizeInspect } from '../server/inspect.js';
 import { DEVICES, resolveDevice } from '../server/devices.js';
+import { parseSetCookie, cookieMatches, createProbe } from '../server/probe.js';
+import { analyzeSecurity, parseCsp } from '../server/security.js';
+import { isStagingHost, classifyLink, createLinkChecker } from '../server/links.js';
+import http from 'node:http';
 
 /* ---------- ZIP ---------- */
 
@@ -263,4 +267,167 @@ test('summarize keeps scores, metrics and what to fix first', () => {
   assert.deepEqual(s.issues.accessibility.map((a) => a.id), ['image-alt', 'color-contrast'], 'heaviest weight first');
   assert.equal(s.reportId, 'r1');
   assert.equal(s.screen.width, 393);
+});
+
+/* ---------- Security headers ---------- */
+
+test('parseSetCookie and cookieMatches', () => {
+  assert.deepEqual(parseSetCookie('sid=a=b; Path=/app; Secure; HttpOnly; SameSite=Lax'), { name: 'sid', value: 'a=b', attrs: { path: '/app', secure: true, httponly: true, samesite: 'Lax' } });
+  const u = (s) => new URL(s);
+  assert.equal(cookieMatches({ domain: '.example.com', path: '/' }, u('https://www.example.com/x')), true);
+  assert.equal(cookieMatches({ domain: 'example.com', path: '/' }, u('https://www.example.com/x')), false, 'host-only cookie');
+  assert.equal(cookieMatches({ domain: 'example.com', path: '/app' }, u('https://example.com/application')), false, 'path prefix stops at /');
+  assert.equal(cookieMatches({ domain: 'example.com', path: '/', secure: true }, u('http://example.com/')), false);
+  assert.equal(cookieMatches({ domain: 'example.com', path: '/', expires: 1 }, u('https://example.com/')), false, 'expired');
+});
+
+const NOW = Date.parse('2026-12-08T00:00:00Z');
+const level = (r, id) => r.checks.find((c) => c.id === id)?.level;
+
+test('analyzeSecurity: a well protected https site passes', () => {
+  const r = analyzeSecurity({
+    url: 'https://example.com/',
+    now: NOW,
+    chain: [
+      {
+        url: 'https://example.com/',
+        status: 200,
+        tls: { authorized: true, error: null, protocol: 'TLSv1.3', validTo: '2027-03-01T00:00:00Z', issuer: "Let's Encrypt" },
+        headers: {
+          'strict-transport-security': 'max-age=31536000; includeSubDomains',
+          'content-security-policy': "default-src 'self'; script-src 'self' 'nonce-abc' 'unsafe-inline'; frame-ancestors 'self'",
+          'x-content-type-options': 'nosniff',
+          'referrer-policy': 'strict-origin-when-cross-origin',
+          'permissions-policy': 'camera=()',
+          server: 'nginx',
+        },
+        setCookies: ['laravel_session=x; Path=/; Secure; HttpOnly; SameSite=Lax', 'XSRF-TOKEN=y; Path=/; Secure; SameSite=Lax'],
+      },
+    ],
+    httpChain: [
+      { url: 'http://example.com/', status: 301, headers: { location: 'https://example.com/' } },
+      { url: 'https://example.com/', status: 200, headers: {} },
+    ],
+  });
+  for (const c of r.checks) assert.equal(c.level, 'pass', `${c.id}: ${JSON.stringify(c)}`);
+  assert.equal(r.checks.find((c) => c.id === 'tls').value.daysLeft, 83);
+});
+
+test('analyzeSecurity: what a QA tester must hear about', () => {
+  const base = { url: 'https://shop.example.com/', status: 200, headers: {}, setCookies: [] };
+  // Expired certificate, http:// served without redirect, session cookie without Secure, versions leaked.
+  let r = analyzeSecurity({
+    url: base.url,
+    now: NOW,
+    chain: [{ ...base, tls: { error: 'CERT_HAS_EXPIRED', validTo: '2026-11-01T00:00:00Z', protocol: 'TLSv1.2' }, headers: { server: 'Apache/2.4.41 (Ubuntu)', 'x-powered-by': 'PHP/7.4.3', 'strict-transport-security': 'max-age=300' }, setCookies: ['PHPSESSID=1; path=/'] }],
+    httpChain: [{ url: 'http://shop.example.com/', status: 200, headers: {} }],
+  });
+  assert.equal(level(r, 'tls'), 'fail');
+  assert.equal(level(r, 'httpRedirect'), 'fail');
+  assert.equal(level(r, 'hsts'), 'warn', 'max-age too short');
+  assert.equal(level(r, 'cookies'), 'fail');
+  assert.match(r.checks.find((c) => c.id === 'cookies').examples[0], /PHPSESSID: Secure, HttpOnly, SameSite/);
+  assert.equal(level(r, 'leak'), 'warn');
+  assert.equal(level(r, 'csp'), 'warn');
+  assert.equal(level(r, 'frame'), 'warn');
+
+  // Certificate about to expire, temporary redirect, CSP allowing inline scripts.
+  r = analyzeSecurity({
+    url: base.url,
+    now: NOW,
+    chain: [{ ...base, tls: { validTo: '2026-12-18T00:00:00Z', protocol: 'TLSv1.3' }, headers: { 'content-security-policy': "script-src 'self' 'unsafe-inline' 'unsafe-eval'", 'x-frame-options': 'DENY' } }],
+    httpChain: [
+      { url: 'http://shop.example.com/', status: 302, headers: {} },
+      { url: 'https://shop.example.com/', status: 200, headers: {} },
+    ],
+  });
+  assert.equal(level(r, 'tls'), 'warn');
+  assert.equal(level(r, 'httpRedirect'), 'warn');
+  assert.deepEqual(r.checks.find((c) => c.id === 'csp').examples, ['unsafe_inline', 'unsafe_eval']);
+  assert.equal(level(r, 'frame'), 'pass');
+
+  // Plain http: no https-only checks, cookies need no Secure.
+  r = analyzeSecurity({ url: 'http://dev.example.com/', chain: [{ url: 'http://dev.example.com/', status: 200, headers: {}, setCookies: ['sid=1; HttpOnly; SameSite=Lax'] }] });
+  assert.equal(level(r, 'https'), 'fail');
+  assert.equal(level(r, 'hsts'), undefined);
+  assert.equal(level(r, 'cookies'), 'pass');
+
+  // The page could not be requested at all.
+  r = analyzeSecurity({ url: 'https://nope.example/', chain: [{ url: 'https://nope.example/', error: 'dns' }] });
+  assert.equal(r.error, 'dns');
+  assert.deepEqual(r.checks, []);
+  assert.deepEqual(parseCsp("default-src 'self'; Script-Src a b"), { 'default-src': ["'self'"], 'script-src': ['a', 'b'] });
+});
+
+/* ---------- Links ---------- */
+
+test('isStagingHost', () => {
+  for (const h of ['localhost', 'dev2.example.com', 'staging-api.client.co.id', 'uat.shop.example.com', '192.168.1.20', 'site.test', 'app.local', 'demo.client.com']) assert.equal(isStagingHost(h, []), true, h);
+  for (const h of ['www.example.com', 'example.com', 'dev.to', 'devices.example.com', 'developer.example.com', 'test.com', 'cdn.jsdelivr.net']) assert.equal(isStagingHost(h, []), false, h);
+  assert.equal(isStagingHost('client-preview.agency.net', []), true);
+  assert.equal(isStagingHost('proj.agency.net', ['agency.net']), true, 'STAGING_HOSTS');
+});
+
+test('classifyLink', () => {
+  const page = 'www.example.com';
+  const c = (url, r) => classifyLink({ url }, { finalUrl: url, redirects: 0, ...r }, page);
+  assert.deepEqual(c('https://www.example.com/a', { status: 200 }), { level: 'ok', reasons: [] });
+  assert.deepEqual(c('https://www.example.com/a', { status: 404 }), { level: 'fail', reasons: ['not_found'] });
+  assert.deepEqual(c('https://www.example.com/a', { status: 503 }), { level: 'fail', reasons: ['server_error'] });
+  assert.deepEqual(c('https://linkedin.com/x', { status: 999 }), { level: 'warn', reasons: ['forbidden'] });
+  assert.deepEqual(c('https://gone.example.org/', { status: null, error: 'dns' }), { level: 'fail', reasons: ['dns'] });
+  assert.deepEqual(c('https://x.example.org/', { status: null, error: 'timeout' }), { level: 'warn', reasons: ['timeout'] });
+  assert.deepEqual(c('https://www.example.com/a', { status: 200, redirects: 1 }), { level: 'info', reasons: ['redirect'] });
+  assert.deepEqual(c('https://www.example.com/a', { status: 200, redirects: 3 }), { level: 'warn', reasons: ['redirect_chain'] });
+  assert.deepEqual(c('https://staging.example.com/a', { status: 200 }), { level: 'fail', reasons: ['staging'] });
+  assert.deepEqual(classifyLink({ url: 'https://dev.example.com/a' }, { status: 200, finalUrl: 'https://dev.example.com/a', redirects: 0 }, 'dev.example.com'), { level: 'ok', reasons: [] }, 'same host as the page');
+  const viaRedirect = classifyLink({ url: 'https://www.example.com/old' }, { status: 200, finalUrl: 'http://localhost:8080/new', redirects: 1 }, page);
+  assert.equal(viaRedirect.level, 'fail', 'redirects to a local address');
+});
+
+test('link checker: redirects, staging password, cookies, rate limit per host, one request per URL', async () => {
+  const hits = new Map();
+  let active = 0;
+  let maxActive = 0;
+  const server = http.createServer((req, res) => {
+    hits.set(req.url, (hits.get(req.url) || 0) + 1);
+    active++;
+    maxActive = Math.max(maxActive, active);
+    setTimeout(() => {
+      active--;
+      if (req.url === '/a') res.writeHead(301, { location: '/b' }).end();
+      else if (req.url === '/b') res.writeHead(302, { location: '/c', 'set-cookie': 'check=1; Path=/' }).end();
+      else if (req.url === '/c') res.writeHead(req.headers.cookie?.includes('check=1') ? 200 : 400).end();
+      else if (req.url === '/private') res.writeHead(req.headers.authorization === `Basic ${Buffer.from('qa:pw').toString('base64')}` ? 200 : 401).end();
+      else if (req.url === '/me') res.writeHead(req.headers.cookie === 'login=yes' ? 200 : 403).end();
+      else if (req.url === '/big') res.writeHead(200, { 'content-type': 'video/mp4' }).end(Buffer.alloc(8 << 20));
+      else res.writeHead(404).end();
+    }, 30);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const checker = createLinkChecker({
+      userAgent: 'test',
+      authList: [{ origin, username: 'qa', password: 'pw' }],
+      cookies: [{ name: 'login', value: 'yes', domain: '127.0.0.1', path: '/me' }],
+      perHost: 2,
+    });
+    const urls = ['/a', '/private', '/me', '/big', '/missing', '/x1', '/x2', '/x3', '/a'].map((p) => origin + p);
+    const results = await Promise.all(urls.map((u) => checker.check(u)));
+    assert.deepEqual(results[0], { ...results[0], status: 200, redirects: 2, chain: [301, 302, 200], finalUrl: `${origin}/c` });
+    assert.equal(results[1].status, 200, 'Basic Auth sent to its origin');
+    assert.equal(results[2].status, 200, 'cookie sent on its path');
+    assert.equal(results[3].status, 200);
+    assert.equal(results[4].status, 404);
+    assert.equal(hits.get('/a'), 1, 'the same URL is requested once');
+    assert.ok(maxActive <= 2, `at most 2 requests at a time to one host (saw ${maxActive})`);
+    assert.equal(checker.size, 8);
+
+    const probe = createProbe({});
+    const chain = await probe.follow(`${origin}/private`);
+    assert.equal(chain[0].status, 401, 'no password for an origin without a saved login');
+  } finally {
+    server.close();
+  }
 });

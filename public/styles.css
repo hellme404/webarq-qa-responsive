@@ -694,7 +694,19 @@ a.btn.primary { color: #fff; }
 .batch-landscape input { accent-color: var(--wq-blue); }
 .batch-options { display: flex; flex-wrap: wrap; gap: 10px 22px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .batch-options select { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
+.batch-checks-opts { margin-top: 10px; padding-top: 10px; }
 .batch-foot { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-top: 14px; }
+.bchk-box { display: grid; gap: 6px; margin-bottom: 12px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); font-size: 12.5px; }
+.bchk-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.bchk-line > span { flex: 1 1 260px; font-weight: 600; }
+.bchk-line .btn { text-decoration: none; }
+.bchk-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.bchk-chip { font: inherit; font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px; border: 0; cursor: pointer; text-align: left; }
+.bchk-chip.pass { background: rgba(0, 160, 90, 0.14); color: #04804a; }
+.bchk-chip.warn { background: rgba(255, 170, 0, 0.2); color: #9a6200; }
+.bchk-chip.fail { background: rgba(225, 29, 72, 0.15); color: #c3123d; }
+.bchk-chip.muted { background: var(--line); color: var(--muted); cursor: default; }
+.bchk-modal select { max-width: 420px; padding: 3px 8px; font-size: 12px; margin-left: 4px; }
 .batch-back { margin-top: 10px; }
 .batch-progress { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 14px; margin-bottom: 12px; }
 .batch-progress-text { display: flex; gap: 12px; align-items: baseline; }
@@ -989,6 +1001,20 @@ a.btn.primary { color: #fff; }
 .audit-all td.warn { color: #9a6200; }
 .audit-all td.good { color: #04804a; }
 .audit-all td.muted { color: var(--muted); }
+
+/* ---------- Security headers and links (checks.js) ---------- */
+.audit-section.sec, .audit-section.links { padding-top: 14px; border-top: 1px solid var(--line); }
+.sec-head { display: block; color: var(--muted); margin-bottom: 6px; word-break: break-all; }
+.links-staging { color: #c3123d !important; font-weight: 600; }
+.links-sub { margin: 12px 0 4px; font-size: 13px; }
+.link-list { list-style: none; margin: 8px 0; padding: 0; display: grid; gap: 4px; }
+.link-row { display: grid; grid-template-columns: 70px 1fr; gap: 10px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+.link-main { min-width: 0; display: grid; gap: 2px; }
+.link-what { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.link-what small, .link-final, .link-pages { color: var(--muted); word-break: break-all; }
+.link-url { color: var(--accent); word-break: break-all; }
+.link-pages { font-size: 12px; }
+.link-pages a { color: inherit; }
 
 /* ---------- Lighthouse (inside the audit modal) ---------- */
 .audit-section.lh { padding-top: 14px; border-top: 1px solid var(--line); }

@@ -7,7 +7,7 @@ import { WebSocketServer } from 'ws';
 import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
-import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
+import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches, linksCsv, securityCsv, zipName } from './batch.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -79,6 +79,16 @@ app.get(
   }),
 );
 app.get('/api/batch/:id/zip', api((req, res) => streamZip(getBatch(req.params.id), res)));
+for (const [name, make] of [['links', linksCsv], ['security', securityCsv]]) {
+  app.get(
+    `/api/batch/:id/${name}.csv`,
+    api((req, res) => {
+      const b = getBatch(req.params.id);
+      res.attachment(`${zipName(b).replace('_screenshots_', `_${name}_`)}.csv`);
+      res.type('text/csv; charset=utf-8').send(`\uFEFF${make(b)}`);
+    }),
+  );
+}
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
 app.use(express.static(path.join(root, '..', 'public')));
 // Brand font served locally so the tool also works on an offline office network.
