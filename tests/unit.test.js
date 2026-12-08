@@ -8,7 +8,8 @@ import { PassThrough } from 'node:stream';
 import { writeZip } from '../server/zip.js';
 import { decodePng, encodePng, diffImages, thumbnail } from '../server/png.js';
 import { sanitizeConditions, sanitizeScroll, DEFAULT_CONDITIONS } from '../server/conditions.js';
-import { normalizeUrl, sanitizeAuthList, credentialsFor, sanitizeStorageState } from '../server/session.js';
+import { normalizeUrl, sanitizeAuthList, credentialsFor, sanitizeStorageState, engineOfError } from '../server/session.js';
+import { lighthouseConfig, summarize } from '../server/lighthouse.js';
 import { parseBreakpoints, sanitizeInspect } from '../server/inspect.js';
 import { DEVICES, resolveDevice } from '../server/devices.js';
 
@@ -199,4 +200,67 @@ test('device presets are complete and custom sizes are clamped', () => {
   const c = resolveDevice('custom', { width: 99999, height: 10 });
   assert.equal(c.viewport.width, 3840);
   assert.equal(c.viewport.height, 240);
+});
+
+/* ---------- Crash recovery ---------- */
+
+test('engineOfError tells which engine an uncaught Playwright error came from', () => {
+  const stack = (frame) => `Error: Assertion error\n    at ${frame} (C:/app/node_modules/playwright-core/lib/server/x.js:1:1)`;
+  assert.equal(engineOfError({ stack: stack('WKPage._onTargetCreated') }), 'webkit');
+  assert.equal(engineOfError({ stack: stack('FFPage._onCrashed') }), 'firefox');
+  assert.equal(engineOfError({ stack: stack('CRSession._onMessage') }), 'chromium');
+  assert.equal(engineOfError({ stack: stack('Connection.dispatch') }), 'unknown');
+  // Not from Playwright: a real bug in this server, which must not be swallowed.
+  assert.equal(engineOfError(new Error('boom')), null);
+  assert.equal(engineOfError(undefined), null);
+});
+
+/* ---------- Lighthouse ---------- */
+
+test('lighthouseConfig emulates the device screen and user agent', () => {
+  const phone = lighthouseConfig({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 3, userAgent: 'UA-iPhone', mobile: true });
+  assert.equal(phone.extends, 'lighthouse:default');
+  assert.equal(phone.settings.formFactor, 'mobile');
+  assert.deepEqual(phone.settings.screenEmulation, { mobile: true, width: 393, height: 852, deviceScaleFactor: 3, disabled: false });
+  assert.equal(phone.settings.emulatedUserAgent, 'UA-iPhone');
+  assert.equal(phone.settings.throttling, undefined, 'mobile keeps Lighthouse\'s standard throttling');
+
+  const desk = lighthouseConfig({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, userAgent: 'UA-desk', mobile: false });
+  assert.equal(desk.settings.formFactor, 'desktop');
+  assert.equal(desk.settings.screenEmulation.width, 1440);
+  assert.equal(desk.settings.emulatedUserAgent, 'UA-desk');
+  assert.ok(desk.settings.throttling, 'desktop uses Lighthouse\'s desktop throttling');
+});
+
+test('summarize keeps scores, metrics and what to fix first', () => {
+  const audit = (id, score, extra = {}) => ({ id, title: `Title of \`${id}\` [Learn more](https://x)`, score, scoreDisplayMode: 'numeric', displayValue: '', ...extra });
+  const lhr = {
+    finalDisplayedUrl: 'https://example.com/',
+    fetchTime: '2026-12-08T09:00:00.000Z',
+    lighthouseVersion: '13.7.0',
+    configSettings: { formFactor: 'mobile', screenEmulation: { width: 393, height: 852 } },
+    categories: {
+      performance: { score: 0.42, auditRefs: [{ id: 'largest-contentful-paint', group: 'metrics' }, { id: 'small-win' }, { id: 'big-win' }, { id: 'fine' }, { id: 'info' }] },
+      accessibility: { score: 0.9, auditRefs: [{ id: 'image-alt', weight: 10 }, { id: 'color-contrast', weight: 7 }] },
+      'best-practices': { score: 1, auditRefs: [] },
+      seo: { score: null, auditRefs: [] },
+    },
+    audits: {
+      'largest-contentful-paint': audit('largest-contentful-paint', 0.3, { displayValue: '4.1 s' }),
+      'small-win': audit('small-win', 0.5, { metricSavings: { LCP: 100 } }),
+      'big-win': audit('big-win', 0, { metricSavings: { LCP: 1200, FCP: 300 }, displayValue: 'Est savings 1.5 s' }),
+      fine: audit('fine', 1),
+      info: audit('info', 0, { scoreDisplayMode: 'informative' }),
+      'image-alt': audit('image-alt', 0),
+      'color-contrast': audit('color-contrast', 0),
+    },
+  };
+  const s = summarize(lhr, { reportId: 'r1' });
+  assert.deepEqual(s.scores, { performance: 42, accessibility: 90, 'best-practices': 100, seo: null });
+  assert.deepEqual(s.metrics.map((m) => [m.id, m.value]), [['largest-contentful-paint', '4.1 s']]);
+  assert.deepEqual(s.performance.map((a) => a.id), ['big-win', 'small-win'], 'biggest savings first, passing and informative audits left out');
+  assert.equal(s.performance[0].title, 'Title of big-win Learn more', 'markdown removed');
+  assert.deepEqual(s.issues.accessibility.map((a) => a.id), ['image-alt', 'color-contrast'], 'heaviest weight first');
+  assert.equal(s.reportId, 'r1');
+  assert.equal(s.screen.width, 393);
 });

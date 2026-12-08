@@ -4,6 +4,7 @@ import { buildIdentity, clientHints, describeIdentity, navigatorOverrides } from
 import { sanitizeConditions, contextOptions, applyConditions, scrollReporter, applyScroll, sanitizeScroll } from './conditions.js';
 import { inspectAt, collectBreakpoints, sanitizeInspect } from './inspect.js';
 import { auditPage, highlightElement } from './audit.js';
+import { requestLighthouse } from './lighthouse.js';
 
 const ENGINES = { chromium, firefox, webkit };
 // Firefox/WebKit have no CDP screencast, so they are captured by screenshots. The rate adapts:
@@ -341,6 +342,7 @@ export class Session {
     });
     this.context = context;
     this.device = device;
+    this.identity = identity;
     this.engine = engine;
     this.viewport = viewport;
     this.page = opened.page;
@@ -433,6 +435,11 @@ export class Session {
         const req = res.request();
         send({ t: 'net', status: res.status(), method: req.method(), url: res.url(), type: req.resourceType(), note: res.statusText() });
       }
+    });
+    // The tab's renderer died (out of memory, a GPU or renderer bug): the page stays frozen
+    // forever, so reopen the device the same way as when the whole browser dies.
+    page.on('crash', () => {
+      if (live()) this.recover('page_crashed');
     });
     page.on('dialog', async (dialog) => {
       send({ t: 'log', level: 'warning', text: `[${dialog.type()}] ${dialog.message()}`, source: 'dialog (auto-accepted)' });
@@ -937,6 +944,12 @@ export class Session {
             this.io.sendJson({ t: 'audit', error: String(err?.message || err).split('\n')[0].slice(0, 300) });
           }
         });
+      case 'lighthouse':
+        if (msg.cancel) {
+          this.lighthouseJob?.handle?.cancel();
+          return Promise.resolve();
+        }
+        return this.startLighthouse(msg);
       case 'highlight':
         return this.enqueue(async () => {
           if (!this.page || typeof msg.selector !== 'string') return;
@@ -982,17 +995,17 @@ export class Session {
    * device with a fresh context on the URL it was showing. If it fails again within a minute,
    * the URL itself probably triggers it: reopen on a blank page and tell the tester.
    */
-  async recover() {
+  async recover(reason) {
     if (!this.lastStart || !this.device || this.recovering || this.disposed) return;
     this.recovering = true;
     try {
-      await this.reopen();
+      await this.reopen(reason);
     } finally {
       this.recovering = false;
     }
   }
 
-  async reopen() {
+  async reopen(reason) {
     const now = Date.now();
     const repeated = now - (this.lastCrash || 0) < RECOVER_LOOP_MS;
     this.lastCrash = now;
@@ -1004,10 +1017,12 @@ export class Session {
       /* page already unusable */
     }
     const landscape = this.viewport ? this.viewport.width !== this.device.viewport.width : this.lastStart.landscape;
-    const code = repeated ? 'engine_failed_again' : 'engine_recovered';
+    const code = repeated ? 'engine_failed_again' : reason === 'page_crashed' ? 'page_crashed' : 'engine_recovered';
     const message = repeated
       ? `The ${this.engine} engine failed again on ${url}. The device was reopened on a blank page.`
-      : `The ${this.engine} engine had an internal error. The device was reopened.`;
+      : code === 'page_crashed'
+        ? `The page crashed in ${this.engine} (often out of memory). The device was reopened.`
+        : `The ${this.engine} engine had an internal error. The device was reopened.`;
     this.io.sendJson({ t: 'error', code, params: { engine: this.engine, url }, message });
     // Not through the queue: a stuck input on the broken page must not hold the restart back.
     this.queue = Promise.resolve();
@@ -1016,8 +1031,40 @@ export class Session {
     });
   }
 
+  /**
+   * Lighthouse on the URL this device shows, in its own Chromium with this device's screen, user
+   * agent, Basic Auth login and cookies (so a page behind a login is measured logged in).
+   */
+  async startLighthouse(msg) {
+    const url = this.page?.url() || '';
+    if (!/^https?:/i.test(url)) {
+      this.io.sendJson({ t: 'lighthouse', status: 'error', code: 'no_page', error: 'Open a page on this device first.' });
+      return;
+    }
+    this.lighthouseJob?.handle?.cancel();
+    const cookies = await this.context?.cookies().catch(() => []);
+    const job = {
+      url,
+      viewport: { ...this.viewport },
+      deviceScaleFactor: this.device.deviceScaleFactor,
+      userAgent: this.identity?.userAgent,
+      mobile: !!this.device.isMobile,
+      locale: msg.locale,
+      auth: credentialsFor(this.authList, url),
+      cookies: cookies || [],
+      onUpdate: (m) => {
+        if (this.lighthouseJob !== job || this.disposed) return;
+        if (['done', 'error', 'cancelled'].includes(m.status)) this.lighthouseJob = null;
+        this.io.sendJson({ t: 'lighthouse', url, ...m });
+      },
+    };
+    this.lighthouseJob = job;
+    job.handle = requestLighthouse(job);
+  }
+
   async dispose() {
     this.disposed = true;
+    this.lighthouseJob?.handle?.cancel();
     clearInterval(this.idleTimer);
     for (const [engine, focus] of engineFocus) if (focus.session === this) engineFocus.delete(engine);
     await this.stop();

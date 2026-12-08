@@ -66,10 +66,15 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
   - Klik untuk pin satu elemen, lalu arahkan ke elemen lain untuk melihat jaraknya (gap antar-elemen, atau inset bila satu di dalam yang lain).
   - **Breakpoint** situs dibaca dari CSS (termasuk stylesheet lintas domain dan sintaks `width >= 768px`). Yang aktif di lebar perangkat ini disorot. Klik satu breakpoint untuk membuka perangkat custom selebar itu.
   - Selama inspect, klik tidak diteruskan ke halaman; wheel tetap scroll. `Esc` untuk berhenti.
-- **Audit aksesibilitas dan SEO** (ikon clipboard di header perangkat):
+- **Audit aksesibilitas, SEO, dan Lighthouse** (ikon clipboard di header perangkat):
   - Aksesibilitas memakai axe-core (WCAG 2.2 A/AA + best practice), dijalankan di perangkat itu dengan viewport, user agent, bahasa, dan mode gelapnya sendiri.
   - SEO dan responsif: scroll ke samping (lebar halaman vs layar, dengan elemen penyebabnya), meta viewport (termasuk yang memblokir zoom), teks < 12px, title, meta description, jumlah H1, `lang`, canonical, noindex, Open Graph, Twitter card, hreflang, alt gambar, link tanpa teks, JSON-LD, favicon, mixed content.
   - **Tunjukkan di perangkat** menggulir perangkat ke elemen bermasalah dan menyorotnya 4 detik. **Semua perangkat terbuka** menampilkan ringkasan per perangkat. **Salin sebagai Markdown** untuk tiket.
+  - **Lighthouse** (performa, aksesibilitas, praktik terbaik, SEO), dijalankan dengan tombol tersendiri karena butuh ±20–60 detik:
+    - jalan di Chromium tersendiri yang meniru layar dan user agent perangkat itu, dengan throttling standar Lighthouse (mobile untuk HP/tablet, desktop untuk desktop). Skornya sebanding dengan PageSpeed Insights, bukan dengan engine atau setelan jaringan perangkat itu;
+    - halaman di balik login tetap bisa diukur: password Basic Auth situs itu (hanya untuk origin-nya, tidak dikirim ke pihak ketiga) dan cookie perangkat itu ikut dipakai;
+    - hasilnya: 4 skor, Core Web Vitals (FCP, LCP, TBT, CLS, Speed Index), "Perbaiki dulu" diurutkan dari penghematan terbesar, dan daftar yang perlu diperbaiki per kategori. **Buka laporan lengkap** atau **Unduh laporan** untuk laporan HTML Lighthouse (dalam bahasa tool, disimpan 1 jam);
+    - satu run berjalan pada satu waktu supaya pengukuran performa tidak saling mengganggu. Run lain menunggu giliran, dengan posisi antrean ditampilkan. **Jalankan Lighthouse di semua perangkat** ada di tampilan semua perangkat.
 - **Laporan bug sekali klik.** Ikon kumbang di header perangkat membuka editor laporan:
   - screenshot area terlihat atau halaman penuh, dengan anotasi panah, kotak, pena dan teks (5 warna, undo);
   - judul dan catatan (template langkah / seharusnya / yang terjadi);
@@ -86,7 +91,7 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
 
 ## Menjalankan
 
-Butuh Node.js 22+.
+Butuh Node.js 22.19+ (syarat Lighthouse).
 
 ```powershell
 npm install
@@ -120,6 +125,8 @@ Buka <http://localhost:5177>. Untuk pengembangan, `npm run dev` me-restart serve
 | `BATCH_CONCURRENCY` | `2` | Jumlah perangkat yang diproses bersamaan dalam satu batch screenshot |
 | `BATCH_KEEP_MIN` | `60` | Berapa menit hasil batch disimpan di server (folder temp `wqa-batch`) |
 | `BATCH_DIR` | `<temp>/wqa-batch` | Folder hasil batch. Dikosongkan setiap server mulai |
+| `LIGHTHOUSE_CONCURRENCY` | `1` | Jumlah run Lighthouse bersamaan. Lebih dari 1 membuat skor performa kurang akurat |
+| `LIGHTHOUSE_TIMEOUT_S` | `150` | Batas waktu satu run Lighthouse |
 
 Contoh menjalankan untuk dipakai bersama di LAN:
 
@@ -149,8 +156,12 @@ Buka `http://<server>:5177`. Compose memberi `shm_size: 2gb` (Chromium crash den
 npm test
 ```
 
-- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat), tanpa browser, ±2 detik.
-- `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, lalu membuka perangkat di Chromium, WebKit, dan Firefox (frame, inspect, breakpoint, audit, scroll, kondisi pengunjung), batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap. ±25 detik, butuh browser Playwright.
+- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse), tanpa browser, ±3 detik.
+- `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±2 menit:
+  - perangkat di Chromium, WebKit, dan Firefox: frame, inspect, breakpoint, audit, scroll, kondisi pengunjung;
+  - **pemulihan crash** di ketiga engine, dengan mematikan proses sungguhan: proses browser dimatikan (perangkat dibuka ulang di URL yang sama, server tetap hidup), dimatikan lagi dalam 1 menit (dibuka di halaman kosong), dan proses render tab dimatikan (tab crash, perangkat dibuka ulang);
+  - Lighthouse pada halaman ber-Basic Auth dengan iPhone, termasuk batal dan laporan HTML;
+  - batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap.
 
 ## Cara pakai singkat
 
@@ -196,6 +207,7 @@ Browser QA (public/)                 Server Node (server/)
 - **Tahan crash.**
   - Playwright kadang melempar error dari dalam dirinya sendiri, misalnya `Assertion error` di `WKPage._onTargetCreated` saat halaman WebKit menavigasi ulang dirinya ketika navigasi lintas-proses belum selesai. Server tidak ikut mati. Hanya perangkat engine itu yang sedang bernavigasi yang dibuka ulang di URL yang sama.
   - Bila proses browser mati, browser diluncurkan ulang dan perangkatnya dibuka ulang.
+  - Bila hanya tab-nya yang crash (proses render mati, misalnya kehabisan memori di situs berat), perangkat itu dibuka ulang di URL yang sama.
   - Bila gagal lagi dalam 1 menit, perangkat dibuka di halaman kosong dan tester diberi tahu.
 - **Sambung ulang otomatis.** Bila server restart atau koneksi putus, tiap perangkat menyambung ulang sendiri (1, 2, 4 … maks 10 detik, 8 kali) dan membuka URL terakhirnya.
 - **Angka fps** di header tiap perangkat menunjukkan frame yang benar-benar tergambar per detik. Angka ini hanya muncul saat layar bergerak.
@@ -228,6 +240,7 @@ File utama:
 - [server/png.js](server/png.js), [server/diff-worker.js](server/diff-worker.js): decode/encode PNG dan diff piksel untuk perbandingan visual
 - [server/inspect.js](server/inspect.js): box model di bawah kursor, elemen yang di-pin, breakpoint CSS
 - [server/audit.js](server/audit.js): axe-core dan cek SEO/responsif, sorot elemen
+- [server/lighthouse.js](server/lighthouse.js): antrean Lighthouse, emulasi perangkat, Basic Auth per origin, laporan HTML
 - [public/app.js](public/app.js): UI, pane perangkat, penerusan input, log
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js): bar perangkat, inspect, audit
@@ -250,7 +263,8 @@ File utama:
 - **Sinkron scroll mengikuti scroll halaman utama** (`window`). Situs yang menggulir di dalam elemen sendiri (mis. smooth-scroll berbasis transform) tidak ikut tersinkron.
 - **Bar perangkat adalah perkiraan.** Tinggi bar memakai ukuran umum (status bar, Safari, Chrome) dan ukuran layar dari Playwright bila ada. Bar Safari/Chrome yang mengecil saat scroll, keyboard virtual, dan toolbar iOS 26 yang mengambang tidak disimulasikan. Pakai untuk melihat posisi elemen terhadap bar, bukan untuk ukuran pixel yang pasti.
 - **Diff piksel tidak memahami pergeseran.** Bila satu elemen di atas bertambah tinggi, semua yang di bawahnya bergeser dan ikut dihitung berubah, jadi Δ % bisa besar walau perubahannya kecil. Badge ↕ dan daftar area berubah membantu menemukan titik awalnya. Konten dinamis (jam, slider acak, iklan, video) juga terhitung.
-- **Audit otomatis menemukan sebagian masalah saja.** axe-core menangkap kira-kira sepertiga masalah aksesibilitas; navigasi keyboard, urutan fokus, dan screen reader tetap perlu dicek manual. Audit tidak memeriksa iframe. Lighthouse (skor performa) tidak dipakai karena hanya jalan di Chromium dengan page load-nya sendiri.
+- **Audit otomatis menemukan sebagian masalah saja.** axe-core menangkap kira-kira sepertiga masalah aksesibilitas; navigasi keyboard, urutan fokus, dan screen reader tetap perlu dicek manual. Audit tidak memeriksa iframe.
+- **Lighthouse selalu Chromium.** Skornya menunjukkan halaman di Chromium dengan layar perangkat itu, bukan di Safari atau Firefox. Halaman dimuat ulang dari awal, jadi status yang dibuat dengan klik di perangkat (menu terbuka, isi form, langkah checkout) tidak ikut; login lewat cookie dan Basic Auth ikut. localStorage tidak ikut. Skor performa bisa berbeda beberapa poin antar-run dan tergantung beban server; bandingkan dengan beberapa run.
 - **Inspect membaca elemen teratas di titik kursor** (`elementFromPoint`). Elemen di dalam iframe dan shadow DOM tertutup tidak bisa dipilih.
 - **Password staging terikat ke satu context per situs.** Pindah ke situs lain yang juga berpassword membuat perangkat dibuka ulang (±1 detik); cookie dan localStorage ikut dibawa.
 - **Password staging disimpan apa adanya di localStorage browser QA.** Jangan simpan password produksi atau akun pribadi di sini.

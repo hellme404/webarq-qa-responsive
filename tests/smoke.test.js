@@ -1,6 +1,8 @@
 /* Smoke tests: start the real server on a spare port, open devices on a local test site in all three
- * engines and run the main features end to end. Needs the Playwright browsers
- * (`npm run setup:browsers`). Takes about a minute. Run with `npm run test:smoke`. */
+ * engines and run the main features end to end, including recovery after a browser or a tab
+ * crashes (by killing the real processes) and a Lighthouse run behind Basic Auth. Needs the
+ * Playwright browsers (`npm run setup:browsers`). Takes about two minutes.
+ * Run with `npm run test:smoke`. */
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +11,7 @@ import zlib from 'node:zlib';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 
@@ -20,6 +22,9 @@ let site; // local test site
 let SITE_PORT;
 let server;
 let batchDir;
+const PRIVATE_AUTH = { username: 'qa', password: 'smoke-secret' };
+let privateHits = 0; // authorized requests for /private
+let serverLog = '';
 
 /* ---------- Test site ---------- */
 
@@ -52,6 +57,14 @@ function startSite() {
         res.setHeader('content-type', 'application/gzip');
         return res.end(zlib.gzipSync(`<urlset>${urls.map((u) => `<url><loc><![CDATA[${host}${u}]]></loc></url>`).join('')}</urlset>`));
       }
+      if (req.url === '/private') {
+        const expected = `Basic ${Buffer.from(`${PRIVATE_AUTH.username}:${PRIVATE_AUTH.password}`).toString('base64')}`;
+        if (req.headers.authorization !== expected) {
+          res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="smoke"' });
+          return res.end('Authentication required');
+        }
+        privateHits++;
+      }
       res.setHeader('content-type', 'text/html');
       res.end(PAGE(req.url === '/' ? 'Smoke home' : `Smoke ${req.url}`));
     });
@@ -72,8 +85,8 @@ async function startServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
-  server.stdout.on('data', (d) => (log += d));
-  server.stderr.on('data', (d) => (log += d));
+  server.stdout.on('data', (d) => ((log += d), (serverLog += d)));
+  server.stderr.on('data', (d) => ((log += d), (serverLog += d)));
   for (let i = 0; i < 100; i++) {
     try {
       if ((await fetch(`${API}/api/health`)).ok) return;
@@ -104,8 +117,13 @@ function openDevice(start) {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
   const dev = { ws, messages: [], frames: 0, waiters: [] };
   ws.on('message', (data, isBinary) => {
-    if (isBinary) return void dev.frames++;
+    if (isBinary) {
+      dev.frames++;
+      dev.frameAfter = dev.messages.length; // a frame arrived after this many messages
+      return;
+    }
     const msg = JSON.parse(data.toString());
+    msg._at = Date.now();
     dev.messages.push(msg);
     for (const w of [...dev.waiters]) if (w.pred(msg)) w.resolve(msg);
   });
@@ -196,6 +214,165 @@ for (const c of CASES) {
     }
   });
 }
+
+/* ---------- Crash recovery ---------- */
+
+/** Every process on the machine: { pid, ppid, cmd }. */
+function processes() {
+  if (process.platform === 'win32') {
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine | ConvertTo-Json -Compress'], {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    });
+    return JSON.parse(out).map((p) => ({ pid: p.ProcessId, ppid: p.ParentProcessId, cmd: p.CommandLine || '' }));
+  }
+  return execFileSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8', maxBuffer: 64 << 20 })
+    .split('\n')
+    .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l))
+    .filter(Boolean)
+    .map(([, pid, ppid, cmd]) => ({ pid: Number(pid), ppid: Number(ppid), cmd }));
+}
+
+function descendants(all, pid) {
+  const out = [];
+  for (let level = [pid]; level.length; ) {
+    level = all.filter((p) => level.includes(p.ppid)).map((p) => (out.push(p), p.pid));
+  }
+  return out;
+}
+
+// The browser Playwright launched for an engine is a child of the server process.
+const ENGINE_PROCESS = { chromium: /chrom(e|ium)/i, firefox: /firefox/i, webkit: /webkit|playwright\.exe|minibrowser|pw_run/i };
+// The process that renders the page: killing it crashes the tab but leaves the browser running.
+const RENDERER_PROCESS = { chromium: /--type=renderer/, firefox: /-contentproc\b.*(-isForBrowser|\btab\b)/, webkit: /WebKitWebProcess/i };
+
+/** Kill the engine's whole browser (what = 'browser') or only its page renderers (what = 'tab'). */
+function crash(engine, what) {
+  const all = processes();
+  const roots = all.filter((p) => p.ppid === server.pid && ENGINE_PROCESS[engine].test(p.cmd));
+  assert.equal(roots.length, 1, `one ${engine} browser under the server, found ${roots.length}`);
+  const tree = descendants(all, roots[0].pid);
+  const victims = what === 'browser' ? [roots[0], ...tree] : tree.filter((p) => RENDERER_PROCESS[engine].test(p.cmd));
+  assert.ok(victims.length, `found ${what} processes of ${engine}`);
+  for (const p of victims) {
+    try {
+      process.kill(p.pid, 'SIGKILL');
+    } catch {
+      /* already gone with its parent */
+    }
+  }
+}
+
+/** Waits for a message that arrives after the first `since` messages. */
+const later = (dev, since, pred, ms, label) => dev.waitFor((m) => dev.messages.indexOf(m) >= since && pred(m), ms, label);
+
+async function openLoaded(deviceId, engine, url) {
+  const dev = await openDevice({ deviceId, engine, url });
+  const ready = await dev.waitFor((m) => m.t === 'ready' || (m.t === 'error' && m.fatal), 60_000, 'ready');
+  assert.equal(ready.t, 'ready', JSON.stringify(ready));
+  await dev.waitFor((m) => m.t === 'loaded' && m.url === url, 30_000, 'loaded');
+  return dev;
+}
+
+/**
+ * After a crash: the error code, a fresh `ready`, the URL loaded again and frames of the new page.
+ * Firefox sends no repeated frame of a still page, so frames are counted from `ready`, not from
+ * `loaded` (the last one may arrive before that).
+ */
+async function expectReopened(dev, since, code, url) {
+  const err = await later(dev, since, (m) => m.t === 'error', 30_000, code);
+  assert.equal(err.code, code, JSON.stringify(err));
+  assert.ok(!err.fatal, 'not fatal');
+  const idx = dev.messages.indexOf(err);
+  const ready = await later(dev, idx, (m) => m.t === 'ready' || (m.t === 'error' && m.fatal), 60_000, 'ready after the crash');
+  assert.equal(ready.t, 'ready', JSON.stringify(ready));
+  if (url) await later(dev, idx, (m) => m.t === 'loaded' && m.url === url, 30_000, 'page loaded again');
+  const readyIdx = dev.messages.indexOf(ready);
+  for (let i = 0; i < 50 && !(dev.frameAfter > readyIdx); i++) await new Promise((r) => setTimeout(r, 200));
+  const t0 = dev.messages[since]?._at || Date.now();
+  const timeline = () => dev.messages.slice(since).map((m) => `+${m._at - t0}ms ${m.t}${m.code ? `:${m.code}` : ''}${m.url ? ` ${m.url}` : ''}`).join('\n');
+  assert.ok(dev.frameAfter > readyIdx, `frames flow again\n${timeline()}\nserver log:\n${serverLog.slice(-3000)}`);
+}
+
+const CRASH_CASES = [
+  { deviceId: 'galaxy-a55', engine: 'chromium' },
+  { deviceId: 'iphone-16', engine: 'webkit' },
+  { deviceId: 'desktop-1280', engine: 'firefox' },
+];
+
+for (const c of CRASH_CASES) {
+  test(`recovery: ${c.engine} browser process killed`, { timeout: 120_000 }, async () => {
+    const url = `http://127.0.0.1:${SITE_PORT}/about`;
+    const dev = await openLoaded(c.deviceId, c.engine, url);
+    try {
+      let since = dev.messages.length;
+      crash(c.engine, 'browser');
+      await expectReopened(dev, since, 'engine_recovered', url);
+      assert.ok((await fetch(`${API}/api/health`)).ok, 'the server is still up');
+
+      // A second crash within a minute: the URL itself may cause it, so reopen on a blank page.
+      since = dev.messages.length;
+      crash(c.engine, 'browser');
+      await expectReopened(dev, since, 'engine_failed_again', null);
+    } finally {
+      dev.close();
+    }
+  });
+
+  test(`recovery: ${c.engine} tab crash (renderer killed)`, { timeout: 120_000 }, async () => {
+    const url = `http://127.0.0.1:${SITE_PORT}/contact`;
+    const dev = await openLoaded(c.deviceId, c.engine, url);
+    try {
+      const since = dev.messages.length;
+      crash(c.engine, 'tab');
+      await expectReopened(dev, since, 'page_crashed', url);
+    } finally {
+      dev.close();
+    }
+  });
+}
+
+/* ---------- Lighthouse ---------- */
+
+test('lighthouse: a page behind Basic Auth, emulating an iPhone, cancel and report', { timeout: 240_000 }, async () => {
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  const url = `${origin}/private`;
+  const dev = await openDevice({ deviceId: 'iphone-16', engine: 'webkit', url, auth: [{ origin, ...PRIVATE_AUTH }] });
+  try {
+    await dev.waitFor((m) => m.t === 'loaded' && m.url === url, 60_000, 'loaded');
+
+    // Cancel while it runs.
+    let since = dev.messages.length;
+    dev.send({ t: 'lighthouse', locale: 'en' });
+    await later(dev, since, (m) => m.t === 'lighthouse' && m.status === 'running', 30_000, 'running');
+    dev.send({ t: 'lighthouse', cancel: true });
+    await later(dev, since, (m) => m.t === 'lighthouse' && m.status === 'cancelled', 30_000, 'cancelled');
+
+    const hitsBefore = privateHits;
+    since = dev.messages.length;
+    dev.send({ t: 'lighthouse', locale: 'id' });
+    const end = await later(dev, since, (m) => m.t === 'lighthouse' && (m.status === 'done' || m.status === 'error'), 200_000, 'lighthouse result');
+    assert.equal(end.status, 'done', end.error);
+    const r = end.result;
+    assert.equal(end.url, url);
+    assert.ok(privateHits > hitsBefore, 'Lighthouse got through Basic Auth');
+    assert.equal(r.formFactor, 'mobile');
+    assert.deepEqual(r.screen, { width: 393, height: 659 }, 'the iPhone 16 viewport (screen minus Safari bars)');
+    for (const cat of ['performance', 'accessibility', 'best-practices', 'seo']) {
+      assert.ok(r.scores[cat] >= 0 && r.scores[cat] <= 100, `${cat} score ${r.scores[cat]}`);
+    }
+    assert.equal(r.metrics.length, 5);
+    assert.ok(!r.runtimeError, r.runtimeError);
+
+    const report = await fetch(`${API}/api/lighthouse/${r.reportId}`);
+    assert.equal(report.status, 200);
+    assert.match(report.headers.get('content-security-policy'), /sandbox/);
+    assert.match(await report.text(), /Lighthouse/);
+    assert.equal((await fetch(`${API}/api/lighthouse/not-a-report`)).status, 404);
+  } finally {
+    dev.close();
+  }
+});
 
 /* ---------- Batch + comparison ---------- */
 

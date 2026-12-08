@@ -16,7 +16,7 @@ import {
   COND_ICON,
 } from './conditions.js';
 import { chromeSpec, chromeNodes } from './chrome.js';
-import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, renderAuditTexts } from './audit.js';
+import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, onLighthouseMessage, renderAuditTexts } from './audit.js';
 import { INSPECT_ICON, initInspect, attachInspect, renderInspectTexts, toggleInspect, onInspectMessage, refreshInspect, layoutInspect, isInspecting } from './inspect.js';
 
 const ICONS = {
@@ -374,6 +374,8 @@ class Pane {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
     const ws = new WebSocket(`${proto}://${location.host}/ws`);
     ws.binaryType = 'blob';
+    // A Lighthouse run belongs to the old connection's session, which the server cancelled.
+    if (this.lighthouse?.status === 'queued' || this.lighthouse?.status === 'running') onLighthouseMessage(this, { status: 'cancelled' });
     this.ws = ws;
     this.setStatus('loading', 'overlay.preparing');
 
@@ -554,6 +556,9 @@ class Pane {
         break;
       case 'audit':
         onAuditMessage(this, msg);
+        break;
+      case 'lighthouse':
+        onLighthouseMessage(this, msg);
         break;
       default:
         onPaneMessage(this, msg);

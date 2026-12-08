@@ -2,12 +2,12 @@
  * detail, or every open device side by side (sideways scrolling, for example, is a per-device
  * problem). "Show" scrolls the live device to the element and outlines it. */
 
-import { t, addStrings } from './i18n.js';
+import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal } from './dom.js';
 
 addStrings({
   en: {
-    'audit.paneButton': 'Audit: accessibility and SEO on this device',
+    'audit.paneButton': 'Audit: accessibility, SEO and Lighthouse on this device',
     'audit.title': 'Audit · {device}',
     'audit.running': 'Checking the page…',
     'audit.rerun': 'Run again',
@@ -65,9 +65,35 @@ addStrings({
     'chk.missing': 'missing',
     'chk.chars': '{n} characters',
     'err.highlight_missing': 'That element is no longer on the page.',
+    'lh.title': 'Lighthouse',
+    'lh.sub': 'Measured in its own Chromium with this device\'s screen and user agent, using Lighthouse\'s standard {mode} throttling (the same as PageSpeed Insights), not this device\'s engine or network setting. Takes about 20–60 seconds.',
+    'lh.mobile': 'mobile',
+    'lh.desktop': 'desktop',
+    'lh.run': 'Run Lighthouse',
+    'lh.rerun': 'Run Lighthouse again',
+    'lh.queued': 'Waiting for a free slot (number {n} in line)…',
+    'lh.running': 'Lighthouse is running… {s} s',
+    'lh.cancel': 'Cancel',
+    'lh.failed': 'Lighthouse failed: {error}',
+    'lh.open': 'Open the full report',
+    'lh.download': 'Download report',
+    'lh.otherUrl': 'Result for {url}, not the page open now.',
+    'lh.cat.performance': 'Performance',
+    'lh.cat.accessibility': 'Accessibility',
+    'lh.cat.best-practices': 'Best practices',
+    'lh.cat.seo': 'SEO',
+    'lh.fixFirst': 'Fix first (performance)',
+    'lh.issues': '{cat}: {n} to fix',
+    'lh.allGood': 'Nothing important to fix.',
+    'lh.meta': 'Lighthouse {v} · {screen} · {time} · {s} s',
+    'lh.col': 'Lighthouse',
+    'lh.runAll': 'Run Lighthouse on all devices',
+    'lh.short': 'P {p} · A {a} · BP {b} · SEO {s}',
+    'lh.notRun': 'not run',
+    'err.no_page': 'Open a page on this device first.',
   },
   id: {
-    'audit.paneButton': 'Audit: aksesibilitas dan SEO di perangkat ini',
+    'audit.paneButton': 'Audit: aksesibilitas, SEO, dan Lighthouse di perangkat ini',
     'audit.title': 'Audit · {device}',
     'audit.running': 'Memeriksa halaman…',
     'audit.rerun': 'Jalankan ulang',
@@ -125,6 +151,32 @@ addStrings({
     'chk.missing': 'tidak ada',
     'chk.chars': '{n} karakter',
     'err.highlight_missing': 'Elemen itu sudah tidak ada di halaman.',
+    'lh.title': 'Lighthouse',
+    'lh.sub': 'Diukur di Chromium tersendiri dengan layar dan user agent perangkat ini, memakai throttling {mode} standar Lighthouse (sama seperti PageSpeed Insights), bukan engine atau setelan jaringan perangkat ini. Butuh sekitar 20–60 detik.',
+    'lh.mobile': 'mobile',
+    'lh.desktop': 'desktop',
+    'lh.run': 'Jalankan Lighthouse',
+    'lh.rerun': 'Jalankan Lighthouse lagi',
+    'lh.queued': 'Menunggu giliran (antrean ke-{n})…',
+    'lh.running': 'Lighthouse sedang berjalan… {s} dtk',
+    'lh.cancel': 'Batal',
+    'lh.failed': 'Lighthouse gagal: {error}',
+    'lh.open': 'Buka laporan lengkap',
+    'lh.download': 'Unduh laporan',
+    'lh.otherUrl': 'Hasil untuk {url}, bukan halaman yang terbuka sekarang.',
+    'lh.cat.performance': 'Performa',
+    'lh.cat.accessibility': 'Aksesibilitas',
+    'lh.cat.best-practices': 'Praktik terbaik',
+    'lh.cat.seo': 'SEO',
+    'lh.fixFirst': 'Perbaiki dulu (performa)',
+    'lh.issues': '{cat}: {n} perlu diperbaiki',
+    'lh.allGood': 'Tidak ada yang penting untuk diperbaiki.',
+    'lh.meta': 'Lighthouse {v} · {screen} · {time} · {s} dtk',
+    'lh.col': 'Lighthouse',
+    'lh.runAll': 'Jalankan Lighthouse di semua perangkat',
+    'lh.short': 'P {p} · A {a} · BP {b} · SEO {s}',
+    'lh.notRun': 'belum dijalankan',
+    'err.no_page': 'Buka halaman di perangkat ini dulu.',
   },
 });
 
@@ -136,6 +188,7 @@ const LEVEL_ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 
 let ctx = { panes: () => [], engineName: (e) => e };
 let modal = null; // { mode: 'one' | 'all', paneId }
+let ticker = null; // re-renders the elapsed seconds while a Lighthouse run is going
 
 export function initAudit(context) {
   ctx = { ...ctx, ...context };
@@ -160,6 +213,122 @@ export function onAuditMessage(pane, msg) {
   if (modal) render();
 }
 
+/* ---------- Lighthouse (runs on the server, queued; see server/lighthouse.js) ---------- */
+
+const LH_CATS = ['performance', 'accessibility', 'best-practices', 'seo'];
+const lhBusy = (p) => p.lighthouse && (p.lighthouse.status === 'queued' || p.lighthouse.status === 'running');
+
+function runLighthouse(pane) {
+  if (!hasPage(pane) || lhBusy(pane)) return;
+  pane.lighthouse = { status: 'queued', position: 0, url: pane.currentUrl, result: pane.lighthouse?.result };
+  pane.send({ t: 'lighthouse', locale: getLang() });
+}
+
+function cancelLighthouse(pane) {
+  pane.send({ t: 'lighthouse', cancel: true });
+}
+
+export function onLighthouseMessage(pane, msg) {
+  const prev = pane.lighthouse || {};
+  const keep = prev.result; // the last result stays visible while a new run is queued or fails
+  if (msg.status === 'queued') pane.lighthouse = { status: 'queued', position: msg.position, url: msg.url, result: keep };
+  else if (msg.status === 'running') pane.lighthouse = { status: 'running', startedAt: Date.now(), url: msg.url, result: keep };
+  else if (msg.status === 'done') pane.lighthouse = { status: 'done', url: msg.url, result: msg.result };
+  else if (msg.status === 'cancelled') pane.lighthouse = keep ? { status: 'done', url: keep.url, result: keep } : null;
+  else pane.lighthouse = { status: 'error', error: msg.code ? t(`err.${msg.code}`) : msg.error, url: msg.url, result: keep };
+  if (modal) render();
+}
+
+const lhClass = (s) => (s === null || s === undefined ? 'na' : s >= 90 ? 'good' : s >= 50 ? 'avg' : 'bad');
+const lhMetricClass = (s) => (typeof s !== 'number' ? 'na' : s >= 0.9 ? 'good' : s >= 0.5 ? 'avg' : 'bad');
+
+function gauge(cat, score) {
+  const r = 26;
+  const c = 2 * Math.PI * r;
+  const fill = score === null || score === undefined ? 0 : (score / 100) * c;
+  const svg = `<svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${r}" class="lh-track"/><circle cx="32" cy="32" r="${r}" class="lh-arc" stroke-dasharray="${fill} ${c}" transform="rotate(-90 32 32)"/></svg>`;
+  return el('div', { className: `lh-gauge ${lhClass(score)}` }, [
+    el('div', { className: 'lh-ring', innerHTML: svg }, [el('span', { textContent: score ?? '?' })]),
+    el('small', { textContent: t(`lh.cat.${cat}`) }),
+  ]);
+}
+
+function lighthouseSection(pane) {
+  const lh = pane.lighthouse;
+  const mode = (pane.lighthouse?.result?.formFactor || (pane.category === 'desktop' ? 'desktop' : 'mobile')) === 'desktop' ? t('lh.desktop') : t('lh.mobile');
+  const parts = [el('h4', { textContent: t('lh.title') }), el('p', { className: 'modal-note', textContent: t('lh.sub', { mode }) })];
+  const actions = [];
+  if (lhBusy(pane)) {
+    const text = lh.status === 'queued' ? t('lh.queued', { n: lh.position || 1 }) : t('lh.running', { s: Math.round((Date.now() - lh.startedAt) / 1000) });
+    parts.push(
+      el('div', { className: 'lh-progress' }, [
+        el('div', { className: 'spinner' }),
+        el('span', { className: 'lh-progress-text', textContent: text }),
+        el('button', { type: 'button', className: 'btn small ghost', textContent: t('lh.cancel'), onclick: () => cancelLighthouse(pane) }),
+      ]),
+    );
+  } else {
+    actions.push(el('button', { type: 'button', className: 'btn small primary', textContent: lh?.result ? t('lh.rerun') : t('lh.run'), disabled: !hasPage(pane), onclick: () => (runLighthouse(pane), render()) }));
+  }
+  if (lh?.status === 'error') parts.push(el('p', { className: 'audit-error', textContent: t('lh.failed', { error: lh.error }) }));
+  const r = lh?.result;
+  if (r) {
+    const href = `/api/lighthouse/${encodeURIComponent(r.reportId)}`;
+    actions.push(
+      el('a', { className: 'btn small', href, target: '_blank', rel: 'noopener', textContent: t('lh.open') }),
+      el('a', { className: 'btn small ghost', href: `${href}?download=1`, textContent: t('lh.download') }),
+    );
+  }
+  if (actions.length) parts.push(el('div', { className: 'audit-tools lh-actions' }, actions));
+  if (r) parts.push(...lighthouseResult(pane, r));
+  return el('section', { className: 'audit-section lh' }, parts);
+}
+
+function lighthouseResult(pane, r) {
+  const time = new Date(r.at).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
+  const screen = r.screen ? `${t(`lh.${r.formFactor === 'desktop' ? 'desktop' : 'mobile'}`)} ${r.screen.width}×${r.screen.height}` : r.formFactor;
+  const out = [];
+  if (r.url && pane.currentUrl && r.url !== pane.currentUrl) out.push(el('p', { className: 'modal-note', textContent: t('lh.otherUrl', { url: r.url }) }));
+  out.push(el('div', { className: 'lh-gauges' }, LH_CATS.map((c) => gauge(c, r.scores[c]))));
+  out.push(el('small', { className: 'lh-meta', textContent: t('lh.meta', { v: r.version, screen, time, s: Math.round((r.durationMs || 0) / 1000) }) }));
+  if (r.runtimeError) out.push(el('p', { className: 'audit-error', textContent: r.runtimeError }));
+  for (const w of r.warnings || []) out.push(el('p', { className: 'modal-note lh-warn', textContent: w }));
+  out.push(
+    el(
+      'div',
+      { className: 'lh-metrics' },
+      r.metrics.map((m) => el('div', { className: `lh-metric ${lhMetricClass(m.score)}` }, [el('small', { textContent: m.title }), el('strong', { textContent: m.value || '–' })])),
+    ),
+  );
+  const list = (items) => el('ul', { className: 'lh-list' }, items.map((i) => el('li', { className: lhMetricClass(i.score) }, [el('span', { textContent: i.title }), i.value ? el('small', { textContent: i.value }) : null])));
+  if (r.performance.length) out.push(el('details', { className: 'audit-v', open: true }, [el('summary', {}, [el('span', { className: 'audit-v-title', textContent: t('lh.fixFirst') }), el('small', { textContent: String(r.performance.length) })]), list(r.performance)]));
+  for (const cat of ['accessibility', 'best-practices', 'seo']) {
+    const items = r.issues[cat] || [];
+    if (!items.length) continue;
+    out.push(el('details', { className: 'audit-v' }, [el('summary', {}, [el('span', { className: 'audit-v-title', textContent: t('lh.issues', { cat: t(`lh.cat.${cat}`), n: items.length }) })]), list(items)]));
+  }
+  if (!r.performance.length && LH_CATS.every((c) => !(r.issues[c] || []).length)) out.push(el('p', { className: 'audit-ok', textContent: t('lh.allGood') }));
+  return out;
+}
+
+const lhShort = (r) => t('lh.short', { p: r.scores.performance ?? '?', a: r.scores.accessibility ?? '?', b: r.scores['best-practices'] ?? '?', s: r.scores.seo ?? '?' });
+
+function syncTicker() {
+  const need = modal && ctx.panes().some((p) => p.lighthouse?.status === 'running');
+  if (need && !ticker) {
+    ticker = setInterval(() => {
+      if (!modal) return syncTicker();
+      for (const p of ctx.panes()) {
+        const node = modal.body.querySelector(`[data-lh-pane="${p.id}"] .lh-progress-text`);
+        if (node && p.lighthouse?.status === 'running') node.textContent = t('lh.running', { s: Math.round((Date.now() - p.lighthouse.startedAt) / 1000) });
+      }
+    }, 1000);
+  } else if (!need && ticker) {
+    clearInterval(ticker);
+    ticker = null;
+  }
+}
+
 /** Re-render after a language switch. */
 export function renderAuditTexts() {
   if (modal) render();
@@ -167,7 +336,7 @@ export function renderAuditTexts() {
 
 function open(state) {
   if (!modal) {
-    const m = openModal({ title: '', className: 'audit-modal', onClose: () => (modal = null) });
+    const m = openModal({ title: '', className: 'audit-modal', onClose: () => ((modal = null), syncTicker()) });
     modal = { ...m };
   }
   Object.assign(modal, state);
@@ -176,10 +345,13 @@ function open(state) {
 
 function render() {
   const panes = ctx.panes();
-  if (modal.mode === 'all') return renderAll(panes);
-  const pane = panes.find((p) => p.id === modal.paneId);
-  if (!pane) return modal.close();
-  renderOne(pane, panes);
+  if (modal.mode === 'all') renderAll(panes);
+  else {
+    const pane = panes.find((p) => p.id === modal.paneId);
+    if (!pane) return modal.close();
+    renderOne(pane, panes);
+  }
+  syncTicker();
 }
 
 /* ---------- One device ---------- */
@@ -214,6 +386,11 @@ function renderOne(pane, panes) {
   else if (a?.loading) parts.push(el('div', { className: 'audit-loading' }, [el('div', { className: 'spinner' }), el('span', { textContent: t('audit.running') })]));
   else if (a?.error) parts.push(el('p', { className: 'audit-error', textContent: t('audit.failed', { error: a.error }) }));
   else if (a?.result) parts.push(...resultView(pane, a.result));
+  if (hasPage(pane) || pane.lighthouse) {
+    const lh = lighthouseSection(pane);
+    lh.dataset.lhPane = pane.id;
+    parts.push(lh);
+  }
   modal.body.replaceChildren(...parts);
 }
 
@@ -310,6 +487,19 @@ function renderAll(panes) {
     const r = a?.result;
     const cell = (content, cls = '') => el('td', { className: cls }, [content]);
     let cells;
+    const lh = p.lighthouse;
+    let lhCell;
+    if (lh?.status === 'queued') lhCell = cell(t('lh.queued', { n: lh.position || 1 }), 'muted');
+    else if (lh?.status === 'running') {
+      lhCell = el('td', { className: 'muted' }, [el('span', { className: 'lh-progress-text', textContent: t('lh.running', { s: Math.round((Date.now() - lh.startedAt) / 1000) }) })]);
+      lhCell.dataset.lhPane = p.id;
+    }
+    else if (lh?.status === 'error') lhCell = cell(t('lh.failed', { error: lh.error }), 'bad');
+    else if (lh?.result) {
+      const worst = lhClass(Math.min(...LH_CATS.map((c) => lh.result.scores[c] ?? 0)));
+      lhCell = cell(lhShort(lh.result), worst === 'bad' ? 'bad' : worst === 'avg' ? 'warn' : 'good');
+    }
+    else lhCell = cell(t('lh.notRun'), 'muted');
     if (!hasPage(p) && !r) cells = [cell(t('audit.noPage'), 'muted'), cell(''), cell('')];
     else if (a?.loading || !a) cells = [cell(t('audit.waiting'), 'muted'), cell(''), cell('')];
     else if (a.error) cells = [cell(t('audit.failed', { error: a.error }), 'bad'), cell(''), cell('')];
@@ -325,16 +515,28 @@ function renderAll(panes) {
         cell(`${f} ${t('level.fail').toLowerCase()} · ${w} ${t('level.warn').toLowerCase()}`, f ? 'bad' : w ? 'warn' : 'good'),
       ];
     }
-    const details = el('button', { type: 'button', className: 'btn small ghost', textContent: t('audit.details'), disabled: !r, onclick: () => open({ mode: 'one', paneId: p.id }) });
+    const details = el('button', { type: 'button', className: 'btn small ghost', textContent: t('audit.details'), disabled: !r && !lh?.result, onclick: () => open({ mode: 'one', paneId: p.id }) });
     return el('tr', {}, [
       el('th', {}, [el('span', { textContent: p.label }), el('small', { textContent: `${ctx.engineName(p.engine, p.engineVersion)} · ${p.viewport?.width}×${p.viewport?.height}` })]),
       ...cells,
+      lhCell,
       el('td', {}, [details]),
     ]);
   });
+  const runAll = el('button', {
+    type: 'button',
+    className: 'btn small',
+    textContent: t('lh.runAll'),
+    disabled: !panes.some((p) => hasPage(p) && !lhBusy(p)),
+    onclick: () => {
+      for (const p of panes) runLighthouse(p);
+      render();
+    },
+  });
   modal.body.replaceChildren(
+    el('div', { className: 'audit-tools' }, [runAll]),
     el('table', { className: 'audit-all' }, [
-      el('thead', {}, el('tr', {}, [t('audit.device'), t('audit.overflowCol'), t('audit.a11yCol'), t('audit.seoCol'), ''].map((h) => el('th', { textContent: h })))),
+      el('thead', {}, el('tr', {}, [t('audit.device'), t('audit.overflowCol'), t('audit.a11yCol'), t('audit.seoCol'), t('lh.col'), ''].map((h) => el('th', { textContent: h })))),
       el('tbody', {}, rows),
     ]),
   );
@@ -367,6 +569,13 @@ function markdown(pane) {
     const val = checkValue(c);
     lines.push(`- **${t(`level.${c.level}`)}** · ${checkLabel(c)}${val ? `: ${val}` : ''}`);
     for (const x of c.examples || []) lines.push(`  - ${x}`);
+  }
+  const lr = pane.lighthouse?.result;
+  if (lr) {
+    lines.push('', `### Lighthouse ${lr.version} (${lr.formFactor}${lr.screen ? ` ${lr.screen.width}×${lr.screen.height}` : ''})`, '');
+    lines.push(`- ${LH_CATS.map((c) => `${t(`lh.cat.${c}`)}: **${lr.scores[c] ?? '?'}**`).join(' · ')}`);
+    lines.push(`- ${lr.metrics.map((m) => `${m.title} ${m.value}`).join(' · ')}`);
+    for (const i of lr.performance) lines.push(`  - ${i.title}${i.value ? ` (${i.value})` : ''}`);
   }
   return lines.join('\n');
 }

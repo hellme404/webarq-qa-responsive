@@ -137,6 +137,7 @@ const DICT = {
     'err.idle': 'Session closed due to inactivity.',
     'err.engine_recovered': 'The {engine} engine had an internal error. The device was reopened.',
     'err.engine_failed_again': 'The {engine} engine failed again on {url}. The device was reopened on a blank page.',
+    'err.page_crashed': 'The page crashed in {engine} (often out of memory). The device was reopened.',
   },
   id: {
     'nav.group': 'Navigasi',
@@ -263,6 +264,7 @@ const DICT = {
     'err.idle': 'Sesi ditutup karena tidak aktif.',
     'err.engine_recovered': 'Engine {engine} mengalami error internal. Perangkat dibuka ulang.',
     'err.engine_failed_again': 'Engine {engine} gagal lagi di {url}. Perangkat dibuka ulang di halaman kosong.',
+    'err.page_crashed': 'Halaman crash di {engine} (biasanya kehabisan memori). Perangkat dibuka ulang.',
   },
 };
 

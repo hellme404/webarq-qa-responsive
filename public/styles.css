@@ -989,3 +989,40 @@ a.btn.primary { color: #fff; }
 .audit-all td.warn { color: #9a6200; }
 .audit-all td.good { color: #04804a; }
 .audit-all td.muted { color: var(--muted); }
+
+/* ---------- Lighthouse (inside the audit modal) ---------- */
+.audit-section.lh { padding-top: 14px; border-top: 1px solid var(--line); }
+.lh { --lh-good: #18c964; --lh-avg: #ffa400; --lh-bad: #ff5b4f; }
+:root[data-theme='light'] .lh, :root[data-theme='light'] .audit-all { --lh-good: #078a3c; --lh-avg: #b45309; --lh-bad: #cc1f1f; }
+.lh-actions .btn { text-decoration: none; }
+.lh-progress { display: flex; align-items: center; gap: 10px; padding: 12px 0; color: var(--muted); }
+.lh-progress .spinner { width: 20px; height: 20px; margin: 0; }
+.lh-progress-text { flex: 1; }
+.lh-gauges { display: flex; flex-wrap: wrap; gap: 18px; margin: 6px 0 4px; }
+.lh-gauge { display: grid; justify-items: center; gap: 4px; width: 92px; text-align: center; }
+.lh-gauge small { color: var(--muted); font-size: 12px; line-height: 1.25; }
+.lh-ring { position: relative; width: 64px; height: 64px; }
+.lh-ring svg { width: 64px; height: 64px; display: block; }
+.lh-ring span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lh-track { fill: none; stroke: var(--line); stroke-width: 6; }
+.lh-arc { fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; }
+.lh-gauge.good .lh-ring { color: var(--lh-good); }
+.lh-gauge.avg .lh-ring { color: var(--lh-avg); }
+.lh-gauge.bad .lh-ring { color: var(--lh-bad); }
+.lh-gauge.na .lh-ring { color: var(--muted); }
+.lh-gauge .lh-ring { background: color-mix(in srgb, currentColor 10%, transparent); border-radius: 50%; }
+.lh-meta { display: block; color: var(--muted); margin-bottom: 10px; }
+.lh-warn { color: var(--lh-avg) !important; }
+.lh-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 10px; }
+.lh-metric { display: grid; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); border-left: 4px solid var(--muted); }
+.lh-metric small { color: var(--muted); font-size: 11.5px; }
+.lh-metric strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.lh-metric.good { border-left-color: var(--lh-good); }
+.lh-metric.avg { border-left-color: var(--lh-avg); }
+.lh-metric.bad { border-left-color: var(--lh-bad); }
+.lh-list { margin: 0 12px 10px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12.5px; }
+.lh-list li { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 4px 0 4px 18px; position: relative; border-bottom: 1px dashed var(--line); }
+.lh-list li::before { content: ''; position: absolute; left: 2px; top: 10px; width: 8px; height: 8px; border-radius: 2px; background: var(--muted); }
+.lh-list li.bad::before { background: var(--lh-bad); }
+.lh-list li.avg::before { background: var(--lh-avg); border-radius: 50%; }
+.lh-list li small { color: var(--muted); white-space: nowrap; }

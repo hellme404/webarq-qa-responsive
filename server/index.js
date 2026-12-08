@@ -6,6 +6,7 @@ import express from 'express';
 import { WebSocketServer } from 'ws';
 import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
+import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
 
 const PORT = Number(process.env.PORT || 5177);
@@ -53,6 +54,16 @@ const api = (fn) => async (req, res) => {
 app.use('/api', express.json({ limit: '4mb' }));
 app.post('/api/batch', api((req) => createBatch(req.body)));
 app.get('/api/batches', api(() => ({ batches: listBatches() })));
+// The full Lighthouse report. Its scripts run sandboxed (opaque origin), away from this app's
+// storage, where the testers' saved logins are.
+app.get('/api/lighthouse/:id', (req, res) => {
+  const r = getReport(req.params.id);
+  if (!r) return res.status(404).type('text/plain').send('This Lighthouse report has expired. Run Lighthouse again.');
+  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  res.set('X-Content-Type-Options', 'nosniff');
+  if (req.query.download) res.attachment(r.name);
+  res.type('html').send(r.html);
+});
 app.get('/api/batch/:id', api((req) => summary(getBatch(req.params.id))));
 app.delete('/api/batch/:id', api((req) => (req.query.purge ? (removeBatch(req.params.id), { ok: true }) : cancelBatch(req.params.id))));
 app.get(
