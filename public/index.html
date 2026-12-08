@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>WEBARQ · QA Responsive Live</title>
+  <meta name="theme-color" content="#00123a" />
+  <script>
+    /* Apply theme and language before first paint (saved choice; theme else follows the OS). */
+    (function () {
+      var t, l;
+      try { t = localStorage.getItem('wqa:theme'); l = localStorage.getItem('wqa:lang'); } catch (e) {}
+      if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+      document.documentElement.lang = l === 'id' ? 'id' : 'en';
+    })();
+  </script>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+  <link rel="stylesheet" href="fonts/plus-jakarta-sans/index.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/" title="WEBARQ QA · Responsive Live">
+      <img class="brand-logo on-dark" src="assets/logo-webarq-white.svg" alt="WEBARQ" width="128" height="20" />
+      <img class="brand-logo on-light" src="assets/logo-webarq.svg" alt="WEBARQ" width="127" height="20" />
+      <span class="brand-divider" aria-hidden="true"></span>
+      <span class="brand-product">
+        <small>QA Tools</small>
+        <strong>Responsive Live</strong>
+      </span>
+    </a>
+
+    <div class="nav-group" role="group" data-i18n-aria="nav.group">
+      <button class="icon-btn" id="btn-back" data-i18n-title="nav.back" data-i18n-aria="nav.back"></button>
+      <button class="icon-btn" id="btn-forward" data-i18n-title="nav.forward" data-i18n-aria="nav.forward"></button>
+      <button class="icon-btn" id="btn-reload" data-i18n-title="nav.reload" data-i18n-aria="nav.reload"></button>
+    </div>
+
+    <form id="url-form" class="url-form" autocomplete="off">
+      <input id="url-input" type="text" spellcheck="false" data-i18n-placeholder="url.placeholder" data-i18n-aria="url.label" />
+      <button type="submit" class="btn primary" data-i18n="url.open">Open</button>
+    </form>
+
+    <div class="sync-group">
+      <label class="toggle" data-i18n-title="sync.title">
+        <input type="checkbox" id="sync-toggle" checked />
+        <span data-i18n="sync.label">Sync</span>
+      </label>
+      <label class="toggle toggle-sub" data-i18n-title="sync.scrollTitle">
+        <input type="checkbox" id="sync-scroll" checked />
+        <span data-i18n="sync.scroll">Scroll</span>
+      </label>
+      <button class="info-btn" id="sync-info-btn" type="button" aria-expanded="false" aria-controls="sync-info"
+        data-i18n-title="syncInfo.button" data-i18n-aria="syncInfo.button">?</button>
+    </div>
+
+    <div class="popover" id="sync-info" role="dialog" aria-labelledby="sync-info-title" hidden>
+      <div class="popover-head">
+        <h3 id="sync-info-title" data-i18n="syncInfo.title">What does Sync do?</h3>
+        <button class="icon-btn sm" id="sync-info-close" type="button" data-i18n-title="syncInfo.close" data-i18n-aria="syncInfo.close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <p class="popover-lead" data-i18n="syncInfo.lead"></p>
+      <section class="info-section" data-state="on">
+        <h4><span class="state-dot on"></span><span data-i18n="syncInfo.on"></span><em class="now" data-i18n="syncInfo.now"></em></h4>
+        <ul>
+          <li data-i18n="syncInfo.on1"></li>
+          <li data-i18n="syncInfo.on2"></li>
+          <li data-i18n="syncInfo.on3"></li>
+        </ul>
+      </section>
+      <section class="info-section" data-state="off">
+        <h4><span class="state-dot off"></span><span data-i18n="syncInfo.off"></span><em class="now" data-i18n="syncInfo.now"></em></h4>
+        <ul>
+          <li data-i18n="syncInfo.off1"></li>
+          <li data-i18n="syncInfo.off2"></li>
+        </ul>
+      </section>
+      <section class="info-section">
+        <h4><span class="state-dot never"></span><span data-i18n="syncInfo.never"></span></h4>
+        <ul>
+          <li data-i18n="syncInfo.never1"></li>
+          <li data-i18n="syncInfo.never2"></li>
+        </ul>
+      </section>
+      <p class="popover-tip" data-i18n="syncInfo.tip"></p>
+    </div>
+
+    <!-- How close the live result is to a real device, and when to check on one -->
+    <div class="popover wide" id="accuracy-info" role="dialog" aria-labelledby="accuracy-info-title" hidden>
+      <div class="popover-head">
+        <h3 id="accuracy-info-title" data-i18n="accuracy.title">How accurate is Responsive Live?</h3>
+        <button class="icon-btn sm" id="accuracy-info-close" type="button" data-i18n-title="syncInfo.close" data-i18n-aria="syncInfo.close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+      <div class="popover-body">
+        <p class="popover-lead" data-i18n="accuracy.lead"></p>
+        <section class="info-section">
+          <h4><span class="state-dot on"></span><span data-i18n="accuracy.good"></span></h4>
+          <ul>
+            <li data-i18n="accuracy.good1"></li>
+            <li data-i18n="accuracy.good2"></li>
+            <li data-i18n="accuracy.good3"></li>
+            <li data-i18n="accuracy.good4"></li>
+          </ul>
+        </section>
+        <section class="info-section">
+          <h4><span class="state-dot never"></span><span data-i18n="accuracy.diff"></span></h4>
+          <ul>
+            <li data-i18n="accuracy.diff1"></li>
+            <li data-i18n="accuracy.diff2"></li>
+            <li data-i18n="accuracy.diff3"></li>
+            <li data-i18n="accuracy.diff4"></li>
+            <li data-i18n="accuracy.diff5"></li>
+            <li data-i18n="accuracy.diff6"></li>
+            <li data-i18n="accuracy.diff7"></li>
+          </ul>
+        </section>
+        <section class="info-section">
+          <h4><span class="state-dot real"></span><span data-i18n="accuracy.real"></span></h4>
+          <ul>
+            <li data-i18n="accuracy.real1"></li>
+            <li data-i18n="accuracy.real2"></li>
+          </ul>
+        </section>
+        <p class="popover-tip" data-i18n="accuracy.tip"></p>
+      </div>
+    </div>
+
+    <div class="tool-group">
+      <select id="layout-select" data-i18n-aria="layout.title" data-i18n-title="layout.title">
+        <option value="" data-i18n="layout.placeholder">Device set…</option>
+      </select>
+      <select id="zoom-select" data-i18n-aria="zoom.label" data-i18n-title="zoom.title">
+        <option value="fit" data-i18n="zoom.fit">Zoom: Fit</option>
+        <option value="1">100%</option>
+        <option value="0.75">75%</option>
+        <option value="0.5">50%</option>
+        <option value="0.33">33%</option>
+      </select>
+      <label class="toggle" data-i18n-title="chrome.toggleTitle">
+        <input type="checkbox" id="device-chrome" checked />
+        <span data-i18n="chrome.toggle">Device bars</span>
+      </label>
+      <button class="btn" id="btn-shot-all" data-i18n="shotAll.label" data-i18n-title="shotAll.title">Screenshot all</button>
+      <button class="btn tool-btn" id="batch-btn" type="button" data-i18n-title="batch.buttonTitle"><span data-i18n="batch.button">Batch</span></button>
+      <button class="btn tool-btn" id="logins-btn" type="button" data-i18n-title="login.buttonTitle"><span data-i18n="login.button">Logins</span></button>
+      <button class="btn accuracy-btn" id="accuracy-btn" type="button" aria-expanded="false" aria-controls="accuracy-info"
+        data-i18n-title="accuracy.button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <span data-i18n="accuracy.label">Accuracy</span>
+      </button>
+      <div class="lang-switch" role="group" data-i18n-aria="lang.title" data-i18n-title="lang.title">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="id" aria-pressed="false">ID</button>
+      </div>
+      <button class="icon-btn theme-toggle" id="theme-toggle" type="button">
+        <svg class="ico-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        <svg class="ico-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="workspace-wrap" id="workspace-wrap">
+    <main id="workspace" class="workspace" aria-live="polite"></main>
+    <span class="ws-fade left" aria-hidden="true"></span>
+    <span class="ws-fade right" aria-hidden="true"></span>
+    <button class="ws-nav prev" id="ws-prev" type="button" data-i18n-title="ws.prev" data-i18n-aria="ws.prev">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <button class="ws-nav next" id="ws-next" type="button" data-i18n-title="ws.next" data-i18n-aria="ws.next">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+
+    <!-- Floating "Add device" button + quick device picker -->
+    <div class="fab-wrap">
+      <div class="device-picker" id="device-picker" role="dialog" aria-labelledby="picker-title" hidden>
+        <div class="picker-head">
+          <h3 id="picker-title" data-i18n="picker.title">Add a device</h3>
+          <button class="icon-btn sm" id="picker-close" type="button" data-i18n-title="syncInfo.close" data-i18n-aria="syncInfo.close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+          </button>
+        </div>
+        <div class="picker-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <input id="picker-search" type="search" autocomplete="off" spellcheck="false" data-i18n-placeholder="picker.search" data-i18n-aria="picker.search" />
+        </div>
+        <div class="picker-list" id="picker-list"></div>
+        <form class="picker-custom" id="picker-custom">
+          <span data-i18n="picker.custom">Custom size</span>
+          <input type="number" id="picker-cw" min="240" max="3840" data-i18n-placeholder="pane.width" data-i18n-aria="pane.width" />
+          <span>×</span>
+          <input type="number" id="picker-ch" min="240" max="2400" data-i18n-placeholder="pane.height" data-i18n-aria="pane.height" />
+          <button class="btn small primary" type="submit" data-i18n="picker.add">Add</button>
+        </form>
+      </div>
+      <button class="fab" id="btn-add" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="device-picker" data-i18n-title="add.title">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        <span data-i18n="add.label">Add device</span>
+      </button>
+    </div>
+  </div>
+
+  <section id="drawer" class="drawer collapsed" data-i18n-aria="log.title">
+    <div class="drawer-head">
+      <button class="drawer-toggle" id="drawer-toggle" aria-expanded="false">
+        <span class="chev" aria-hidden="true"></span> <span data-i18n="log.title">Log</span>
+      </button>
+      <div class="tabs" role="tablist">
+        <button role="tab" class="tab active" data-tab="console"><span data-i18n="log.console">Console</span> <span class="count" id="count-console">0</span></button>
+        <button role="tab" class="tab" data-tab="net"><span data-i18n="log.net">Network errors</span> <span class="count" id="count-net">0</span></button>
+      </div>
+      <select id="log-pane-filter" data-i18n-aria="log.deviceFilter"></select>
+      <select id="log-level-filter" data-i18n-aria="log.levelFilter">
+        <option value="" data-i18n="log.allLevels">All levels</option>
+        <option value="error" data-i18n="log.errorsOnly">Errors only</option>
+        <option value="warning" data-i18n="log.warnErr">Warnings + errors</option>
+      </select>
+      <button class="btn small" id="log-clear" data-i18n="log.clear">Clear</button>
+    </div>
+    <div class="drawer-body"><ol id="log-list" class="log-list"></ol></div>
+  </section>
+
+  <div id="toasts" class="toasts" aria-live="assertive"></div>
+
+  <template id="pane-tpl">
+    <article class="pane">
+      <div class="pane-head">
+        <select class="dev-select" data-i18n-aria="pane.device"></select>
+        <select class="engine-select" data-i18n-aria="pane.engine">
+          <option value="chromium">Chromium</option>
+          <option value="webkit">WebKit (Safari)</option>
+          <option value="firefox">Firefox</option>
+        </select>
+        <div class="pane-actions">
+          <button class="icon-btn sm act-site" hidden></button>
+          <button class="icon-btn sm act-bug" data-i18n-title="report.paneButton" data-i18n-aria="report.paneButton"></button>
+          <button class="icon-btn sm act-audit" data-i18n-title="audit.paneButton" data-i18n-aria="audit.paneButton"></button>
+          <button class="icon-btn sm act-inspect" aria-pressed="false" data-i18n-title="inspect.paneButton" data-i18n-aria="inspect.paneButton"></button>
+          <button class="icon-btn sm act-cond" aria-expanded="false" data-i18n-title="cond.paneButton" data-i18n-aria="cond.paneButton"></button>
+          <button class="icon-btn sm act-login" data-i18n-title="login.paneShare" data-i18n-aria="login.paneShare"></button>
+          <button class="icon-btn sm act-rotate" data-i18n-title="pane.rotate" data-i18n-aria="pane.rotate"></button>
+          <button class="icon-btn sm act-shot" data-i18n-title="pane.shot" data-i18n-aria="pane.shot"></button>
+          <button class="icon-btn sm act-fullshot" data-i18n-title="pane.fullshot" data-i18n-aria="pane.fullshot"></button>
+          <button class="icon-btn sm act-close" data-i18n-title="pane.close" data-i18n-aria="pane.close"></button>
+        </div>
+      </div>
+      <form class="custom-form" hidden>
+        <input type="number" class="cw" min="240" max="3840" data-i18n-placeholder="pane.width" data-i18n-aria="pane.width" />
+        <span>×</span>
+        <input type="number" class="ch" min="240" max="2400" data-i18n-placeholder="pane.height" data-i18n-aria="pane.height" />
+        <button class="btn small primary" type="submit" data-i18n="pane.apply">Apply</button>
+      </form>
+      <div class="pane-meta">
+        <span class="meta-size"></span>
+        <span class="status-dot"></span>
+        <button class="badge err" hidden data-i18n-title="pane.consoleErrors"></button>
+        <button class="badge net" hidden data-i18n-title="pane.failedRequests"></button>
+        <button class="cond-chip" hidden></button>
+      </div>
+      <div class="pane-url" title=""></div>
+      <div class="stage">
+        <div class="frame">
+          <div class="frame-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="screen">
+            <canvas tabindex="0" data-i18n-aria="pane.screen"></canvas>
+            <div class="overlay"></div>
+          </div>
+        </div>
+      </div>
+    </article>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

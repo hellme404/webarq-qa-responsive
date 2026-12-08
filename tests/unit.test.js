@@ -1,0 +1,202 @@
+/* Unit tests: pure functions only, no browser. Run with `npm run test:unit`. */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import zlib from 'node:zlib';
+import { PassThrough } from 'node:stream';
+
+import { writeZip } from '../server/zip.js';
+import { decodePng, encodePng, diffImages, thumbnail } from '../server/png.js';
+import { sanitizeConditions, sanitizeScroll, DEFAULT_CONDITIONS } from '../server/conditions.js';
+import { normalizeUrl, sanitizeAuthList, credentialsFor, sanitizeStorageState } from '../server/session.js';
+import { parseBreakpoints, sanitizeInspect } from '../server/inspect.js';
+import { DEVICES, resolveDevice } from '../server/devices.js';
+
+/* ---------- ZIP ---------- */
+
+/** Read a stored (uncompressed) ZIP back: name → data, checking each CRC. */
+function readZip(buf) {
+  const out = new Map();
+  for (let p = 0; buf.readUInt32LE(p) === 0x04034b50; ) {
+    const crc = buf.readUInt32LE(p + 14);
+    const size = buf.readUInt32LE(p + 18);
+    const nameLen = buf.readUInt16LE(p + 26);
+    const extraLen = buf.readUInt16LE(p + 28);
+    const name = buf.toString('utf8', p + 30, p + 30 + nameLen);
+    const data = buf.subarray(p + 30 + nameLen + extraLen, p + 30 + nameLen + extraLen + size);
+    assert.equal(zlib.crc32(data) >>> 0, crc, `CRC of ${name}`);
+    out.set(name, data);
+    p += 30 + nameLen + extraLen + size;
+  }
+  return out;
+}
+
+test('writeZip writes entries a ZIP reader can read back', async () => {
+  const stream = new PassThrough();
+  const chunks = [];
+  stream.on('data', (c) => chunks.push(c));
+  const big = Buffer.alloc(300_000, 7);
+  async function* entries() {
+    yield { name: 'a/index.html', data: Buffer.from('<h1>hi</h1>') };
+    yield { name: 'a\\b\\ünïcode.png', data: big };
+  }
+  await writeZip(stream, entries());
+  stream.end();
+  const buf = Buffer.concat(chunks);
+  const files = readZip(buf);
+  assert.deepEqual([...files.keys()], ['a/index.html', 'a/b/ünïcode.png']);
+  assert.equal(files.get('a/index.html').toString(), '<h1>hi</h1>');
+  assert.ok(files.get('a/b/ünïcode.png').equals(big));
+  // End of central directory: 2 entries.
+  const eocd = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  assert.equal(buf.readUInt16LE(eocd + 10), 2);
+});
+
+/* ---------- PNG + diff ---------- */
+
+function solid(width, height, [r, g, b]) {
+  const data = new Uint8Array(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set([r, g, b, 255], i * 4);
+  return { width, height, data };
+}
+
+test('PNG encode → decode keeps every pixel', () => {
+  const img = solid(37, 23, [10, 200, 30]);
+  for (let i = 0; i < img.data.length; i += 4) img.data[i] = i % 251; // some variety for the filters
+  const back = decodePng(encodePng(img));
+  assert.equal(back.width, 37);
+  assert.equal(back.height, 23);
+  assert.deepEqual(Buffer.from(back.data), Buffer.from(img.data));
+});
+
+test('decodePng rejects what is not a PNG', () => {
+  assert.throws(() => decodePng(Buffer.from('GIF89a........')), /not a PNG/);
+});
+
+test('diffImages: identical images have no changes', () => {
+  const { stats } = diffImages(solid(20, 10, [255, 255, 255]), solid(20, 10, [255, 255, 255]));
+  assert.equal(stats.changed, 0);
+  assert.equal(stats.ratio, 0);
+  assert.equal(stats.sameSize, true);
+  assert.deepEqual(stats.bands, []);
+});
+
+test('diffImages: changed rows become bands; tiny colour noise is ignored', () => {
+  const a = solid(10, 100, [255, 255, 255]);
+  const b = solid(10, 100, [250, 252, 255]); // below the threshold everywhere
+  for (let y = 40; y < 50; y++) for (let x = 0; x < 10; x++) b.data.set([0, 0, 0, 255], (y * 10 + x) * 4);
+  const { stats, image } = diffImages(a, b);
+  assert.equal(stats.changed, 100);
+  assert.equal(stats.ratio, 0.1);
+  assert.deepEqual(stats.bands, [{ y0: 40, y1: 49, px: 100 }]);
+  assert.equal(image.data[(45 * 10) * 4], 230); // changed pixel drawn red
+});
+
+test('diffImages: a taller page counts the extra area as changed', () => {
+  const { stats } = diffImages(solid(10, 10, [0, 0, 0]), solid(10, 15, [0, 0, 0]));
+  assert.equal(stats.sameSize, false);
+  assert.equal(stats.height, 15);
+  assert.equal(stats.changed, 50);
+  assert.deepEqual(stats.sizeB, [10, 15]);
+});
+
+test('thumbnail keeps the width and shows thin red changes', () => {
+  const img = solid(480, 2000, [255, 255, 255]);
+  img.data.set([230, 20, 70, 255], (10 * 480 + 100) * 4); // one red pixel
+  const th = thumbnail(img, 240, 1.8);
+  assert.equal(th.width, 240);
+  assert.equal(th.height, 432);
+  assert.deepEqual([...th.data.subarray((5 * 240 + 50) * 4, (5 * 240 + 50) * 4 + 3)], [230, 20, 70]);
+});
+
+/* ---------- Visitor conditions, scroll sync ---------- */
+
+test('sanitizeConditions falls back to the defaults for bad input', () => {
+  assert.deepEqual(sanitizeConditions(null), { ...DEFAULT_CONDITIONS });
+  assert.deepEqual(sanitizeConditions({ colorScheme: 'neon', network: 'warp', cpu: 99, locale: 'not a locale!!', timezone: 'Mars/Base' }), { ...DEFAULT_CONDITIONS });
+  const ok = sanitizeConditions({ colorScheme: 'dark', reducedMotion: 1, network: 'slow4g', cpu: '4', locale: 'en-US', timezone: 'Asia/Makassar' });
+  assert.deepEqual(ok, { colorScheme: 'dark', reducedMotion: true, network: 'slow4g', cpu: 4, locale: 'en-US', timezone: 'Asia/Makassar' });
+});
+
+test('sanitizeScroll clamps numbers and limits the selector', () => {
+  const s = sanitizeScroll({ sel: 'x'.repeat(2000), frac: 99, probe: -1, ratio: 'abc' });
+  assert.equal(s.sel.length, 600);
+  assert.equal(s.frac, 3);
+  assert.equal(s.probe, 0);
+  assert.equal(s.ratio, 0);
+});
+
+/* ---------- URLs and logins ---------- */
+
+test('normalizeUrl adds a scheme and blocks other protocols', () => {
+  assert.equal(normalizeUrl('example.com'), 'https://example.com/');
+  assert.equal(normalizeUrl('localhost:3000/a'), 'http://localhost:3000/a');
+  assert.equal(normalizeUrl('192.168.1.5'), 'http://192.168.1.5/');
+  assert.equal(normalizeUrl(''), 'about:blank');
+  assert.throws(() => normalizeUrl('file:///etc/passwd'), (err) => err.code === 'protocol_blocked');
+  assert.throws(() => normalizeUrl('javascript:alert(1)'), (err) => err.code === 'protocol_blocked');
+});
+
+test('sanitizeAuthList keeps well-formed http(s) logins; credentialsFor matches the origin', () => {
+  const list = sanitizeAuthList([
+    { origin: 'https://staging.example.com/some/path', username: 'qa', password: 'secret' },
+    { origin: 'ftp://x', username: 'a', password: 'b' },
+    { origin: 'https://nouser.example.com', username: '', password: 'b' },
+    null,
+  ]);
+  assert.deepEqual(list, [{ origin: 'https://staging.example.com', username: 'qa', password: 'secret' }]);
+  assert.deepEqual(credentialsFor(list, 'https://staging.example.com/about'), { username: 'qa', password: 'secret', origin: 'https://staging.example.com' });
+  assert.equal(credentialsFor(list, 'https://example.com/'), undefined);
+});
+
+test('sanitizeStorageState drops bad cookies and fixes SameSite=None without Secure', () => {
+  const s = sanitizeStorageState({
+    cookies: [{ name: 'a', value: '1', domain: 'x.com', sameSite: 'None', secure: false }, { name: 5, value: 'x', domain: 'x.com' }],
+    origins: [{ origin: 'https://x.com', localStorage: [{ name: 'k', value: 'v' }, { name: 1 }] }],
+  });
+  assert.equal(s.cookies.length, 1);
+  assert.equal(s.cookies[0].sameSite, 'Lax');
+  assert.deepEqual(s.origins, [{ origin: 'https://x.com', localStorage: [{ name: 'k', value: 'v' }] }]);
+  assert.equal(sanitizeStorageState({ cookies: [], origins: [] }), undefined);
+});
+
+/* ---------- Inspect ---------- */
+
+test('parseBreakpoints reads min/max-width, range syntax and em, skips print-only', () => {
+  const points = parseBreakpoints([
+    '(min-width: 768px)',
+    'screen and (max-width: 767.98px)',
+    '(width >= 1200px)',
+    '(40em <= width)',
+    'print and (max-width: 500px)',
+    '(min-width: 768px) and (max-width: 1023px)',
+    '(prefers-color-scheme: dark)',
+  ]);
+  assert.deepEqual(points, [
+    { width: 640, min: 1, max: 0 },
+    { width: 767.98, min: 0, max: 1 },
+    { width: 768, min: 2, max: 0 },
+    { width: 1023, min: 0, max: 1 },
+    { width: 1200, min: 1, max: 0 },
+  ]);
+});
+
+test('sanitizeInspect keeps only known pin actions', () => {
+  assert.deepEqual(sanitizeInspect({ x: '12', y: -5, pin: 'toggle' }), { x: 12, y: 0, pin: 'toggle' });
+  assert.equal(sanitizeInspect({ x: 1, y: 1, pin: 'drop tables' }).pin, undefined);
+});
+
+/* ---------- Devices ---------- */
+
+test('device presets are complete and custom sizes are clamped', () => {
+  assert.ok(DEVICES.length >= 20);
+  for (const d of DEVICES) {
+    assert.ok(d.id && d.name && d.viewport.width > 0 && d.viewport.height > 0, d.id);
+    assert.ok(['desktop', 'tablet', 'mobile'].includes(d.category), d.id);
+  }
+  const iphone = DEVICES.find((d) => d.id === 'iphone-16');
+  assert.ok(iphone.screen && iphone.screen.height > iphone.viewport.height, 'iPhone 16 has its screen size (device bars)');
+  const c = resolveDevice('custom', { width: 99999, height: 10 });
+  assert.equal(c.viewport.width, 3840);
+  assert.equal(c.viewport.height, 240);
+});
