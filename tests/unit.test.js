@@ -16,7 +16,7 @@ import { parseSetCookie, cookieMatches, createProbe } from '../server/probe.js';
 import { analyzeSecurity, parseCsp } from '../server/security.js';
 import { isStagingHost, classifyLink, createLinkChecker, isUnsafeLink } from '../server/links.js';
 import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitecheck.js';
-import { sanitizeBudget, overBudget, medianRun, regressions, metricValues, DEFAULT_BUDGET } from '../server/perf.js';
+import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
 import http from 'node:http';
 
 /* ---------- ZIP ---------- */
@@ -488,21 +488,17 @@ const lhRun = (scores, m = {}) => ({
   ],
 });
 
-test('sanitizeBudget: defaults, empty limits are off, values are clamped', () => {
-  assert.deepEqual(sanitizeBudget(undefined), DEFAULT_BUDGET);
-  const b = sanitizeBudget({ performance: 150, seo: '', lcp: '3000', cls: '0.1234', tbt: -5, accessibility: null, 'best-practices': 'x' });
-  assert.deepEqual(b, { performance: 100, accessibility: null, 'best-practices': null, seo: null, lcp: 3000, cls: 0.123, tbt: 0 });
-});
-
-test('overBudget: scores below their limit, metrics above theirs, missing values skipped', () => {
+test('overLimits: scores below their limit, metrics above theirs, missing values skipped', () => {
+  assert.deepEqual({ ...LIMITS }, { performance: 50, accessibility: 90, 'best-practices': 90, seo: 90, lcp: 2500, cls: 0.1, tbt: 200 });
+  assert.ok(Object.isFrozen(LIMITS));
   const run = lhRun({ performance: 49, accessibility: 90, seo: 80 }, { lcp: 2600, cls: 0.1, tbt: null });
   assert.deepEqual(metricValues(run), { lcp: 2600, cls: 0.1, tbt: null, fcp: null, si: null });
-  assert.deepEqual(overBudget(run, DEFAULT_BUDGET), [
+  assert.deepEqual(overLimits(run), [
     { id: 'performance', value: 49, limit: 50 },
     { id: 'seo', value: 80, limit: 90 },
     { id: 'lcp', value: 2600, limit: 2500 },
   ]);
-  assert.deepEqual(overBudget(run, { ...DEFAULT_BUDGET, performance: null, seo: null, lcp: null }), []);
+  assert.deepEqual(overLimits(lhRun({ performance: 50, seo: 90 }, { lcp: 2500, cls: 0.1, tbt: 200 })), [], 'a value on the limit is within it');
 });
 
 test('medianRun and regressions', () => {

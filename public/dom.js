@@ -1,5 +1,25 @@
 /* Small DOM helpers shared by app.js and the feature modules. */
 
+import { t, addStrings } from './i18n.js';
+
+addStrings({
+  en: { 'err.server_unreachable': 'The QA server cannot be reached. Is it running (npm start)? Reload this page once it runs again.' },
+  id: { 'err.server_unreachable': 'Server QA tidak bisa dihubungi. Apakah servernya berjalan (npm start)? Muat ulang halaman ini setelah server berjalan lagi.' },
+});
+
+/**
+ * fetch() to this app's own server. When the server cannot be reached at all (stopped, restarting,
+ * network gone) the browser only says "Failed to fetch"; this says what is wrong instead.
+ */
+export async function serverFetch(url, init) {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err;
+    throw Object.assign(new Error(t('err.server_unreachable')), { status: 0, code: 'server_unreachable' });
+  }
+}
+
 export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 

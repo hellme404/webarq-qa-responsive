@@ -81,6 +81,8 @@ function startSite() {
 const b = document.createElement('a'); b.href = '/from-script'; b.textContent = 'x'; document.body.append(b);</script></body></html>`);
       }
       if (req.url === '/missing.png') return res.writeHead(404).end();
+      // A page that blocks the main thread for 1.2 s after it first paints: TBT far over the 200 ms limit.
+      if (req.url === '/slow') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html lang="en"><head><title>Slow</title><meta name="viewport" content="width=device-width"></head><body><h1>Slow page</h1><script>setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1200) {} }, 300);</script></body></html>');
       res.setHeader('content-type', 'text/html');
       res.end(PAGE(req.url === '/' ? 'Smoke home' : `Smoke ${req.url}`));
     });
@@ -390,7 +392,7 @@ test('lighthouse: a page behind Basic Auth, emulating an iPhone, cancel and repo
   }
 });
 
-test('performance module: budget, before / after, CSV, report and ZIP', { timeout: 240_000 }, async () => {
+test('performance module: fixed limits, before / after, CSV, report and ZIP', { timeout: 240_000 }, async () => {
   const url = `http://127.0.0.1:${SITE_PORT}/about`;
   const finish = async (j) => {
     for (let i = 0; i < 200 && j.status === 'running'; i++) {
@@ -399,15 +401,17 @@ test('performance module: budget, before / after, CSV, report and ZIP', { timeou
     }
     return j;
   };
-  // LCP ≤ 0 ms: every page is over that limit.
-  const a = await finish(await json('/perf', { urls: [url, `http://127.0.0.1:${SITE_PORT}/gone`], profiles: ['desktop'], devices: { desktop: 'desktop-1280' }, budget: { lcp: 0, seo: '' } }));
+  // The limits are fixed: limits sent by a client are ignored.
+  const a = await finish(await json('/perf', { urls: [url, `http://127.0.0.1:${SITE_PORT}/slow`, `http://127.0.0.1:${SITE_PORT}/gone`], profiles: ['desktop'], devices: { desktop: 'desktop-1280' }, budget: { lcp: 0 }, limits: { lcp: 0 } }));
   assert.equal(a.status, 'done');
-  const [ok, gone] = a.items;
+  const [ok, slow, gone] = a.items;
   assert.equal(ok.status, 'done', ok.error);
   assert.ok(CATEGORIES.every((c) => ok.scores[c] >= 0 && ok.scores[c] <= 100), JSON.stringify(ok.scores));
   assert.ok(ok.metrics.lcp > 0);
-  assert.deepEqual(ok.over.map((o) => o.id), ['lcp']);
-  assert.equal(a.budget.seo, null, 'an empty limit is not checked');
+  assert.deepEqual(ok.over, [], JSON.stringify(ok.metrics));
+  assert.equal(a.limits.lcp, 2500);
+  assert.equal(slow.status, 'done', slow.error);
+  assert.ok(slow.over.some((o) => o.id === 'tbt' && o.value > 200 && o.limit === 200), JSON.stringify([slow.over, slow.metrics]));
   assert.equal(gone.status, 'error', 'a 404 page is not measured');
   assert.match(gone.error, /404/);
   assert.equal(a.devices.desktop.name, 'Small Laptop');
@@ -416,7 +420,6 @@ test('performance module: budget, before / after, CSV, report and ZIP', { timeou
   assert.equal(b.status, 'done');
   assert.deepEqual(b.compare.id, a.id);
   assert.deepEqual(b.items[0].before.scores, ok.scores);
-  assert.deepEqual(b.items[0].over, [], 'default limits');
 
   const csv = await (await fetch(`${API}/api/perf/${b.id}/lighthouse.csv`)).text();
   assert.match(csv, /performance_before/);
@@ -425,7 +428,7 @@ test('performance module: budget, before / after, CSV, report and ZIP', { timeou
   assert.equal(report.status, 200);
   assert.match(report.headers.get('content-security-policy'), /sandbox/);
   assert.match(await report.text(), /Lighthouse/);
-  assert.equal((await fetch(`${API}/api/perf/${a.id}/report/1`)).status, 404, 'no report for a page that did not load');
+  assert.equal((await fetch(`${API}/api/perf/${a.id}/report/2`)).status, 404, 'no report for a page that did not load');
   const zip = Buffer.from(await (await fetch(`${API}/api/perf/${a.id}/zip`)).arrayBuffer()).toString('latin1');
   assert.ok(zip.includes('/lighthouse.csv') && zip.includes('/reports/001_about_desktop.html'), 'ZIP has the CSV and the report');
   const detail = await json(`/perf/${a.id}/item/0`);

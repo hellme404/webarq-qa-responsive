@@ -1,5 +1,5 @@
 /* Performa module: Lighthouse for a list of pages (typed, or read from a sitemap) as a phone and / or
- * a desktop, held against the limits the team sets (budget) and, optionally, against an earlier run
+ * a desktop, held against fixed limits (LIMITS) and, optionally, against an earlier run
  * of the same pages (before / after a deploy).
  *
  * Runs go through the Lighthouse queue of the audit panel (server/lighthouse.js), one at a time, as
@@ -27,10 +27,10 @@ export const PROFILES = ['mobile', 'desktop'];
 const DEFAULT_DEVICE = { mobile: 'pixel-8', desktop: 'desktop-1366' };
 export const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo'];
 export const METRICS = { lcp: 'largest-contentful-paint', cls: 'cumulative-layout-shift', tbt: 'total-blocking-time', fcp: 'first-contentful-paint', si: 'speed-index' };
-// Scores: at least this. LCP, CLS, TBT: at most this (Google's "good" thresholds; TBT stands in for
-// INP, which a lab run cannot measure).
-export const DEFAULT_BUDGET = { performance: 50, accessibility: 90, 'best-practices': 90, seo: 90, lcp: 2500, cls: 0.1, tbt: 200 };
-const BUDGET_MAX = { performance: 100, accessibility: 100, 'best-practices': 100, seo: 100, lcp: 60_000, cls: 10, tbt: 60_000 };
+// The same for every measurement, so results of different testers and projects compare. Scores:
+// at least this. LCP, CLS, TBT: at most this (Google's "good" thresholds; TBT stands in for INP,
+// which a lab run cannot measure).
+export const LIMITS = Object.freeze({ performance: 50, accessibility: 90, 'best-practices': 90, seo: 90, lcp: 2500, cls: 0.1, tbt: 200 });
 export const DROP = 10; // a score that falls this many points since the earlier run is flagged
 
 /** @type {Map<string, object>} */
@@ -48,19 +48,7 @@ const httpError = (status, code, params, message) => Object.assign(new CodedErro
 const firstLine = (err) => String(err?.message || err).split('\n')[0].slice(0, 300);
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 
-/* ---------------- Budget, median, comparison (pure) ---------------- */
-
-/** The limits a run is held against. A limit left empty (null, '') is not checked. */
-export function sanitizeBudget(b) {
-  if (!b || typeof b !== 'object') return { ...DEFAULT_BUDGET };
-  const out = {};
-  for (const [k, def] of Object.entries(DEFAULT_BUDGET)) {
-    const v = b[k] === undefined ? def : b[k];
-    const n = Number(v);
-    out[k] = v === null || v === '' || v === false || !Number.isFinite(n) ? null : Math.min(BUDGET_MAX[k], Math.max(0, k === 'cls' ? Math.round(n * 1000) / 1000 : Math.round(n)));
-  }
-  return out;
-}
+/* ---------------- Limits, median, comparison (pure) ---------------- */
 
 /** LCP, CLS, TBT, FCP, Speed Index as numbers (ms, CLS unitless), from a Lighthouse summary. */
 export function metricValues(result) {
@@ -73,15 +61,15 @@ export function metricValues(result) {
 }
 
 /** What a run does not meet: scores below their limit, metrics above theirs. */
-export function overBudget(result, budget) {
+export function overLimits(result, limits = LIMITS) {
   const over = [];
   for (const c of CATEGORIES) {
     const v = result?.scores?.[c];
-    if (budget[c] !== null && typeof v === 'number' && v < budget[c]) over.push({ id: c, value: v, limit: budget[c] });
+    if (typeof v === 'number' && v < limits[c]) over.push({ id: c, value: v, limit: limits[c] });
   }
   const m = metricValues(result);
   for (const k of ['lcp', 'cls', 'tbt']) {
-    if (budget[k] !== null && typeof m[k] === 'number' && m[k] > budget[k]) over.push({ id: k, value: m[k], limit: budget[k] });
+    if (typeof m[k] === 'number' && m[k] > limits[k]) over.push({ id: k, value: m[k], limit: limits[k] });
   }
   return over;
 }
@@ -154,7 +142,6 @@ export function createPerfCheck(body = {}) {
     profiles,
     devices,
     repeat,
-    budget: sanitizeBudget(body.budget),
     ref,
     auth: sanitizeAuthList(body.auth),
     cookies: sanitizeStorageState(body.storageState)?.cookies || [],
@@ -204,7 +191,7 @@ async function run(job) {
     for (const r of results) delete r.html;
     item.result = best;
     item.runScores = job.repeat > 1 ? results.map((r) => r.scores.performance) : undefined;
-    item.over = overBudget(best, job.budget);
+    item.over = overLimits(best);
     item.before = job.ref?.results.get(`${item.profile} ${item.url}`) || null;
     item.regress = regressions(best, item.before);
     item.status = 'done';
@@ -312,7 +299,7 @@ export function summary(j) {
     profiles: j.profiles,
     devices: Object.fromEntries(Object.entries(j.devices).map(([p, d]) => [p, { id: d.id, name: d.name, viewport: d.viewport }])),
     repeat: j.repeat,
-    budget: j.budget,
+    limits: LIMITS,
     compare: j.ref && { id: j.ref.id, createdAt: j.ref.createdAt },
     done: j.items.filter(finished).length,
     total: j.items.length,
@@ -363,11 +350,11 @@ export function fileStem(j, kind = 'lighthouse') {
 
 const round = (v, digits = 0) => (typeof v === 'number' ? Number(v.toFixed(digits)) : '');
 
-/** One row per page and profile: scores, metrics, what is over budget, the change since the earlier run. */
+/** One row per page and profile: scores, metrics, what is over the limits, the change since the earlier run. */
 export function lighthouseCsv(j) {
   const head = [
     'url', 'profile', 'device', 'status', 'performance', 'accessibility', 'best_practices', 'seo', 'lcp_ms', 'cls', 'tbt_ms', 'fcp_ms', 'speed_index_ms',
-    'over_budget', 'performance_before', 'performance_change', 'dropped', 'runs', 'final_url', 'error',
+    'over_limits', 'performance_before', 'performance_change', 'dropped', 'runs', 'final_url', 'error',
   ];
   const lines = [head.join(',')];
   for (const it of j.items) {

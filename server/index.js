@@ -8,7 +8,7 @@ import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
-import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem } from './perf.js';
+import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
 import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, pagesCsv, fileStem } from './sitecheck.js';
 
 const PORT = Number(process.env.PORT || 5177);
@@ -103,7 +103,7 @@ for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['pa
 }
 /* Performa module (see perf.js) */
 app.post('/api/perf', api((req) => createPerfCheck(req.body)));
-app.get('/api/perfs', api(() => ({ checks: listPerfChecks() })));
+app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), limits: PERF_LIMITS })));
 app.get('/api/perf/:id', api((req) => perfSummary(getPerfCheck(req.params.id))));
 app.delete('/api/perf/:id', api((req) => (req.query.purge ? (removePerfCheck(req.params.id), { ok: true }) : cancelPerfCheck(req.params.id))));
 app.get('/api/perf/:id/item/:i', api((req) => itemDetail(getPerfCheck(req.params.id), req.params.i)));

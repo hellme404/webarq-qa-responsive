@@ -1146,14 +1146,6 @@ a.btn.primary { color: #fff; }
 .pf-options { align-items: flex-end; }
 .pf-options > label { flex-direction: column; align-items: flex-start; gap: 4px; }
 .pf-options > label > span:first-child { font-size: 12px; }
-.pf-budget { border: 1px solid var(--line-2); border-radius: 12px; padding: 10px 14px 12px; margin: 0; display: grid; gap: 10px; }
-.pf-budget legend { padding: 0 6px; color: var(--muted); font-weight: 600; font-size: 12.5px; }
-.pf-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); gap: 8px 12px; }
-.pf-limit { display: grid; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
-.pf-limit-input { display: flex; align-items: center; gap: 6px; }
-.pf-limit-input input { width: 100%; min-width: 0; background: var(--field); border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 8px; color: var(--text); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; }
-.pf-limit-input small { color: var(--muted); font-weight: 500; }
-.pf-budget-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .pf-foot-notes { display: grid; gap: 2px; margin-right: auto; }
 .sc-note.over { color: var(--err); font-weight: 600; }
 .pf-now { font-variant-numeric: tabular-nums; }
@@ -1180,3 +1172,4 @@ a.btn.primary { color: #fff; }
 .pf-over-list li.bad span { color: inherit; }
 .sc-filter label.toggle { white-space: nowrap; }
 .sc-filter input[type='checkbox'] { flex: none; padding: 0; }
+.sc-filter .sc-export { margin-left: auto; }

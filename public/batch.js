@@ -3,7 +3,7 @@
  * as one ZIP with an index.html gallery and a summary.csv. */
 
 import { t, addStrings } from './i18n.js';
-import { $, el, toast, openModal } from './dom.js';
+import { $, el, toast, openModal, serverFetch } from './dom.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
 import { loadDefaults, conditionsLabel } from './conditions.js';
 
@@ -226,7 +226,7 @@ const errText = (body, fallback) => {
 };
 
 async function api(path, opts = {}) {
-  const res = await fetch(`/api${path}`, {
+  const res = await serverFetch(`/api${path}`, {
     ...opts,
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,

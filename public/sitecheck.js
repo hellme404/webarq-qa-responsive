@@ -4,9 +4,9 @@
  * last one is picked up again from sessionStorage. */
 
 import { t, addStrings, getLang } from './i18n.js';
-import { el, toast, openModal } from './dom.js';
+import { el, toast, openModal, serverFetch } from './dom.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
-import { securityChecks, securityHead, secValue, netError, linkRow, anchorRows, reasonText } from './checks.js';
+import { securityChecks, securityHead, secValue, netError, linkRow, anchorRows } from './checks.js';
 
 export const SITECHECK_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
@@ -41,8 +41,6 @@ addStrings({
     'sc.crawlNote': 'Follows the links of the same site from the start page. Files (PDF, images) are checked as links, not opened; log-out, delete and cart links are never followed.',
     'sc.urlCount': ({ n }) => `${n} URL${n === 1 ? '' : 's'}`,
     'sc.tooMany': 'At most {max} pages per check.',
-    'sc.device': 'Visit as',
-    'sc.deviceTitle': 'Pages are opened with this device\'s screen and user agent (in Chromium), so sites that serve another page to phones are checked as phones see them.',
     'sc.checkSecurity': 'Security headers',
     'sc.checkLinks': 'Broken links',
     'sc.start': 'Start check',
@@ -54,16 +52,14 @@ addStrings({
     'sc.histBroken': ({ n }) => `${n} broken`,
     'sc.running': 'Checking… {done} / {total} pages',
     'sc.runningLinks': 'Checking links… {done} / {total}',
-    'sc.done': 'Done: {n} pages checked',
-    'sc.cancelled': 'Cancelled: {n} pages checked',
-    'sc.meta': '{start} · {mode} · as {device} · {time}',
+    'sc.done': ({ n }) => `Done: ${n} page${n === 1 ? '' : 's'} checked`,
+    'sc.cancelled': ({ n }) => `Cancelled: ${n} page${n === 1 ? '' : 's'} checked`,
+    'sc.meta': '{start} · {mode} · {time}',
     'sc.metaCrawl': 'crawl, at most {n} pages',
     'sc.metaList': 'list of pages',
     'sc.skipped': ({ n }) => `The crawl found ${n} more page${n === 1 ? '' : 's'} past the limit; they were not checked. Run again with a higher limit to include them.`,
     'sc.cancel': 'Cancel',
     'sc.new': 'New check',
-    'sc.copyMd': 'Copy as Markdown',
-    'sc.copied': 'Copied as Markdown.',
     'sc.gone': 'That check is no longer on the server.',
     'sc.stat.pages': 'pages checked',
     'sc.stat.broken': 'broken links',
@@ -88,6 +84,8 @@ addStrings({
     'sc.secOn': '{n} of {total} pages',
     'sc.secPages': 'Pages',
     'sc.secNone': 'No security results yet.',
+    'sc.exportCsv': 'Export CSV',
+    'sc.exportTitle': ({ name }) => `Download ${name}: what this tab shows, for every page`,
     'sc.secSame': 'Headers are usually the same on every page: one fix in the server or CMS settings fixes them all.',
     'sc.col.page': 'Page',
     'sc.col.http': 'HTTP',
@@ -114,11 +112,6 @@ addStrings({
     'sc.loading': 'Loading…',
     'sc.pagesWith': 'Pages: {check}',
     'sc.firstPages': 'Only the first {n} are listed here; security.csv has every page.',
-    'sc.md.title': 'Security & Link check',
-    'sc.md.summary': '{pages} pages · {broken} broken links · {warn} to check · {staging} to staging or local addresses',
-    'sc.md.security': 'Security headers (all pages)',
-    'sc.md.links': 'Problem links',
-    'sc.md.anchors': '#anchors with no target',
     'err.sitecheck_busy': '{max} checks are already running. Wait for one to finish.',
     'err.sitecheck_no_urls': 'Enter at least one valid URL.',
     'err.sitecheck_too_many_urls': 'At most {max} pages per check.',
@@ -149,8 +142,6 @@ addStrings({
     'sc.crawlNote': 'Mengikuti link di situs yang sama mulai dari halaman awal. File (PDF, gambar) dicek sebagai link, tidak dibuka; link logout, hapus, dan keranjang tidak pernah diikuti.',
     'sc.urlCount': ({ n }) => `${n} URL`,
     'sc.tooMany': 'Maksimal {max} halaman per pengecekan.',
-    'sc.device': 'Kunjungi sebagai',
-    'sc.deviceTitle': 'Halaman dibuka dengan layar dan user agent perangkat ini (di Chromium), jadi situs yang menyajikan halaman lain untuk ponsel dicek seperti yang dilihat ponsel.',
     'sc.checkSecurity': 'Security header',
     'sc.checkLinks': 'Broken link',
     'sc.start': 'Mulai cek',
@@ -164,14 +155,12 @@ addStrings({
     'sc.runningLinks': 'Mengecek link… {done} / {total}',
     'sc.done': 'Selesai: {n} halaman dicek',
     'sc.cancelled': 'Dibatalkan: {n} halaman dicek',
-    'sc.meta': '{start} · {mode} · sebagai {device} · {time}',
+    'sc.meta': '{start} · {mode} · {time}',
     'sc.metaCrawl': 'crawl, maksimal {n} halaman',
     'sc.metaList': 'daftar halaman',
     'sc.skipped': ({ n }) => `Crawl menemukan ${n} halaman lagi di luar batas; halaman itu tidak dicek. Jalankan lagi dengan batas lebih besar untuk menyertakannya.`,
     'sc.cancel': 'Batalkan',
     'sc.new': 'Pengecekan baru',
-    'sc.copyMd': 'Salin sebagai Markdown',
-    'sc.copied': 'Disalin sebagai Markdown.',
     'sc.gone': 'Pengecekan itu sudah tidak ada di server.',
     'sc.stat.pages': 'halaman dicek',
     'sc.stat.broken': 'link rusak',
@@ -196,6 +185,8 @@ addStrings({
     'sc.secOn': '{n} dari {total} halaman',
     'sc.secPages': 'Halaman',
     'sc.secNone': 'Belum ada hasil security.',
+    'sc.exportCsv': 'Ekspor CSV',
+    'sc.exportTitle': ({ name }) => `Unduh ${name}: isi tab ini untuk semua halaman`,
     'sc.secSame': 'Header biasanya sama di semua halaman: satu perbaikan di setelan server atau CMS memperbaiki semuanya.',
     'sc.col.page': 'Halaman',
     'sc.col.http': 'HTTP',
@@ -222,11 +213,6 @@ addStrings({
     'sc.loading': 'Memuat…',
     'sc.pagesWith': 'Halaman: {check}',
     'sc.firstPages': 'Hanya {n} pertama yang ditampilkan di sini; security.csv berisi semua halaman.',
-    'sc.md.title': 'Cek Security & Link',
-    'sc.md.summary': '{pages} halaman · {broken} link rusak · {warn} perlu dicek · {staging} ke alamat staging atau lokal',
-    'sc.md.security': 'Security header (semua halaman)',
-    'sc.md.links': 'Link bermasalah',
-    'sc.md.anchors': '#anchor tanpa target',
     'err.sitecheck_busy': 'Sudah ada {max} pengecekan berjalan. Tunggu salah satu selesai.',
     'err.sitecheck_no_urls': 'Masukkan minimal satu URL yang valid.',
     'err.sitecheck_too_many_urls': 'Maksimal {max} halaman per pengecekan.',
@@ -246,7 +232,7 @@ const ui = { tab: 'links', filter: '', page: '', level: '', limit: LIST_LIMIT };
 const form = loadForm();
 
 function loadForm() {
-  const base = { mode: 'single', url: '', urls: '', sitemap: '', maxPages: 100, deviceId: 'desktop-1440', security: true, links: true };
+  const base = { mode: 'single', url: '', urls: '', sitemap: '', maxPages: 100, security: true, links: true };
   try {
     return { ...base, ...JSON.parse(localStorage.getItem(FORM_KEY) || '{}') };
   } catch {
@@ -262,7 +248,7 @@ const errText = (body, fallback) => {
 };
 
 async function api(path, opts = {}) {
-  const res = await fetch(`/api${path}`, {
+  const res = await serverFetch(`/api${path}`, {
     ...opts,
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -484,23 +470,7 @@ function drawSetup() {
     }
   }
 
-  /* Visit as + checks */
-  const devices = ctx.devices();
-  const device = el(
-    'select',
-    { title: t('sc.deviceTitle') },
-    ['desktop', 'tablet', 'mobile'].map((cat) =>
-      el(
-        'optgroup',
-        { label: { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile' }[cat] },
-        devices.filter((d) => d.category === cat).map((d) => el('option', { value: d.id, textContent: `${d.name} · ${d.viewport.width}×${d.viewport.height}`, selected: d.id === form.deviceId })),
-      ),
-    ),
-  );
-  device.addEventListener('change', () => {
-    form.deviceId = device.value;
-    saveForm();
-  });
+  /* Checks. Pages are opened as a desktop: security headers are the same for every visitor. */
   const check = (key, prop) => {
     const box = el('input', { type: 'checkbox', checked: form[prop] });
     box.addEventListener('change', () => {
@@ -511,7 +481,6 @@ function drawSetup() {
     return el('label', { className: 'toggle' }, [box, el('span', { textContent: t(key) })]);
   };
   const options = el('div', { className: 'sc-row' }, [
-    el('label', { title: t('sc.deviceTitle') }, [el('span', { textContent: t('sc.device') }), device]),
     check('sc.checkSecurity', 'security'),
     check('sc.checkLinks', 'links'),
   ]);
@@ -523,7 +492,6 @@ function drawSetup() {
       const extras = startExtras();
       const body = {
         mode: form.mode === 'crawl' ? 'crawl' : 'list',
-        deviceId: form.deviceId,
         checks: { security: form.security, links: form.links },
         auth: extras.auth,
         storageState: extras.storageState,
@@ -625,26 +593,18 @@ function buildResults(s) {
     draw();
     refreshHistory();
   });
-  const md = el('button', { type: 'button', className: 'btn small', textContent: t('sc.copyMd') });
-  md.addEventListener('click', () =>
-    navigator.clipboard.writeText(markdown(current)).then(
-      () => toast(t('sc.copied'), 'info'),
-      (err) => toast(err.message),
-    ),
-  );
-  const csvs = ['pages', 'links', 'security'].map((n) => el('a', { className: 'btn small ghost', href: `/api/sitecheck/${s.id}/${n}.csv`, textContent: `${n}.csv` }));
   const skip = el('p', { className: 'sc-skip' });
   const cards = el('div', { className: 'sc-cards' });
   const tabs = el('div', { className: 'sc-tabs', role: 'tablist' });
   const tools = el('div', { className: 'sc-filter' });
   const body = el('div');
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, md, csvs, skip, cards, tabs, tools, body, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, skip, cards, tabs, tools, body, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
       el('section', { className: 'sc-card sc-progress' }, [
-        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, md, ...csvs, again])]),
+        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, again])]),
         el('div', { className: 'batch-bar' }, bar),
         skip,
       ]),
@@ -667,13 +627,10 @@ function drawResults() {
   v.meta.textContent = t('sc.meta', {
     start: s.start.replace(/^https?:\/\//, ''),
     mode: s.mode === 'crawl' ? t('sc.metaCrawl', { n: s.maxPages }) : t('sc.metaList'),
-    device: s.device.name,
     time: timeLabel(s.createdAt),
   });
   v.cancel.hidden = s.status !== 'running';
   v.again.hidden = s.status === 'running';
-  v.csvs[1].hidden = !s.checks.links;
-  v.csvs[2].hidden = !s.checks.security;
   v.skip.textContent = s.skipped ? t('sc.skipped', { n: s.skipped }) : '';
   v.skip.hidden = !s.skipped;
   fillCards(v.cards, s);
@@ -733,7 +690,8 @@ function switchTab(key) {
 function fillTab(s) {
   const { tools, body } = view;
   if (ui.tab === 'security') {
-    tools.replaceChildren(el('p', { className: 'sc-note', textContent: t('sc.secSame') }));
+    tools.dataset.tab = ui.tab;
+    tools.replaceChildren(el('p', { className: 'sc-note', textContent: t('sc.secSame') }), exportLink(s));
     return body.replaceChildren(securityTab(s));
   }
   // Text filter (kept while results come in) + page / level filter.
@@ -763,13 +721,19 @@ function fillTab(s) {
       });
       parts.push(level, page);
     }
-    tools.replaceChildren(...parts);
+    tools.replaceChildren(...parts, exportLink(s));
   }
   const pageSel = tools.querySelector('.sc-page-filter');
   if (pageSel && pageSel.options.length !== s.pages.length + 1) {
     pageSel.replaceChildren(el('option', { value: '', textContent: t('sc.allPages') }), ...s.pages.map((p) => el('option', { value: String(p.u), textContent: pathOf(p.url), selected: String(p.u) === ui.page })));
   }
   body.replaceChildren(ui.tab === 'links' ? linksTab(s) : pagesTab(s));
+}
+
+/** The CSV of the open tab (links.csv, security.csv, pages.csv): every row, not only what the filter shows. */
+function exportLink(s) {
+  const name = `${ui.tab}.csv`;
+  return el('a', { className: 'btn small ghost sc-export', href: `/api/sitecheck/${s.id}/${name}`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name }), download: '' });
 }
 
 const matches = (text) => !ui.filter || text.toLowerCase().includes(ui.filter.trim().toLowerCase());
@@ -995,35 +959,4 @@ function openCheckPages(s, c, us) {
     ),
     ...(c.counts.fail + c.counts.warn > us.length ? [el('p', { className: 'modal-note', textContent: t('sc.firstPages', { n: us.length }) })] : []),
   );
-}
-
-/* ---------- Markdown (for a ticket) ---------- */
-
-function markdown(s) {
-  const lines = [`## ${t('sc.md.title')} · ${s.start}`, '', `- ${t('sc.meta', { start: s.start, mode: s.mode === 'crawl' ? t('sc.metaCrawl', { n: s.maxPages }) : t('sc.metaList'), device: s.device.name, time: timeLabel(s.createdAt) })}`];
-  if (s.checks.links) lines.push(`- ${t('sc.md.summary', { pages: s.pagesDone, broken: s.links.counts.fail, warn: s.links.counts.warn, staging: s.links.staging })}`);
-  if (s.checks.security && s.security.checks.length) {
-    lines.push('', `### ${t('sc.md.security')}`, '');
-    for (const c of [...s.security.checks].sort((a, b) => rank(a) - rank(b))) {
-      if (!c.counts.fail && !c.counts.warn) continue;
-      const level = c.counts.fail ? 'fail' : 'warn';
-      const value = c.sample ? secValue(c.sample) : '';
-      lines.push(`- **${t(`level.${level}`)}** · ${t(`chk.sec.${c.id}`)}${value ? `: ${value}` : ''} (${t('sc.secOn', { n: c.counts.fail + c.counts.warn, total: c.counts.fail + c.counts.warn + c.counts.info + c.counts.pass })})`);
-      for (const x of (c.sample?.examples || []).slice(0, 6)) lines.push(`  - ${c.id === 'csp' ? t(`sec.note.${x}`) : x}`);
-    }
-  }
-  if (s.checks.links && s.links.problems.length) {
-    lines.push('', `### ${t('sc.md.links')}`, '');
-    for (const l of s.links.problems) {
-      const status = l.error ? netError(l.error) : l.chain ? l.chain.join(' → ') : l.status ? `HTTP ${l.status}` : '';
-      lines.push(`- **${t(`level.${l.level}`)}** · ${reasonText(l.reasons)} · ${status} · ${l.url}`);
-      lines.push(`  - ${t('sc.onPages', { n: l.pageCount, list: l.pages.slice(0, 5).map((u) => s.pages[u]?.url).join(', ') + (l.pageCount > 5 ? ', …' : '') })}`);
-    }
-  }
-  const withAnchors = s.pages.filter((p) => p.links?.anchors);
-  if (withAnchors.length) {
-    lines.push('', `### ${t('sc.md.anchors')}`, '');
-    for (const p of withAnchors) lines.push(`- ${p.url}: ${p.links.anchors}`);
-  }
-  return lines.join('\n');
 }

@@ -1,11 +1,11 @@
 /* Performa module: Lighthouse for one page, a list of pages or a sitemap, as a phone and / or a
- * desktop, held against the team's limits (budget) and, optionally, against an earlier measurement
+ * desktop, held against fixed limits (set on the server) and, optionally, against an earlier measurement
  * of the same pages (before / after a deploy). Measured on the server (server/perf.js), one run at
  * a time behind the testers' own Lighthouse runs. The run goes on when the tester switches module
  * or closes the tab; the last one is picked up again from sessionStorage. */
 
 import { t, addStrings, getLang } from './i18n.js';
-import { el, toast, openModal } from './dom.js';
+import { el, toast, openModal, serverFetch } from './dom.js';
 import { loadAuth, startExtras } from './logins.js';
 import { lighthouseResult } from './audit.js';
 
@@ -18,7 +18,6 @@ const MAX_RUNS = 100;
 const SECONDS_PER_RUN = 25;
 const CATS = ['performance', 'accessibility', 'best-practices', 'seo'];
 const METRIC_KEYS = ['lcp', 'cls', 'tbt'];
-const DEFAULT_BUDGET = { performance: 50, accessibility: 90, 'best-practices': 90, seo: 90, lcp: 2500, cls: 0.1, tbt: 200 };
 const DEFAULT_DEVICE = { mobile: 'pixel-8', desktop: 'desktop-1366' };
 
 addStrings({
@@ -40,9 +39,6 @@ addStrings({
     'pf.compareNone': 'Nothing',
     'pf.compareItem': ({ time, n }) => `Measurement of ${time} (${n} page${n === 1 ? '' : 's'})`,
     'pf.compareTitle': 'An earlier measurement of the same pages, for example before a deploy. A score that falls by 10 points or more is flagged.',
-    'pf.budget': 'Limits',
-    'pf.budgetNote': 'Scores at least, metrics at most. Empty: not checked. Saved in this browser.',
-    'pf.budgetReset': 'Defaults',
     'pf.estimate': ({ n, min }) => `${n} Lighthouse run${n === 1 ? '' : 's'} · about ${min} min`,
     'pf.tooMany': ({ n, max }) => `${n} runs: at most ${max} per measurement. Fewer pages, one profile or one run per page.`,
     'pf.start': 'Start measuring',
@@ -88,8 +84,6 @@ addStrings({
     'pf.withinLimits': 'Within all limits.',
     'pf.openReport': 'Open the full report',
     'pf.downloadReport': 'Download report',
-    'pf.mdTitle': ({ start }) => `Performance (Lighthouse) · ${start}`,
-    'pf.mdAllGood': 'Every page is within the limits.',
     'pf.done.toast': ({ n }) => `Performance: ${n} measured.`,
     'pf.gone': 'This measurement no longer exists (results are kept for an hour).',
     'pf.measureHere': 'Measure in the Performance module',
@@ -119,9 +113,6 @@ addStrings({
     'pf.compareNone': 'Tidak',
     'pf.compareItem': ({ time, n }) => `Pengukuran ${time} (${n} halaman)`,
     'pf.compareTitle': 'Pengukuran sebelumnya untuk halaman yang sama, misalnya sebelum deploy. Skor yang turun 10 poin atau lebih ditandai.',
-    'pf.budget': 'Batas',
-    'pf.budgetNote': 'Skor minimal, metrik maksimal. Kosong: tidak dicek. Disimpan di browser ini.',
-    'pf.budgetReset': 'Default',
     'pf.estimate': ({ n, min }) => `${n} run Lighthouse · sekitar ${min} menit`,
     'pf.tooMany': ({ n, max }) => `${n} run: maksimal ${max} per pengukuran. Kurangi halaman, pilih satu profil, atau satu run per halaman.`,
     'pf.start': 'Mulai ukur',
@@ -167,8 +158,6 @@ addStrings({
     'pf.withinLimits': 'Memenuhi semua batas.',
     'pf.openReport': 'Buka laporan lengkap',
     'pf.downloadReport': 'Unduh laporan',
-    'pf.mdTitle': ({ start }) => `Performa (Lighthouse) · ${start}`,
-    'pf.mdAllGood': 'Semua halaman memenuhi batas.',
     'pf.done.toast': ({ n }) => `Performa: ${n} selesai diukur.`,
     'pf.gone': 'Pengukuran ini sudah tidak ada (hasil disimpan satu jam).',
     'pf.measureHere': 'Ukur di modul Performa',
@@ -185,6 +174,7 @@ addStrings({
 let ctx = { root: null, devices: () => [], visible: () => false, badge: () => {}, show: () => {} };
 let current = null; // latest summary from the server
 let history = [];
+let limits = null; // the fixed limits, from the server
 let pollTimer = null;
 let ticker = null;
 let view = null; // the results skeleton, built once per measurement
@@ -192,10 +182,10 @@ const ui = { filter: '', problems: false };
 const form = loadForm();
 
 function loadForm() {
-  const base = { mode: 'single', url: '', urls: '', sitemap: '', profile: 'both', devices: { ...DEFAULT_DEVICE }, repeat: 1, compareWith: '', budget: { ...DEFAULT_BUDGET } };
+  const base = { mode: 'single', url: '', urls: '', sitemap: '', profile: 'both', devices: { ...DEFAULT_DEVICE }, repeat: 1, compareWith: '' };
   try {
     const saved = JSON.parse(localStorage.getItem(FORM_KEY) || '{}');
-    return { ...base, ...saved, devices: { ...base.devices, ...saved.devices }, budget: { ...base.budget, ...saved.budget }, compareWith: '' };
+    return { ...base, ...saved, devices: { ...base.devices, ...saved.devices }, compareWith: '' };
   } catch {
     return base;
   }
@@ -209,7 +199,7 @@ const errText = (body, fallback) => {
 };
 
 async function api(path, opts = {}) {
-  const res = await fetch(`/api${path}`, {
+  const res = await serverFetch(`/api${path}`, {
     ...opts,
     headers: opts.body ? { 'content-type': 'application/json' } : undefined,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -245,6 +235,10 @@ function metricText(k, v) {
 }
 const whatText = (id) => (CATS.includes(id) ? t(`lh.cat.${id}`) : t(`pf.short.${id}`));
 const limitText = (id, v) => (CATS.includes(id) ? String(v) : metricText(id, v));
+const limitsText = (l) =>
+  `${t('pf.limits')}: ${Object.entries(l)
+    .map(([k, v]) => `${whatText(k)} ${CATS.includes(k) ? '≥' : '≤'} ${limitText(k, v)}`)
+    .join(' · ')}`;
 
 /* ---------------- Module life ---------------- */
 
@@ -328,6 +322,7 @@ function refreshHistory() {
   api('/perfs')
     .then((res) => {
       history = res.checks;
+      limits = res.limits;
       if (ctx.visible() && !current) draw();
       else if (view?.history) fillHistory(view.history);
     })
@@ -461,27 +456,8 @@ function drawSetup() {
     earlier.length ? el('label', { title: t('pf.compareTitle') }, [el('span', { textContent: t('pf.compare') }), compare]) : null,
   ].filter(Boolean));
 
-  /* Budget */
-  const budgetInputs = [...CATS, ...METRIC_KEYS].map((k) => {
-    const isLcp = k === 'lcp';
-    const shown = form.budget[k] === null || form.budget[k] === undefined ? '' : isLcp ? form.budget[k] / 1000 : form.budget[k];
-    const input = el('input', { type: 'number', min: 0, step: k === 'cls' ? 0.01 : isLcp ? 0.1 : 1, value: shown, inputMode: 'decimal' });
-    input.addEventListener('input', () => {
-      const v = input.value.trim();
-      form.budget[k] = v === '' ? null : isLcp ? Math.round(Number(v) * 1000) : Number(v);
-      saveForm();
-    });
-    const unit = CATS.includes(k) ? '≥' : '≤';
-    const suffix = k === 'lcp' ? (getLang() === 'id' ? 'dtk' : 's') : k === 'tbt' ? 'ms' : '';
-    return el('label', { className: 'pf-limit' }, [el('span', { textContent: `${whatText(k)} ${unit}` }), el('span', { className: 'pf-limit-input' }, [input, suffix ? el('small', { textContent: suffix }) : null].filter(Boolean))]);
-  });
-  const reset = el('button', { type: 'button', className: 'btn small ghost', textContent: t('pf.budgetReset') });
-  reset.addEventListener('click', () => ((form.budget = { ...DEFAULT_BUDGET }), redraw()));
-  const budget = el('fieldset', { className: 'pf-budget' }, [
-    el('legend', { textContent: t('pf.budget') }),
-    el('div', { className: 'pf-limits' }, budgetInputs),
-    el('div', { className: 'pf-budget-foot' }, [el('small', { className: 'sc-note', textContent: t('pf.budgetNote') }), reset]),
-  ]);
+  /* The fixed limits (server/perf.js LIMITS), shown so testers know what "below the limits" means. */
+  const limitsNote = el('p', { className: 'sc-note pf-limits-line', textContent: limits ? limitsText(limits) : '' });
 
   const urls = () => (form.mode === 'single' ? [form.url.trim()].filter(Boolean) : form.mode === 'list' ? parseUrls(form.urls) : []);
 
@@ -498,7 +474,6 @@ function drawSetup() {
           devices: form.devices,
           repeat: form.repeat,
           compareWith: form.compareWith || undefined,
-          budget: form.budget,
           auth: extras.auth,
           storageState: extras.storageState,
           locale: getLang(),
@@ -534,7 +509,7 @@ function drawSetup() {
         modes,
         ...fields,
         options,
-        budget,
+        limitsNote,
         el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [estimate, el('p', { className: 'sc-note', textContent: t('sc.loginsNote') })]), start]),
       ]),
       el('section', { className: 'sc-card' }, [el('h3', { textContent: t('pf.history') }), historyBox]),
@@ -623,15 +598,8 @@ function buildResults(s) {
     draw();
     refreshHistory();
   });
-  const md = el('button', { type: 'button', className: 'btn small', textContent: t('sc.copyMd') });
-  md.addEventListener('click', () =>
-    navigator.clipboard.writeText(markdown(current)).then(
-      () => toast(t('sc.copied'), 'info'),
-      (err) => toast(err.message),
-    ),
-  );
-  const csv = el('a', { className: 'btn small ghost', href: `/api/perf/${s.id}/lighthouse.csv`, textContent: 'lighthouse.csv' });
-  const zip = el('a', { className: 'btn small ghost', href: `/api/perf/${s.id}/zip`, textContent: t('pf.zip') });
+  const csv = el('a', { className: 'btn small ghost sc-export', href: `/api/perf/${s.id}/lighthouse.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: 'lighthouse.csv' }), download: '' });
+  const zip = el('a', { className: 'btn small ghost', href: `/api/perf/${s.id}/zip`, textContent: t('pf.zip'), download: '' });
   const cards = el('div', { className: 'sc-cards' });
   const limits = el('p', { className: 'sc-note pf-limits-line' });
   const filter = el('input', { type: 'search', className: 'sc-input', placeholder: t('sc.filterPh'), value: ui.filter });
@@ -646,19 +614,19 @@ function buildResults(s) {
   });
   const body = el('div', { className: 'pf-table-wrap' });
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, now, cancel, again, md, csv, zip, cards, limits, body, history: historyBox, sig: '' };
+  view = { id: s.id, lang: getLang(), bar, status, meta, now, cancel, again, csv, zip, cards, limits, body, history: historyBox, sig: '' };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
       el('section', { className: 'sc-card sc-progress' }, [
-        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, md, csv, zip, again])]),
+        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, again])]),
         el('div', { className: 'batch-bar' }, bar),
         now,
       ]),
       cards,
       el('section', { className: 'sc-card' }, [
         limits,
-        el('div', { className: 'sc-filter' }, [filter, el('label', { className: 'toggle' }, [only, el('span', { textContent: t('pf.onlyProblems') })])]),
+        el('div', { className: 'sc-filter' }, [filter, el('label', { className: 'toggle' }, [only, el('span', { textContent: t('pf.onlyProblems') })]), csv, zip]),
         body,
       ]),
       el('section', { className: 'sc-card' }, [el('h3', { textContent: t('pf.history') }), historyBox]),
@@ -681,10 +649,7 @@ function drawResults() {
   v.cancel.hidden = s.status !== 'running';
   v.again.hidden = s.status === 'running';
   v.zip.hidden = !s.items.some((it) => it.scores);
-  v.limits.textContent = `${t('pf.limits')}: ${Object.entries(s.budget)
-    .filter(([, val]) => val !== null)
-    .map(([k, val]) => `${whatText(k)} ${CATS.includes(k) ? '≥' : '≤'} ${limitText(k, val)}`)
-    .join(' · ')}`;
+  v.limits.textContent = limitsText(s.limits);
   fillCards(v.cards, s);
   const sig = JSON.stringify([ui, s.status, s.done, s.current?.i, getLang()]);
   if (v.sig !== sig) {
@@ -801,36 +766,4 @@ async function openItem(s, i) {
   }
   out.push(el('section', { className: 'audit-section lh' }, lighthouseResult({ currentUrl: null }, d.result)));
   m.body.replaceChildren(...out.filter(Boolean));
-}
-
-/* ---------- Markdown (for a ticket) ---------- */
-
-function markdown(s) {
-  const lines = [`## ${t('pf.mdTitle', { start: s.start })}`, '', `${t('pf.meta', { pages: s.pages, profiles: s.profiles.map((p) => `${t(`pf.profile.${p}`)} (${s.devices[p].name})`).join(' + '), repeat: s.repeat, time: timeLabel(s.createdAt) })}`];
-  if (s.compare) lines.push(t('pf.comparedWith', { time: timeLabel(s.compare.createdAt) }));
-  lines.push(
-    `${t('pf.limits')}: ${Object.entries(s.budget)
-      .filter(([, v]) => v !== null)
-      .map(([k, v]) => `${whatText(k)} ${CATS.includes(k) ? '≥' : '≤'} ${limitText(k, v)}`)
-      .join(' · ')}`,
-    '',
-  );
-  const problems = s.items.filter(isProblem);
-  if (!problems.length) {
-    lines.push(t('pf.mdAllGood'));
-    return lines.join('\n');
-  }
-  lines.push(`| ${t('pf.col.page')} | ${t('pf.col.profile')} | ${CATS.map((c) => t(`pf.short.${c}`)).join(' | ')} | LCP | CLS | TBT | ${t('pf.overTitle')} |`, `|${' --- |'.repeat(CATS.length + 6)}`);
-  for (const it of problems) {
-    if (!it.scores) {
-      lines.push(`| ${it.url} | ${t(`pf.profile.${it.profile}`)} | ${t('pf.item.error')}: ${it.error || ''} |`);
-      continue;
-    }
-    const notes = [
-      ...(it.over || []).map((o) => t('pf.overRow', { what: whatText(o.id), value: limitText(o.id, o.value), limit: limitText(o.id, o.limit) })),
-      ...(it.regress || []).map((x) => t('pf.regressRow', { what: whatText(x.id), before: x.before, after: x.after })),
-    ];
-    lines.push(`| ${it.url} | ${t(`pf.profile.${it.profile}`)} | ${CATS.map((c) => it.scores[c] ?? '–').join(' | ')} | ${METRIC_KEYS.map((k) => metricText(k, it.metrics[k])).join(' | ')} | ${notes.join('; ')} |`);
-  }
-  return lines.join('\n');
 }
