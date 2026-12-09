@@ -15,6 +15,9 @@ services:
       BATCH_CONCURRENCY: ${BATCH_CONCURRENCY:-2}
       BATCH_KEEP_MIN: ${BATCH_KEEP_MIN:-60}
       STAGING_HOSTS: ${STAGING_HOSTS:-}
+      SITECHECK_MAX_PAGES: ${SITECHECK_MAX_PAGES:-500}
+      SITECHECK_CONCURRENCY: ${SITECHECK_CONCURRENCY:-2}
+      PERF_MAX_RUNS: ${PERF_MAX_RUNS:-100}
     # Chromium uses /dev/shm for rendering; Docker's default 64 MB makes tabs crash.
     shm_size: "2gb"
     # Roughly 250 MB per open device plus batches: 12 devices ≈ 4 GB.

@@ -7,7 +7,9 @@
  * not with the device's own engine or network conditions.
  *
  * Runs are queued (LIGHTHOUSE_CONCURRENCY, default 1): performance measured while other runs
- * compete for the CPU is not worth much. The full HTML report is kept in memory for an hour.
+ * compete for the CPU is not worth much. A tester's run from the audit panel goes ahead of the
+ * background runs of the Performa module (`background: true`). The full HTML report is kept in
+ * memory for an hour, or handed back with the result (`keepReport: false`) for the caller to keep.
  */
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -36,7 +38,9 @@ const reports = new Map(); // id -> { html, at, name }
  */
 export function requestLighthouse(job) {
   job.state = 'queued';
-  queue.push(job);
+  const firstBackground = job.background ? -1 : queue.findIndex((j) => j.background);
+  if (firstBackground < 0) queue.push(job);
+  else queue.splice(firstBackground, 0, job);
   announceQueue();
   pump();
   return { cancel: () => cancel(job) };
@@ -116,6 +120,7 @@ async function runJob(job) {
     });
     const res = await Promise.race([run, timeout]);
     if (!res?.lhr) throw new Error('Lighthouse returned no result');
+    if (job.keepReport === false) return summarize(res.lhr, { durationMs: Date.now() - started, html: String(Array.isArray(res.report) ? res.report[0] : res.report || '') });
     const id = keepReport(Array.isArray(res.report) ? res.report[0] : res.report, res.lhr);
     return summarize(res.lhr, { reportId: id, durationMs: Date.now() - started });
   } finally {
@@ -196,6 +201,7 @@ export function summarize(lhr, extra = {}) {
     id,
     title: plain(audits[id].title),
     value: audits[id].displayValue || '',
+    numeric: typeof audits[id].numericValue === 'number' ? audits[id].numericValue : null,
     score: audits[id].score,
   }));
   const failing = (category) =>

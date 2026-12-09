@@ -1,7 +1,7 @@
 /* Smoke tests: start the real server on a spare port, open devices on a local test site in all three
  * engines and run the main features end to end, including recovery after a browser or a tab
  * crashes (by killing the real processes), a Lighthouse run behind Basic Auth, and the security
- * header and broken link checks. Needs the Playwright browsers (`npm run setup:browsers`). Takes
+ * header and broken link checks (on a device and as a whole-site crawl). Needs the Playwright browsers (`npm run setup:browsers`). Takes
  * about two minutes.
  * Run with `npm run test:smoke`. */
 
@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { CATEGORIES } from '../server/perf.js';
 import WebSocket from 'ws';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -25,6 +26,7 @@ let server;
 let batchDir;
 const PRIVATE_AUTH = { username: 'qa', password: 'smoke-secret' };
 let privateHits = 0; // authorized requests for /private
+let logoutHits = 0; // nothing may ever request /logout
 let serverLog = '';
 
 /* ---------- Test site ---------- */
@@ -66,6 +68,7 @@ function startSite() {
         }
         privateHits++;
       }
+      if (req.url === '/logout') logoutHits++;
       if (req.url === '/gone') return res.writeHead(404).end('gone');
       if (req.url === '/hop1') return res.writeHead(302, { location: '/hop2' }).end();
       if (req.url === '/hop2') return res.writeHead(301, { location: '/about' }).end();
@@ -73,7 +76,7 @@ function startSite() {
         res.writeHead(200, { 'content-type': 'text/html', server: 'Apache/2.4.41 (Ubuntu)', 'set-cookie': 'laravel_session=1; Path=/', 'x-frame-options': 'DENY' });
         return res.end(`<!doctype html><html lang="en"><head><title>Links</title></head><body>
 <a href="/about">About</a> <a href="/gone">Gone</a> <a href="/hop1">Chain</a> <a href="#nowhere">Anchor</a> <a href="#s1">Fine</a>
-<a href="http://localhost:${SITE_PORT}/about">Staging</a> <img src="/missing.png" alt=""><section id="s1"></section>
+<a href="http://localhost:${SITE_PORT}/about">Staging</a> <a href="/logout">Log out</a> <img src="/missing.png" alt=""><section id="s1"></section>
 <script>const a = document.createElement('a'); a.href = '/gone'; a.textContent = 'Added by a script'; document.body.append(a);
 const b = document.createElement('a'); b.href = '/from-script'; b.textContent = 'x'; document.body.append(b);</script></body></html>`);
       }
@@ -94,7 +97,7 @@ async function startServer() {
   batchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wqa-test-'));
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', QA_AUTH: '', BATCH_DIR: batchDir },
+    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', QA_AUTH: '', BATCH_DIR: batchDir, PERF_DIR: path.join(batchDir, 'perf') },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -387,6 +390,50 @@ test('lighthouse: a page behind Basic Auth, emulating an iPhone, cancel and repo
   }
 });
 
+test('performance module: budget, before / after, CSV, report and ZIP', { timeout: 240_000 }, async () => {
+  const url = `http://127.0.0.1:${SITE_PORT}/about`;
+  const finish = async (j) => {
+    for (let i = 0; i < 200 && j.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      j = await json(`/perf/${j.id}`);
+    }
+    return j;
+  };
+  // LCP ≤ 0 ms: every page is over that limit.
+  const a = await finish(await json('/perf', { urls: [url, `http://127.0.0.1:${SITE_PORT}/gone`], profiles: ['desktop'], devices: { desktop: 'desktop-1280' }, budget: { lcp: 0, seo: '' } }));
+  assert.equal(a.status, 'done');
+  const [ok, gone] = a.items;
+  assert.equal(ok.status, 'done', ok.error);
+  assert.ok(CATEGORIES.every((c) => ok.scores[c] >= 0 && ok.scores[c] <= 100), JSON.stringify(ok.scores));
+  assert.ok(ok.metrics.lcp > 0);
+  assert.deepEqual(ok.over.map((o) => o.id), ['lcp']);
+  assert.equal(a.budget.seo, null, 'an empty limit is not checked');
+  assert.equal(gone.status, 'error', 'a 404 page is not measured');
+  assert.match(gone.error, /404/);
+  assert.equal(a.devices.desktop.name, 'Small Laptop');
+
+  const b = await finish(await json('/perf', { urls: [url], profiles: ['desktop'], compareWith: a.id }));
+  assert.equal(b.status, 'done');
+  assert.deepEqual(b.compare.id, a.id);
+  assert.deepEqual(b.items[0].before.scores, ok.scores);
+  assert.deepEqual(b.items[0].over, [], 'default limits');
+
+  const csv = await (await fetch(`${API}/api/perf/${b.id}/lighthouse.csv`)).text();
+  assert.match(csv, /performance_before/);
+  assert.ok(csv.includes(`"${url}","desktop"`), csv);
+  const report = await fetch(`${API}/api/perf/${a.id}/report/0`);
+  assert.equal(report.status, 200);
+  assert.match(report.headers.get('content-security-policy'), /sandbox/);
+  assert.match(await report.text(), /Lighthouse/);
+  assert.equal((await fetch(`${API}/api/perf/${a.id}/report/1`)).status, 404, 'no report for a page that did not load');
+  const zip = Buffer.from(await (await fetch(`${API}/api/perf/${a.id}/zip`)).arrayBuffer()).toString('latin1');
+  assert.ok(zip.includes('/lighthouse.csv') && zip.includes('/reports/001_about_desktop.html'), 'ZIP has the CSV and the report');
+  const detail = await json(`/perf/${a.id}/item/0`);
+  assert.ok(Array.isArray(detail.result.performance));
+  const tooMany = await fetch(`${API}/api/perf`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ urls: Array.from({ length: 51 }, (_, i) => `${url}?${i}`), profiles: ['mobile', 'desktop'] }) });
+  assert.equal((await tooMany.json()).code, 'perf_too_many_runs');
+});
+
 /* ---------- Security headers and links ---------- */
 
 test('security headers and link check of a live device', { timeout: 120_000 }, async () => {
@@ -422,28 +469,39 @@ test('security headers and link check of a live device', { timeout: 120_000 }, a
   }
 });
 
-test('batch with security header and link checks', { timeout: 120_000 }, async () => {
+test('security & link module: crawl a site', { timeout: 120_000 }, async () => {
   const origin = `http://127.0.0.1:${SITE_PORT}`;
-  let b = await json('/batch', { urls: [`${origin}/links`, `${origin}/about`], devices: [{ deviceId: 'desktop-1280' }], autoScroll: false, fullPage: false, checks: { security: true, links: true } });
-  for (let i = 0; i < 90 && b.status === 'running'; i++) {
+  let j = await json('/sitecheck', { mode: 'crawl', start: `${origin}/links`, maxPages: 20, deviceId: 'iphone-16' });
+  for (let i = 0; i < 90 && j.status === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    b = await json(`/batch/${b.id}`);
+    j = await json(`/sitecheck/${j.id}`);
   }
-  assert.equal(b.status, 'done');
-  assert.ok(b.checks.pages.every((p) => p.security.state === 'done' && p.links.status === 'done'), JSON.stringify(b.checks.pages));
-  const gone = b.checks.links.problems.find((l) => l.url === `${origin}/gone`);
-  assert.deepEqual(gone.pages, [0]);
-  assert.equal(b.checks.links.staging, 1);
-  assert.equal(b.checks.links.done, b.checks.links.todo);
+  assert.equal(j.status, 'done');
+  const page = (p) => j.pages.find((x) => new URL(x.url).pathname === p);
+  // Same-site pages only (no localhost link, no image, never /logout); the redirect is checked once.
+  assert.deepEqual(j.pages.map((x) => new URL(x.url).pathname).sort(), ['/about', '/from-script', '/gone', '/hop1', '/links'].sort());
+  assert.equal(page('/hop1').sameAs, page('/about').u);
+  assert.equal(page('/gone').http, 404);
+  assert.equal(page('/gone').security, undefined, 'a broken page gets no checks of its own');
+  assert.equal(page('/about').depth, 1);
+  assert.equal(logoutHits, 0, 'the log out link was never requested');
 
-  const csv = await fetch(`${API}/api/batch/${b.id}/links.csv`);
-  assert.equal(csv.status, 200);
-  const text = await csv.text();
-  assert.match(text, /"fail","not_found","http:\/\/127\.0\.0\.1:\d+\/gone"/);
-  assert.match(text, /"missing_anchor"/);
-  assert.match(await (await fetch(`${API}/api/batch/${b.id}/security.csv`)).text(), /"leak","warn"/);
-  const zip = Buffer.from(await (await fetch(`${API}/api/batch/${b.id}/zip`)).arrayBuffer()).toString('latin1');
-  assert.ok(zip.includes('/links.csv') && zip.includes('/security.csv'), 'ZIP has both CSVs');
+  const gone = j.links.problems.find((l) => l.url === `${origin}/gone`);
+  assert.deepEqual(gone.pages, [page('/links').u]);
+  assert.equal(j.links.staging, 1);
+  assert.equal(j.links.done, j.links.todo);
+  assert.ok(j.security.checks.find((c) => c.id === 'leak').counts.warn >= 1);
+  assert.equal(j.security.checks.find((c) => c.id === 'https').counts.fail, j.security.pages.fail);
+
+  const detail = await json(`/sitecheck/${j.id}/page/${page('/links').u}`);
+  assert.deepEqual(detail.links.links.find((l) => l.url === `${origin}/logout`).reasons, ['not_followed']);
+  assert.deepEqual(detail.links.anchors.map((a) => a.href), ['#nowhere']);
+  const links = await (await fetch(`${API}/api/sitecheck/${j.id}/links.csv`)).text();
+  assert.match(links, /"fail","not_found","http:\/\/127\.0\.0\.1:\d+\/gone"/);
+  assert.match(links, /"missing_anchor"/);
+  assert.match(await (await fetch(`${API}/api/sitecheck/${j.id}/security.csv`)).text(), /"leak","warn"/);
+  assert.match(await (await fetch(`${API}/api/sitecheck/${j.id}/pages.csv`)).text(), /same as http:\/\/127\.0\.0\.1:\d+\/about/);
+  assert.ok((await json('/sitechecks')).checks.some((c) => c.id === j.id));
 });
 
 /* ---------- Batch + comparison ---------- */

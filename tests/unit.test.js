@@ -14,7 +14,9 @@ import { parseBreakpoints, sanitizeInspect } from '../server/inspect.js';
 import { DEVICES, resolveDevice } from '../server/devices.js';
 import { parseSetCookie, cookieMatches, createProbe } from '../server/probe.js';
 import { analyzeSecurity, parseCsp } from '../server/security.js';
-import { isStagingHost, classifyLink, createLinkChecker } from '../server/links.js';
+import { isStagingHost, classifyLink, createLinkChecker, isUnsafeLink } from '../server/links.js';
+import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitecheck.js';
+import { sanitizeBudget, overBudget, medianRun, regressions, metricValues, DEFAULT_BUDGET } from '../server/perf.js';
 import http from 'node:http';
 
 /* ---------- ZIP ---------- */
@@ -430,4 +432,86 @@ test('link checker: redirects, staging password, cookies, rate limit per host, o
   } finally {
     server.close();
   }
+});
+
+/* ---------- Security & Link module ---------- */
+
+test('isUnsafeLink: log out, delete and cart links are never requested', () => {
+  for (const u of ['https://a.com/logout', 'https://a.com/user/log-out?x=1', 'https://a.com/account/signout', 'https://a.com/keluar', 'https://a.com/cart/add?id=3', 'https://a.com/post/5/delete', 'https://a.com/?action=logout'])
+    assert.equal(isUnsafeLink(u), true, u);
+  for (const u of ['https://a.com/', 'https://a.com/blog/logo-outline', 'https://a.com/removals-company', 'https://a.com/catalog', 'not a url']) assert.equal(isUnsafeLink(u), false, u);
+  assert.deepEqual(classifyLink({ url: 'https://a.com/logout' }, { skipped: true }, 'a.com'), { level: 'info', reasons: ['not_followed'] });
+});
+
+test('crawlTarget: same site only, pages only, no #hash', () => {
+  const key = siteKey('https://www.example.com/');
+  assert.equal(key, 'https://example.com');
+  assert.equal(crawlTarget('https://example.com/about#team', key), 'https://example.com/about');
+  assert.equal(crawlTarget('https://www.example.com/a?b=1', key), 'https://www.example.com/a?b=1');
+  assert.equal(crawlTarget('http://example.com/about', key), null, 'another scheme is another site');
+  assert.equal(crawlTarget('https://shop.example.com/', key), null);
+  assert.equal(crawlTarget('https://example.com/files/price.PDF', key), null);
+  assert.equal(crawlTarget('https://example.com/img/a.jpg', key), null);
+  assert.equal(crawlTarget('https://example.com/logout', key), null);
+  assert.equal(crawlTarget('mailto:a@example.com', key), null);
+});
+
+test('mergeLinks and securityLevel: one row per URL with its pages, worst level per page', () => {
+  const link = (url, level, count = 1) => ({ url, level, reasons: level === 'fail' ? ['not_found'] : [], count, kind: 'link' });
+  const pages = [
+    { u: 0, links: { status: 'done', links: [link('https://a.com/x', 'fail'), link('https://a.com/ok', 'ok')] } },
+    { u: 1, links: { status: 'done', links: [link('https://a.com/x', 'fail', 2), link('https://a.com/r', 'warn')] } },
+    { u: 2, links: { status: 'running' } },
+  ];
+  const all = mergeLinks(pages);
+  assert.deepEqual(all.map((l) => [l.url, l.pages, l.count]), [
+    ['https://a.com/x', [0, 1], 3],
+    ['https://a.com/r', [1], 1],
+    ['https://a.com/ok', [0], 1],
+  ]);
+  const sec = (levels, error) => ({ state: 'done', result: { error, checks: levels.map((level, i) => ({ id: `c${i}`, level })) } });
+  assert.equal(securityLevel(sec(['pass', 'warn', 'info'])), 'warn');
+  assert.equal(securityLevel(sec(['pass', 'fail'])), 'fail');
+  assert.equal(securityLevel(sec(['pass', 'info'])), 'pass');
+  assert.equal(securityLevel(sec([], 'dns')), 'fail');
+  assert.equal(securityLevel({ state: 'running' }), null);
+});
+
+/* ---------- Performance module ---------- */
+
+const lhRun = (scores, m = {}) => ({
+  scores: { performance: null, accessibility: null, 'best-practices': null, seo: null, ...scores },
+  metrics: [
+    { id: 'largest-contentful-paint', numeric: m.lcp ?? null },
+    { id: 'cumulative-layout-shift', numeric: m.cls ?? null },
+    { id: 'total-blocking-time', numeric: m.tbt ?? null },
+  ],
+});
+
+test('sanitizeBudget: defaults, empty limits are off, values are clamped', () => {
+  assert.deepEqual(sanitizeBudget(undefined), DEFAULT_BUDGET);
+  const b = sanitizeBudget({ performance: 150, seo: '', lcp: '3000', cls: '0.1234', tbt: -5, accessibility: null, 'best-practices': 'x' });
+  assert.deepEqual(b, { performance: 100, accessibility: null, 'best-practices': null, seo: null, lcp: 3000, cls: 0.123, tbt: 0 });
+});
+
+test('overBudget: scores below their limit, metrics above theirs, missing values skipped', () => {
+  const run = lhRun({ performance: 49, accessibility: 90, seo: 80 }, { lcp: 2600, cls: 0.1, tbt: null });
+  assert.deepEqual(metricValues(run), { lcp: 2600, cls: 0.1, tbt: null, fcp: null, si: null });
+  assert.deepEqual(overBudget(run, DEFAULT_BUDGET), [
+    { id: 'performance', value: 49, limit: 50 },
+    { id: 'seo', value: 80, limit: 90 },
+    { id: 'lcp', value: 2600, limit: 2500 },
+  ]);
+  assert.deepEqual(overBudget(run, { ...DEFAULT_BUDGET, performance: null, seo: null, lcp: null }), []);
+});
+
+test('medianRun and regressions', () => {
+  const runs = [lhRun({ performance: 70 }), lhRun({ performance: 55 }), lhRun({ performance: 62 })];
+  assert.equal(medianRun(runs).scores.performance, 62);
+  assert.equal(medianRun(runs.slice(0, 2)).scores.performance, 55, 'of two, the lower one');
+  assert.equal(medianRun([runs[0]]).scores.performance, 70);
+  const before = lhRun({ performance: 80, accessibility: 95, seo: 90 });
+  assert.deepEqual(regressions(lhRun({ performance: 70, accessibility: 86, seo: 100 }), before), [{ id: 'performance', before: 80, after: 70 }]);
+  assert.deepEqual(regressions(lhRun({ performance: 71 }), before), [], '9 points is noise');
+  assert.deepEqual(regressions(lhRun({ performance: 10 }), null), []);
 });

@@ -275,6 +275,19 @@ function linksSection(pane) {
     parts.push(
       el('div', { className: 'audit-tools' }, [
         el('button', { type: 'button', className: 'btn small primary', textContent: L?.result ? t('links.rerun') : t('links.run'), disabled: !hasPage(pane), onclick: () => (runLinks(pane), render()) }),
+        ctx.openSiteCheck
+          ? el('button', {
+              type: 'button',
+              className: 'btn small',
+              textContent: t('audit.toModule'),
+              title: t('audit.toModuleTitle'),
+              disabled: !hasPage(pane),
+              onclick: () => {
+                modal.close();
+                ctx.openSiteCheck(pane.currentUrl);
+              },
+            })
+          : null,
       ]),
     );
   }
@@ -371,12 +384,28 @@ function lighthouseSection(pane) {
       el('a', { className: 'btn small ghost', href: `${href}?download=1`, textContent: t('lh.download') }),
     );
   }
+  if (ctx.openPerf) {
+    actions.push(
+      el('button', {
+        type: 'button',
+        className: 'btn small',
+        textContent: t('pf.measureHere'),
+        title: t('pf.measureHereTitle'),
+        disabled: !hasPage(pane),
+        onclick: () => {
+          modal.close();
+          ctx.openPerf(pane.currentUrl);
+        },
+      }),
+    );
+  }
   if (actions.length) parts.push(el('div', { className: 'audit-tools lh-actions' }, actions));
   if (r) parts.push(...lighthouseResult(pane, r));
   return el('section', { className: 'audit-section lh' }, parts);
 }
 
-function lighthouseResult(pane, r) {
+/** Scores, metrics and what to fix of one Lighthouse summary. Also used by the Performa module. */
+export function lighthouseResult(pane, r) {
   const time = new Date(r.at).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
   const screen = r.screen ? `${t(`lh.${r.formFactor === 'desktop' ? 'desktop' : 'mobile'}`)} ${r.screen.width}×${r.screen.height}` : r.formFactor;
   const out = [];

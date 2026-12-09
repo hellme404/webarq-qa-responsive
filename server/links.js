@@ -39,6 +39,20 @@ export function isStagingHost(hostname, extra = STAGING_EXTRA) {
   return labels.length > 2 && labels.slice(0, -2).some((l) => l.split('-').some((w) => STAGING_WORD.test(w)));
 }
 
+/**
+ * Links a check must not request: log out (ends the tester's login, shared with every device),
+ * delete / remove, unsubscribe, add to cart. A GET to them can change something on the site. Pure.
+ */
+export function isUnsafeLink(url) {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    return false;
+  }
+  return /(^|[/_.?&=-])(log-?out|log-?off|sign-?out|keluar|delete|remove|hapus|unsubscribe|add-to-cart|add_to_cart|cart\/add)([/_.?&=-]|$)/i.test(u.pathname + u.search);
+}
+
 /** Runs in the page: unique http(s) URLs of links and resources, and #anchors with no target. */
 export function collectLinksInPage({ max }) {
   const out = new Map();
@@ -182,6 +196,7 @@ export function classifyLink(link, r, pageHost) {
     reasons.push(reason);
     if (RANK[l] > RANK[level]) level = l;
   };
+  if (r.skipped) return { level: 'info', reasons: ['not_followed'] };
   const s = r.status;
   if (r.error) raise(r.error === 'timeout' ? 'warn' : 'fail', r.error);
   else if (s === 404 || s === 410) raise('fail', 'not_found');
@@ -208,7 +223,7 @@ export async function checkCollectedLinks({ collected, checker, onProgress }) {
   const total = collected.links.length;
   const links = await Promise.all(
     collected.links.map(async (l) => {
-      const r = await checker.check(l.url, l.kind);
+      const r = l.kind === 'link' && isUnsafeLink(l.url) ? { status: null, finalUrl: l.url, redirects: 0, skipped: true } : await checker.check(l.url, l.kind);
       onProgress?.(++done, total);
       return { ...l, ...r, ...classifyLink(l, r, collected.host) };
     }),

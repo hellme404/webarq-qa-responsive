@@ -7,7 +7,9 @@ import { WebSocketServer } from 'ws';
 import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
-import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches, linksCsv, securityCsv, zipName } from './batch.js';
+import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
+import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem } from './perf.js';
+import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, pagesCsv, fileStem } from './sitecheck.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -56,11 +58,14 @@ app.post('/api/batch', api((req) => createBatch(req.body)));
 app.get('/api/batches', api(() => ({ batches: listBatches() })));
 // The full Lighthouse report. Its scripts run sandboxed (opaque origin), away from this app's
 // storage, where the testers' saved logins are.
+const sandboxReport = (res) => {
+  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  res.set('X-Content-Type-Options', 'nosniff');
+};
 app.get('/api/lighthouse/:id', (req, res) => {
   const r = getReport(req.params.id);
   if (!r) return res.status(404).type('text/plain').send('This Lighthouse report has expired. Run Lighthouse again.');
-  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
-  res.set('X-Content-Type-Options', 'nosniff');
+  sandboxReport(res);
   if (req.query.download) res.attachment(r.name);
   res.type('html').send(r.html);
 });
@@ -79,16 +84,49 @@ app.get(
   }),
 );
 app.get('/api/batch/:id/zip', api((req, res) => streamZip(getBatch(req.params.id), res)));
-for (const [name, make] of [['links', linksCsv], ['security', securityCsv]]) {
+
+/* Security & Link module (see sitecheck.js) */
+app.post('/api/sitecheck', api((req) => createSiteCheck(req.body)));
+app.get('/api/sitechecks', api(() => ({ checks: listSiteChecks() })));
+app.get('/api/sitecheck/:id', api((req) => siteSummary(getSiteCheck(req.params.id))));
+app.delete('/api/sitecheck/:id', api((req) => (req.query.purge ? (removeSiteCheck(req.params.id), { ok: true }) : cancelSiteCheck(req.params.id))));
+app.get('/api/sitecheck/:id/page/:u', api((req) => pageDetail(getSiteCheck(req.params.id), req.params.u)));
+for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['pages', pagesCsv]]) {
   app.get(
-    `/api/batch/:id/${name}.csv`,
+    `/api/sitecheck/:id/${name}.csv`,
     api((req, res) => {
-      const b = getBatch(req.params.id);
-      res.attachment(`${zipName(b).replace('_screenshots_', `_${name}_`)}.csv`);
-      res.type('text/csv; charset=utf-8').send(`\uFEFF${make(b)}`);
+      const j = getSiteCheck(req.params.id);
+      res.attachment(`${fileStem(j, name)}.csv`);
+      res.type('text/csv; charset=utf-8').send(`\uFEFF${make(j)}`);
     }),
   );
 }
+/* Performa module (see perf.js) */
+app.post('/api/perf', api((req) => createPerfCheck(req.body)));
+app.get('/api/perfs', api(() => ({ checks: listPerfChecks() })));
+app.get('/api/perf/:id', api((req) => perfSummary(getPerfCheck(req.params.id))));
+app.delete('/api/perf/:id', api((req) => (req.query.purge ? (removePerfCheck(req.params.id), { ok: true }) : cancelPerfCheck(req.params.id))));
+app.get('/api/perf/:id/item/:i', api((req) => itemDetail(getPerfCheck(req.params.id), req.params.i)));
+app.get(
+  '/api/perf/:id/report/:i',
+  api((req, res) => {
+    const j = getPerfCheck(req.params.id);
+    const file = reportPath(j, req.params.i);
+    sandboxReport(res);
+    if (req.query.download) res.attachment(reportFileName(j, req.params.i));
+    res.type('html');
+    return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
+  }),
+);
+app.get(
+  '/api/perf/:id/lighthouse.csv',
+  api((req, res) => {
+    const j = getPerfCheck(req.params.id);
+    res.attachment(`${perfStem(j)}.csv`);
+    res.type('text/csv; charset=utf-8').send(`﻿${lighthouseCsv(j)}`);
+  }),
+);
+app.get('/api/perf/:id/zip', api((req, res) => streamPerfZip(getPerfCheck(req.params.id), res)));
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
 app.use(express.static(path.join(root, '..', 'public')));
 // Brand font served locally so the tool also works on an offline office network.
