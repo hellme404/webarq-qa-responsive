@@ -24,7 +24,7 @@ Aplikasi terdiri dari beberapa modul. Bilah paling atas berisi tab modul, dan di
 |---|---|---|
 | **Responsive Live** | `#/live` (default) | Perangkat live, screenshot batch, perbandingan visual, audit per perangkat. Lihat [Fitur Responsive Live](#fitur-responsive-live) |
 | **Security & Link** | `#/sitecheck` | Security header dan broken link satu halaman, daftar URL, sitemap, atau seluruh situs (crawl), tanpa membuka perangkat live. Lihat [Modul Security & Link](#modul-security--link) |
-| **Performa** | `#/perf` | Lighthouse untuk satu halaman, daftar halaman, atau sitemap, sebagai mobile dan/atau desktop, dengan batas skor dan perbandingan sebelum/sesudah deploy. Lihat [Modul Performa](#modul-performa) |
+| **Performa** | `#/perf` | Dua tab. **Lighthouse**: satu halaman, daftar halaman, atau sitemap, sebagai mobile dan/atau desktop, dengan batas skor dan perbandingan sebelum/sesudah deploy. **Load test**: banyak pengguna sekaligus ke satu situs (halaman GET dan API POST). Lihat [Modul Performa](#modul-performa) dan [Load test](#load-test) |
 
 Pindah modul tidak menutup perangkat live: perangkat tetap berjalan di latar belakang, dan pengecekan yang sedang berjalan tetap jalan di server (progresnya tampil sebagai badge di tab modul).
 
@@ -134,7 +134,9 @@ Security header dan broken link tanpa perlu membuka perangkat live. Penilaiannya
 
 ## Modul Performa
 
-Lighthouse untuk banyak halaman sekaligus, dengan batas skor tetap dan perbandingan sebelum/sesudah deploy. Cara ukurnya sama dengan Lighthouse di panel Audit (lihat di atas).
+Dua tab di kanan judul: **Lighthouse** dan **Load test** (lihat [di bawah](#load-test)).
+
+Tab **Lighthouse**: Lighthouse untuk banyak halaman sekaligus, dengan batas skor tetap dan perbandingan sebelum/sesudah deploy. Cara ukurnya sama dengan Lighthouse di panel Audit (lihat di atas).
 
 - **Masukan**: satu URL, daftar URL, atau sitemap (dibaca ke daftar URL dulu).
 - **Ukur sebagai**: **Mobile**, **Desktop**, atau **Mobile + desktop**, masing-masing dengan layar dan user agent perangkat yang dipilih. Defaultnya Pixel 8 (412 px) dan HD Laptop (1366 px), mendekati yang dipakai PageSpeed Insights. Throttling standar Lighthouse, jadi skornya sebanding dengan PageSpeed Insights.
@@ -149,6 +151,24 @@ Lighthouse untuk banyak halaman sekaligus, dengan batas skor tetap dan perbandin
   - halaman yang tidak bisa dimuat (404, timeout) tercatat "gagal diukur" dan tidak diulang.
 - **Ekspor** (di atas tabel): **Ekspor CSV** (`lighthouse.csv`: skor, metrik dalam ms, batas yang dilewati, skor sebelumnya dan selisihnya) dan **ZIP** berisi CSV dan laporan HTML tiap halaman.
 - **Riwayat**: hasil disimpan 1 jam (`BATCH_KEEP_MIN`). Untuk membandingkan sebelum dan sesudah deploy yang jaraknya lebih lama, naikkan `BATCH_KEEP_MIN`.
+
+### Load test
+
+Banyak pengguna simulasi mengirim request ke satu situs selama beberapa menit, untuk melihat seberapa kuat server, cache, dan CDN-nya. Request dikirim dari server QA sebagai HTTP biasa (`node:http` dengan keep-alive, tanpa browser): satu halaman adalah satu request, gambar, script, dan panggilan API-nya tidak ikut diambil kecuali dimasukkan ke daftar.
+
+- **Halaman (GET)**: satu URL, daftar URL, atau sitemap (dibaca ke daftar URL dulu). Link logout, hapus, dan keranjang ditolak.
+- **Request API (POST)**: URL, body (JSON atau teks), dan header (satu per baris, misalnya `X-Api-Key: abc`). Maksimal 10. Request POST benar-benar dikirim, berulang-ulang oleh setiap pengguna, jadi pakai endpoint yang tidak mengubah data (pencarian, perhitungan) atau lingkungan uji. Nilai header yang rahasia (`Authorization`, `Cookie`, token, API key) tidak ditampilkan kembali di hasil.
+- Semua URL harus di satu origin: satu load test membebani satu situs. Password staging dari menu **Login** dan login yang dibagikan dari perangkat ikut dipakai.
+- **Beban**: **Pengguna** (10 sampai 200), **Durasi** (30 detik sampai 5 menit), **Ramp-up** (pengguna masuk satu per satu selama waktu ini, paling lama setengah durasi, supaya titik saat server mulai melambat terlihat), dan **Jeda** antar-request per pengguna (± 50 %, atau tanpa jeda).
+- **Batas tetap** (`LOAD_LIMITS` di [server/loadtest.js](server/loadtest.js)): paling banyak 200 pengguna selama 5 menit, 100 URL, 10 POST. Tes **berhenti sendiri** bila lebih dari 50 % request dalam 5 detik terakhir gagal, p95 5 detik terakhir lebih dari 10 detik, atau tidak ada jawaban sama sekali. Satu load test dalam satu waktu (untuk semua tester), dan tidak bersamaan dengan pengukuran Lighthouse modul Performa, karena keduanya saling mengganggu.
+- **Izin**: tester harus mencentang bahwa ia berwenang memberi beban pada server itu, setiap kali memulai. Request dikirim dengan user agent `WEBARQ-QA-LoadTest/1.0`, jadi mudah dikenali (dan di-whitelist) di log server atau firewall.
+- **Hasil** (diperbarui tiap detik selama berjalan):
+  - kartu: jumlah request, rata-rata request per detik, p50, p95, p99, dan persentase error;
+  - grafik per detik: request yang dijawab dan error, serta waktu respons p95. Arahkan kursor ke grafik untuk angka detik itu (jumlah pengguna, request, error, p50, p95);
+  - tabel per URL: request, error, p50, p95, p99, waktu terlama, dan kode jawaban (misalnya `200 × 620 · 503 × 4`);
+  - catatan bila banyak jawaban 403/429 (kemungkinan firewall atau CDN yang memblokir, bukan situsnya) atau 503 (server kelebihan beban).
+- **Ekspor CSV**: `timeline.csv` (per detik) di atas grafik, `endpoints.csv` (per URL beserta total) di atas tabel.
+- **Riwayat**: hasil disimpan 1 jam (`BATCH_KEEP_MIN`).
 
 ## Menjalankan
 
@@ -230,6 +250,7 @@ npm test
   - **pemulihan crash** di ketiga engine, dengan mematikan proses sungguhan: proses browser dimatikan (perangkat dibuka ulang di URL yang sama, server tetap hidup), dimatikan lagi dalam 1 menit (dibuka di halaman kosong), dan proses render tab dimatikan (tab crash, perangkat dibuka ulang);
   - Lighthouse pada halaman ber-Basic Auth dengan iPhone, termasuk batal dan laporan HTML;
   - modul Performa: batas skor tetap (batas kiriman klien diabaikan, halaman dengan TBT tinggi ditandai), halaman 404 yang gagal diukur, perbandingan dengan pengukuran sebelumnya, `lighthouse.csv`, laporan, dan ZIP;
+  - load test: GET dan POST ke situs uji (body dan header terkirim, header rahasia tidak ditampilkan kembali), satu entri per detik, statistik per URL, CSV, dan penjaga: izin, batas pengguna, satu origin, link logout, satu load test sekaligus, Lighthouse ditolak selama load test;
   - security header dan cek link di perangkat live (404, redirect berantai, link ke localhost, link dari JavaScript, anchor kosong), dan modul Security & Link dengan crawl (hanya situs yang sama, redirect dicek sekali, halaman rusak tanpa cek, link logout tidak pernah direquest, `pages.csv`, `links.csv`, `security.csv`);
   - batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap.
 
@@ -296,7 +317,8 @@ Browser QA (public/)                 Server Node (server/)
 - **Batch** berjalan di context terpisah lewat `openDevicePage()` yang sama dengan pane live. API: `POST /api/batch` (opsional `compare: {mode: 'origin', origin}` atau `{mode: 'batch', id}`), `GET /api/batches`, `GET /api/batch/:id`, `GET /api/batch/:id/shot/:i` (`?thumb=1` untuk thumbnail, `?v=b` untuk gambar pembanding, `?v=diff` untuk gambar perbedaan), `GET /api/batch/:id/zip`, `DELETE /api/batch/:id`, `POST /api/sitemap`.
 - **Security header dan cek link** memakai `http`/`https` Node langsung ([server/probe.js](server/probe.js)), bukan browser: hanya status dan header yang dibutuhkan, sertifikat TLS bisa dibaca dari koneksinya, dan error sertifikat tidak menghentikan request (dilaporkan sebagai temuan). Redirect diikuti satu per satu supaya tiap lompatan tercatat. Link dikumpulkan dari DOM perangkat lewat `page.evaluate`, lalu dicek di luar antrean input, jadi perangkat tetap bisa dipakai selama pengecekan.
 - **Security & Link** ([server/sitecheck.js](server/sitecheck.js)) membuka halaman lewat `openDevicePage()` (Chromium, identitas perangkat yang dipilih), mengumpulkan link dengan `collectLinksInPage` yang sama, lalu mengecek security dan link di latar belakang lewat satu pengecek link bersama, jadi tiap URL hanya diminta sekali per pengecekan. API: `POST /api/sitecheck` (`{mode: 'list', urls}` atau `{mode: 'crawl', start, maxPages}`, plus `deviceId`, `checks`, `auth`, `storageState`), `GET /api/sitechecks`, `GET /api/sitecheck/:id`, `GET /api/sitecheck/:id/page/:u`, `GET /api/sitecheck/:id/{pages,links,security}.csv`, `DELETE /api/sitecheck/:id` (`?purge=1` untuk menghapus).
-- **Performa** ([server/perf.js](server/perf.js)) memasukkan run satu per satu ke antrean Lighthouse yang sama dengan panel Audit sebagai run latar belakang (`background: true`), jadi run tester selalu didahulukan. Laporan HTML tidak disimpan di memori seperti run Audit (`keepReport: false`) tapi ditulis ke disk. API: `POST /api/perf` (`{urls, profiles: ['mobile', 'desktop'], devices: {mobile, desktop}, repeat: 1|3, compareWith, auth, storageState, locale}`), `GET /api/perfs` (beserta batasnya), `GET /api/perf/:id`, `GET /api/perf/:id/item/:i`, `GET /api/perf/:id/report/:i` (`?download=1`), `GET /api/perf/:id/lighthouse.csv`, `GET /api/perf/:id/zip`, `DELETE /api/perf/:id` (`?purge=1` untuk menghapus).
+- **Performa** ([server/perf.js](server/perf.js)) memasukkan run satu per satu ke antrean Lighthouse yang sama dengan panel Audit sebagai run latar belakang (`background: true`), jadi run tester selalu didahulukan. Laporan HTML tidak disimpan di memori seperti run Audit (`keepReport: false`) tapi ditulis ke disk. API: `POST /api/perf` (`{urls, profiles: ['mobile', 'desktop'], devices: {mobile, desktop}, repeat: 1|3, compareWith, auth, storageState, locale}`), `GET /api/perfs` (beserta batasnya), `GET /api/perf/:id`, `GET /api/perf/:id/item/:i`, `GET /api/perf/:id/report/:i` (`?download=1`), `GET /api/perf/:id/lighthouse.csv`, `GET /api/perf/:id/zip`, `DELETE /api/perf/:id` (`?purge=1` untuk menghapus). Pengukuran ditolak (`perf_load_running`) selama load test berjalan.
+- **Load test** ([server/loadtest.js](server/loadtest.js)): setiap pengguna simulasi adalah satu loop async yang mengirim request berikutnya dari daftar setelah jawaban sebelumnya selesai diterima. Waktu respons dicatat di histogram dengan jarak 2 % (persentil akurat sampai ±2 %, memori tetap berapa pun jumlah request), per detik dan per URL. API: `POST /api/loadtest` (`{requests: [{method: 'GET'|'POST', url, body, headers}], users, durationSec, rampSec, thinkMs, consent: true, auth, storageState, locale}`), `GET /api/loadtests` (beserta batasnya), `GET /api/loadtest/:id`, `GET /api/loadtest/:id/timeline.csv`, `GET /api/loadtest/:id/endpoints.csv`, `DELETE /api/loadtest/:id` (`?purge=1` untuk menghapus).
 - **Diff piksel** ([server/png.js](server/png.js)) memakai decoder/encoder PNG sendiri (zlib Node, tanpa library native) dan berjalan di worker thread ([server/diff-worker.js](server/diff-worker.js)), jadi stream perangkat live tidak tersendat. Piksel dianggap berbeda bila selisih RGB-nya > 48 (mengabaikan noise anti-aliasing). Area yang hanya ada di satu gambar dihitung berubah. Halaman di atas 60 juta piksel hanya dibandingkan bagian atasnya.
 - **Inspect dan audit** berjalan di dalam halaman lewat `page.evaluate`, jadi hasilnya sama di ketiga engine dan tidak terhalang CSP situs. Stylesheet lintas domain (yang tidak bisa dibaca halaman) diambil lewat `context.request` dengan cookie dan password perangkat itu. axe-core disuntik sekali per dokumen.
 - **Bar perangkat** ([public/chrome.js](public/chrome.js)) hanya digambar di browser QA, di luar canvas. Halaman dan screenshot tidak berubah. Ukurannya dalam pixel CSS lalu diskalakan dengan zoom pane (CSS `zoom`).
@@ -310,6 +332,7 @@ File utama:
 - [server/batch.js](server/batch.js): screenshot batch, pembacaan sitemap, ZIP berisi galeri dan CSV
 - [server/sitecheck.js](server/sitecheck.js): modul Security & Link (daftar URL dan crawl, ringkasan seluruh situs, CSV)
 - [server/perf.js](server/perf.js): modul Performa (antrean Lighthouse latar belakang, batas skor, median, perbandingan, CSV dan ZIP)
+- [server/loadtest.js](server/loadtest.js): load test (pengguna simulasi, histogram waktu respons, aturan berhenti sendiri, CSV)
 - [server/conditions.js](server/conditions.js): kondisi pengunjung, pembatasan jaringan/CPU, skrip sinkron scroll
 - [server/zip.js](server/zip.js): penulis ZIP kecil tanpa dependensi
 - [server/png.js](server/png.js), [server/diff-worker.js](server/diff-worker.js): decode/encode PNG dan diff piksel untuk perbandingan visual
@@ -321,12 +344,14 @@ File utama:
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
 - [public/sitecheck.js](public/sitecheck.js): halaman modul Security & Link
-- [public/perf.js](public/perf.js): halaman modul Performa
+- [public/perf.js](public/perf.js), [public/loadtest.js](public/loadtest.js): halaman modul Performa, tab Lighthouse dan Load test
 - [public/dom.js](public/dom.js): helper DOM, toast dan dialog
 - [tests/](tests/): unit test dan smoke test (`npm test`)
 - [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [.env.example](.env.example): server tim
 
 ## Keterbatasan
+
+- **Load test dari satu mesin.** Beban dikirim dari server QA, jadi dibatasi oleh CPU dan jaringan server itu, dan semua request datang dari satu IP: firewall atau CDN bisa membatasi atau memblokirnya (403/429), dan cache CDN bisa membuat hasilnya lebih baik daripada server origin-nya. Request berupa HTTP biasa tanpa browser: JavaScript, gambar, dan panggilan API halaman tidak dijalankan, jadi 200 pengguna load test lebih ringan daripada 200 pengunjung sungguhan. Cookie yang diset oleh situs selama tes tidak disimpan per pengguna. Untuk uji beban besar (ribuan pengguna, dari banyak lokasi), pakai layanan khusus.
 
 - **Versi iOS asli tidak bisa diemulasikan lewat user agent.** Safari membekukan versi iOS di user agent sejak Safari 26, jadi header hanya menulis "UA iOS". Yang relevan untuk laporan bug adalah versi engine (mis. WebKit 27.2).
 - **WebKit bukan iOS Safari asli.** Engine-nya sama, jadi sebagian besar bug layout/CSS Safari tertangkap. Perilaku khusus iOS (toolbar Safari, keyboard virtual, `100vh` dinamis, fitur sistem) tidak tersimulasi. Untuk itu tetap perlu perangkat asli atau Xcode Simulator di macOS.

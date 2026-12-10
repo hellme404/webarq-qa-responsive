@@ -8,6 +8,8 @@ import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
+import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadTestRunning, timelineCsv, endpointsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
+import { CodedError } from './session.js';
 import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
 import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, pagesCsv, fileStem } from './sitecheck.js';
 
@@ -102,7 +104,14 @@ for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['pa
   );
 }
 /* Performa module (see perf.js) */
-app.post('/api/perf', api((req) => createPerfCheck(req.body)));
+app.post(
+  '/api/perf',
+  api((req) => {
+    // A load test running at the same time would skew the Lighthouse scores (and the other way round).
+    if (loadTestRunning()) throw Object.assign(new CodedError('perf_load_running', {}, 'A load test is running: Lighthouse scores would be skewed. Wait for it to finish.'), { status: 409 });
+    return createPerfCheck(req.body);
+  }),
+);
 app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), limits: PERF_LIMITS })));
 app.get('/api/perf/:id', api((req) => perfSummary(getPerfCheck(req.params.id))));
 app.delete('/api/perf/:id', api((req) => (req.query.purge ? (removePerfCheck(req.params.id), { ok: true }) : cancelPerfCheck(req.params.id))));
@@ -127,6 +136,24 @@ app.get(
   }),
 );
 app.get('/api/perf/:id/zip', api((req, res) => streamPerfZip(getPerfCheck(req.params.id), res)));
+/* Performa module, Load test (see loadtest.js) */
+app.post('/api/loadtest', api((req) => createLoadTest(req.body, { busy: () => listPerfChecks().some((c) => c.status === 'running') })));
+app.get('/api/loadtests', api(() => ({ tests: listLoadTests(), limits: LOAD_LIMITS })));
+app.get('/api/loadtest/:id', api((req) => loadSummary(getLoadTest(req.params.id))));
+app.delete('/api/loadtest/:id', api((req) => (req.query.purge ? (removeLoadTest(req.params.id), { ok: true }) : cancelLoadTest(req.params.id))));
+for (const [name, make] of [
+  ['timeline', timelineCsv],
+  ['endpoints', endpointsCsv],
+]) {
+  app.get(
+    `/api/loadtest/:id/${name}.csv`,
+    api((req, res) => {
+      const j = getLoadTest(req.params.id);
+      res.attachment(`${loadFileStem(j)}_${name}.csv`);
+      res.type('text/csv; charset=utf-8').send(`﻿${make(j)}`);
+    }),
+  );
+}
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
 app.use(express.static(path.join(root, '..', 'public')));
 // Brand font served locally so the tool also works on an offline office network.

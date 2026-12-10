@@ -8,6 +8,7 @@ import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch } from './dom.js';
 import { loadAuth, startExtras } from './logins.js';
 import { lighthouseResult } from './audit.js';
+import { initLoad, renderLoad } from './loadtest.js';
 
 export const PERF_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><circle cx="12" cy="18" r="1.2"/></svg>';
@@ -88,6 +89,8 @@ addStrings({
     'pf.gone': 'This measurement no longer exists (results are kept for an hour).',
     'pf.measureHere': 'Measure in the Performance module',
     'pf.measureHereTitle': 'This page (or many pages) as a phone and a desktop, with limits and a before / after comparison',
+    'pf.tool.load': 'Load test',
+    'err.perf_load_running': 'A load test is running: Lighthouse scores would be skewed. Wait for it to finish.',
     'err.perf_busy': ({ max }) => `${max} measurements are already running. Wait for one to finish.`,
     'err.perf_no_urls': 'Enter at least one valid URL.',
     'err.perf_no_profile': 'Pick mobile, desktop or both.',
@@ -162,6 +165,8 @@ addStrings({
     'pf.gone': 'Pengukuran ini sudah tidak ada (hasil disimpan satu jam).',
     'pf.measureHere': 'Ukur di modul Performa',
     'pf.measureHereTitle': 'Halaman ini (atau banyak halaman) sebagai ponsel dan desktop, dengan batas skor dan perbandingan sebelum/sesudah',
+    'pf.tool.load': 'Load test',
+    'err.perf_load_running': 'Load test sedang berjalan: skor Lighthouse akan terganggu. Tunggu sampai selesai.',
     'err.perf_busy': ({ max }) => `Sudah ada ${max} pengukuran berjalan. Tunggu salah satunya selesai.`,
     'err.perf_no_urls': 'Masukkan minimal satu URL yang valid.',
     'err.perf_no_profile': 'Pilih mobile, desktop, atau keduanya.',
@@ -179,6 +184,10 @@ let pollTimer = null;
 let ticker = null;
 let view = null; // the results skeleton, built once per measurement
 const ui = { filter: '', problems: false };
+const TOOL_KEY = 'wqa:perf:tool';
+let tool = localStorage.getItem(TOOL_KEY) === 'load' ? 'load' : 'lighthouse'; // the tab: Lighthouse or Load test
+const badges = { lighthouse: null, load: null };
+const pushBadge = () => ctx.badge(badges.lighthouse || badges.load);
 const form = loadForm();
 
 function loadForm() {
@@ -245,6 +254,13 @@ const limitsText = (l) =>
 /** Same shape as initSiteCheck: root, devices, visible, badge, show. */
 export function initPerf(c) {
   ctx = { ...ctx, ...c };
+  initLoad({
+    root: ctx.root,
+    active: () => ctx.visible() && tool === 'load',
+    badge: (v) => ((badges.load = v), pushBadge()),
+    header,
+    segmented,
+  });
   const id = sessionStorage.getItem(SESSION_KEY);
   if (id) load(id, { quiet: true });
 }
@@ -253,12 +269,17 @@ export function initPerf(c) {
 export function renderPerf() {
   if (!ctx.root) return;
   view = null;
+  if (tool === 'load') {
+    syncTicker();
+    return renderLoad();
+  }
   draw();
   refreshHistory();
 }
 
 /** From the audit panel: measure the page a device shows. */
 export function openPerfWith({ url }) {
+  setTool('lighthouse');
   form.mode = 'single';
   form.url = url;
   saveForm();
@@ -315,7 +336,15 @@ function schedulePoll() {
 }
 
 function updateBadge() {
-  ctx.badge(current?.status === 'running' ? `${current.done}/${current.total}` : null);
+  badges.lighthouse = current?.status === 'running' ? `${current.done}/${current.total}` : null;
+  pushBadge();
+}
+
+function setTool(next) {
+  if (tool === next) return;
+  tool = next;
+  localStorage.setItem(TOOL_KEY, tool);
+  view = null;
 }
 
 function refreshHistory() {
@@ -332,14 +361,23 @@ function refreshHistory() {
 /* ---------------- Drawing ---------------- */
 
 function draw() {
-  if (!ctx.root) return;
+  if (!ctx.root || tool !== 'lighthouse') return; // the Load test tab draws itself (loadtest.js)
   if (current) drawResults();
   else drawSetup();
   syncTicker();
 }
 
-function header() {
-  return el('div', { className: 'sc-head' }, [el('h2', { textContent: t('pf.title') }), el('p', { textContent: t('pf.lead') })]);
+function header(lead = t('pf.lead')) {
+  const tools = segmented(
+    [
+      ['lighthouse', 'Lighthouse'],
+      ['load', t('pf.tool.load')],
+    ],
+    tool,
+    (k) => (setTool(k), renderPerf()),
+  );
+  tools.classList.add('pf-tools');
+  return el('div', { className: 'sc-head' }, [el('div', { className: 'pf-title' }, [el('h2', { textContent: t('pf.title') }), tools]), el('p', { textContent: lead })]);
 }
 
 const segmented = (options, value, onPick) =>

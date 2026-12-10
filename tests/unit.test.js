@@ -17,6 +17,7 @@ import { analyzeSecurity, parseCsp } from '../server/security.js';
 import { isStagingHost, classifyLink, createLinkChecker, isUnsafeLink } from '../server/links.js';
 import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitecheck.js';
 import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
+import { newStats, record, mergeStats, percentile, statsView, stopReason, planFrom, LOAD_LIMITS } from '../server/loadtest.js';
 import http from 'node:http';
 
 /* ---------- ZIP ---------- */
@@ -510,4 +511,69 @@ test('medianRun and regressions', () => {
   assert.deepEqual(regressions(lhRun({ performance: 70, accessibility: 86, seo: 100 }), before), [{ id: 'performance', before: 80, after: 70 }]);
   assert.deepEqual(regressions(lhRun({ performance: 71 }), before), [], '9 points is noise');
   assert.deepEqual(regressions(lhRun({ performance: 10 }), null), []);
+});
+
+test('load test statistics: percentiles within 2 %, errors, merge', () => {
+  const s = newStats();
+  for (let i = 1; i <= 1000; i++) record(s, { ms: i, status: 200, bytes: 10 });
+  record(s, { status: 500, ms: 5 });
+  record(s, { error: 'timeout', ms: 30_000 });
+  assert.ok(Math.abs(percentile(s, 0.5) - 500) <= 10, String(percentile(s, 0.5)));
+  assert.ok(Math.abs(percentile(s, 0.95) - 950) <= 19, String(percentile(s, 0.95)));
+  assert.equal(percentile(s, 1), 1000, 'never above the slowest answer');
+  assert.equal(percentile(newStats(), 0.5), null);
+  const v = statsView(s, 10);
+  assert.equal(v.requests, 1002);
+  assert.equal(v.errors, 2);
+  assert.deepEqual(v.codes, { 200: 1000, 500: 1, timeout: 1 });
+  assert.equal(v.rps, 100.2);
+  assert.equal(v.maxMs, 1000, 'a timeout is not a response time');
+  const m = mergeStats([s, s]);
+  assert.equal(m.count, 2004);
+  assert.equal(percentile(m, 0.5), percentile(s, 0.5));
+});
+
+test('load test stop rules: error rate, slow, stalled, only after 5 seconds', () => {
+  const sec = (n, { status = 200, ms = 50, errors = 0 } = {}) => {
+    const s = newStats();
+    for (let i = 0; i < n; i++) record(s, { status: i < errors ? 500 : status, ms });
+    return { stats: s };
+  };
+  const five = (w) => Array.from({ length: 5 }, () => w);
+  assert.equal(stopReason(five(sec(10)), { elapsedSec: 5 }), null);
+  assert.equal(stopReason([sec(10, { errors: 10 })], { elapsedSec: 1 }), null, 'not in the first seconds');
+  assert.deepEqual(stopReason(five(sec(10, { errors: 6 })), { elapsedSec: 5 }), { code: 'error_rate', params: { rate: 60 } });
+  assert.equal(stopReason(five(sec(10, { errors: 5 })), { elapsedSec: 5 }), null, 'exactly half is not more than half');
+  assert.equal(stopReason(five(sec(3, { errors: 3 })), { elapsedSec: 5 }), null, 'too few requests to judge');
+  assert.equal(stopReason(five(sec(4, { ms: 12_000 })), { elapsedSec: 5 }).code, 'slow');
+  assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 3 }).code, 'stalled');
+  assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 0 }), null);
+});
+
+test('load test plan: consent, limits, one site, safe links, POST bodies', () => {
+  const code = (body) => {
+    try {
+      planFrom(body);
+      return 'ok';
+    } catch (e) {
+      return e.code;
+    }
+  };
+  const url = 'https://staging.example.test/';
+  assert.equal(code({ requests: [{ url }] }), 'load_no_consent');
+  assert.equal(code({ consent: true, requests: [] }), 'load_no_requests');
+  assert.equal(code({ consent: true, users: LOAD_LIMITS.users + 1, requests: [{ url }] }), 'load_too_many_users');
+  assert.equal(code({ consent: true, durationSec: LOAD_LIMITS.durationSec + 1, requests: [{ url }] }), 'load_bad_duration');
+  assert.equal(code({ consent: true, requests: [{ url }, { url: 'https://other.example.test/' }] }), 'load_mixed_hosts');
+  assert.equal(code({ consent: true, requests: [{ url: `${url}logout` }] }), 'load_unsafe_url');
+  assert.equal(code({ consent: true, requests: [{ method: 'DELETE', url }] }), 'load_bad_method');
+  assert.equal(code({ consent: true, requests: Array.from({ length: 11 }, () => ({ method: 'POST', url })) }), 'load_too_many_posts');
+  assert.ok(Object.isFrozen(LOAD_LIMITS));
+  const p = planFrom({ consent: true, users: 20, durationSec: 60, rampSec: 999, requests: [{ url: 'staging.example.test/a' }, { method: 'post', url: `${url}api`, body: '{"a":1}', headers: { Host: 'evil', 'X-Key': 'k\r\nInjected: 1' } }] });
+  assert.equal(p.rampSec, 30, 'ramp-up is at most half the test');
+  assert.equal(p.requests[0].url, 'https://staging.example.test/a');
+  assert.equal(p.requests[1].method, 'POST');
+  assert.equal(p.requests[1].headers['content-type'], 'application/json');
+  assert.equal(p.requests[1].headers.host, undefined, 'Host cannot be set');
+  assert.equal(p.requests[1].headers['x-key'], 'k  Injected: 1', 'no header injection');
 });

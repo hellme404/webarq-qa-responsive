@@ -27,6 +27,7 @@ let batchDir;
 const PRIVATE_AUTH = { username: 'qa', password: 'smoke-secret' };
 let privateHits = 0; // authorized requests for /private
 let logoutHits = 0; // nothing may ever request /logout
+const echoed = []; // bodies and content types of POST /api/echo (load test)
 let serverLog = '';
 
 /* ---------- Test site ---------- */
@@ -70,6 +71,14 @@ function startSite() {
       }
       if (req.url === '/logout') logoutHits++;
       if (req.url === '/gone') return res.writeHead(404).end('gone');
+      if (req.method === 'POST' && req.url === '/api/echo') {
+        let b = '';
+        req.on('data', (c) => (b += c));
+        return req.on('end', () => {
+          echoed.push({ body: b, type: req.headers['content-type'], key: req.headers['x-api-key'] });
+          res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+        });
+      }
       if (req.url === '/hop1') return res.writeHead(302, { location: '/hop2' }).end();
       if (req.url === '/hop2') return res.writeHead(301, { location: '/about' }).end();
       if (req.url === '/links') {
@@ -435,6 +444,37 @@ test('performance module: fixed limits, before / after, CSV, report and ZIP', { 
   assert.ok(Array.isArray(detail.result.performance));
   const tooMany = await fetch(`${API}/api/perf`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ urls: Array.from({ length: 51 }, (_, i) => `${url}?${i}`), profiles: ['mobile', 'desktop'] }) });
   assert.equal((await tooMany.json()).code, 'perf_too_many_runs');
+});
+
+test('load test: GET and POST, per URL and per second, CSV, guards', { timeout: 120_000 }, async () => {
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  const post = (body) => fetch(`${API}/api/loadtest`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  assert.equal((await post({ requests: [{ url: `${origin}/about` }] })).code, 'load_no_consent');
+  assert.equal((await post({ consent: true, users: 500, requests: [{ url: `${origin}/about` }] })).code, 'load_too_many_users');
+  assert.equal((await post({ consent: true, requests: [{ url: `${origin}/about` }, { url: 'https://example.com/' }] })).code, 'load_mixed_hosts');
+  assert.equal((await post({ consent: true, requests: [{ url: `${origin}/logout` }] })).code, 'load_unsafe_url');
+
+  let j = await json('/loadtest', { consent: true, users: 5, durationSec: 10, rampSec: 2, thinkMs: 0, requests: [{ url: `${origin}/about` }, { method: 'POST', url: `${origin}/api/echo`, body: '{"q":"test"}', headers: { 'X-Api-Key': 'secret-1' } }] });
+  assert.equal((await post({ consent: true, requests: [{ url: `${origin}/about` }] })).code, 'load_busy', 'one load test at a time');
+  const lh = await fetch(`${API}/api/perf`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ urls: [`${origin}/about`], profiles: ['mobile'] }) });
+  assert.equal((await lh.json()).code, 'perf_load_running', 'no Lighthouse while a load test runs');
+  for (let i = 0; i < 30 && j.status === 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    j = await json(`/loadtest/${j.id}`);
+  }
+  assert.equal(j.status, 'done', JSON.stringify(j.stop));
+  assert.ok(j.timeline.length >= 9 && j.timeline.length <= 11, `one entry a second: ${j.timeline.length}`);
+  assert.ok(j.total.requests > 50 && j.total.errors === 0, JSON.stringify(j.total));
+  assert.equal(j.endpoints.length, 2);
+  assert.ok(j.endpoints.every((e) => e.requests > 20 && e.p95 >= e.p50), JSON.stringify(j.endpoints));
+  assert.ok(echoed.length > 20 && echoed.every((e) => e.body === '{"q":"test"}' && e.type === 'application/json' && e.key === 'secret-1'));
+  assert.equal(j.config.requests[1].headers['x-api-key'], '•••', 'secret headers are not shown back');
+  assert.equal(logoutHits, 0);
+  const ep = await (await fetch(`${API}/api/loadtest/${j.id}/endpoints.csv`)).text();
+  assert.ok(ep.includes(`"POST","${origin}/api/echo"`) && ep.includes('"TOTAL"'), ep);
+  const tl = await fetch(`${API}/api/loadtest/${j.id}/timeline.csv`);
+  assert.match(tl.headers.get('content-disposition'), /loadtest_127\.0\.0\.1_.*_timeline\.csv/);
+  assert.equal((await json('/loadtests')).tests[0].id, j.id);
 });
 
 /* ---------- Security headers and links ---------- */
