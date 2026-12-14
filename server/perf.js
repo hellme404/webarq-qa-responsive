@@ -4,24 +4,20 @@
  *
  * Runs go through the Lighthouse queue of the audit panel (server/lighthouse.js), one at a time, as
  * background runs: a tester's own run from the audit panel goes first. Each page can be measured 3×
- * and the median run kept, since the performance score moves by a few points between runs. Results
- * are kept for an hour, the HTML reports on disk. */
+ * and the median run kept, since the performance score moves by a few points between runs. Finished
+ * measurements are saved with their HTML reports (server/store.js). */
 
 import fs from 'node:fs/promises';
-import { rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { resolveDevice } from './devices.js';
 import { credentialsFor, sanitizeAuthList, sanitizeStorageState, normalizeUrl, CodedError } from './session.js';
 import { requestLighthouse } from './lighthouse.js';
 import { writeZip } from './zip.js';
+import { createStore, keepMs } from './store.js';
 
-const ROOT = process.env.PERF_DIR || path.join(os.tmpdir(), 'wqa-perf');
-const KEEP_MS = Number(process.env.BATCH_KEEP_MIN || 60) * 60_000;
 export const MAX_RUNS = Math.max(1, Math.min(1000, Number(process.env.PERF_MAX_RUNS || 100)));
 const MAX_RUNNING = 2;
-const MAX_KEPT = 20;
 export const PROFILES = ['mobile', 'desktop'];
 // Close to what PageSpeed Insights emulates (a 412 px wide phone, a 1350 px wide desktop).
 const DEFAULT_DEVICE = { mobile: 'pixel-8', desktop: 'desktop-1366' };
@@ -33,16 +29,31 @@ export const METRICS = { lcp: 'largest-contentful-paint', cls: 'cumulative-layou
 export const LIMITS = Object.freeze({ performance: 50, accessibility: 90, 'best-practices': 90, seo: 90, lcp: 2500, cls: 0.1, tbt: 200 });
 export const DROP = 10; // a score that falls this many points since the earlier run is flagged
 
-/** @type {Map<string, object>} */
-const jobs = new Map();
+// Running measurements in memory, finished ones on disk. Passwords and cookies are not saved.
+const ITEM_SAVED = ['i', 'u', 'url', 'profile', 'status', 'error', 'result', 'runScores', 'over', 'before', 'regress'];
+const store = createStore('perf', {
+  entry: (j) => ({
+    id: j.id,
+    status: j.status,
+    createdAt: j.createdAt,
+    start: j.urls[0],
+    pages: j.urls.length,
+    profiles: j.profiles,
+    over: j.items.filter((it) => it.over?.length).length,
+    regress: j.items.filter((it) => it.regress?.length).length,
+  }),
+  toDisk: (j) => ({
+    ...pick(j, ['id', 'status', 'createdAt', 'finishedAt', 'urls', 'profiles', 'repeat', 'locale']),
+    devices: Object.fromEntries(Object.entries(j.devices).map(([p, d]) => [p, pick(d, ['id', 'name', 'viewport', 'deviceScaleFactor'])])),
+    ref: j.ref && { id: j.ref.id, createdAt: j.ref.createdAt },
+    items: j.items.map((it) => pick(it, ITEM_SAVED)),
+  }),
+  fromDisk: (data, dir) => ({ ...data, dir, auth: [], cookies: [], cancelled: false, handle: null }),
+  // A measurement compared with an earlier one copies its scores when it starts: nothing to protect.
+});
 
-// Reports of an earlier run of the server are of no use any more. Cleared on the first measurement,
-// not on import, so that importing this file (the unit tests) leaves a running server's reports alone.
-let cleared = false;
-setInterval(() => {
-  const now = Date.now();
-  for (const j of jobs.values()) if (j.finishedAt && now - j.finishedAt > KEEP_MS) removePerfCheck(j.id);
-}, 5 * 60_000).unref();
+/** Whether a measurement runs now (a load test must wait for it). */
+export const perfRunning = () => store.running().some((j) => j.status === 'running');
 
 const httpError = (status, code, params, message) => Object.assign(new CodedError(code, params, message), { status });
 const firstLine = (err) => String(err?.message || err).split('\n')[0].slice(0, 300);
@@ -92,13 +103,10 @@ export function regressions(now, before) {
 
 /* ---------------- Create ---------------- */
 
-export function createPerfCheck(body = {}) {
-  if (!cleared) {
-    rmSync(ROOT, { recursive: true, force: true });
-    cleared = true;
-  }
-  const running = [...jobs.values()].filter((j) => j.status === 'running').length;
-  if (running >= MAX_RUNNING) throw httpError(429, 'perf_busy', { max: MAX_RUNNING }, `${MAX_RUNNING} measurements are already running. Wait for one to finish.`);
+export async function createPerfCheck(body = {}) {
+  const busy = () => store.running().filter((j) => j.status === 'running').length >= MAX_RUNNING;
+  const busyError = () => httpError(429, 'perf_busy', { max: MAX_RUNNING }, `${MAX_RUNNING} measurements are already running. Wait for one to finish.`);
+  if (busy()) throw busyError();
 
   const profiles = PROFILES.filter((p) => Array.isArray(body.profiles) && body.profiles.includes(p));
   if (!profiles.length) throw httpError(400, 'perf_no_profile', {}, 'Pick mobile, desktop or both.');
@@ -120,8 +128,8 @@ export function createPerfCheck(body = {}) {
 
   let ref = null;
   if (body.compareWith) {
-    const r = jobs.get(String(body.compareWith));
-    if (!r) throw httpError(404, 'perf_compare_gone', {}, 'The earlier measurement no longer exists (results are kept for an hour).');
+    const r = await store.find(String(body.compareWith));
+    if (!r) throw httpError(404, 'perf_compare_gone', {}, 'The earlier measurement is no longer on the server: it was deleted or is past its keeping time.');
     // A copy: the earlier run may expire while this one runs.
     ref = { id: r.id, createdAt: r.createdAt, results: new Map(r.items.filter((it) => it.result).map((it) => [`${it.profile} ${it.url}`, { scores: it.result.scores, metrics: metricValues(it.result) }])) };
   }
@@ -137,7 +145,7 @@ export function createPerfCheck(body = {}) {
     status: 'running',
     createdAt: Date.now(),
     finishedAt: null,
-    dir: path.join(ROOT, id),
+    dir: store.dir(id),
     urls,
     profiles,
     devices,
@@ -151,9 +159,8 @@ export function createPerfCheck(body = {}) {
     cancelled: false,
     handle: null,
   };
-  jobs.set(id, job);
-  const done = [...jobs.values()].filter((j) => j.status !== 'running').sort((a, b) => a.createdAt - b.createdAt);
-  while (jobs.size > MAX_KEPT && done.length) removePerfCheck(done.shift().id);
+  if (busy()) throw busyError();
+  store.start(job);
 
   run(job).catch((err) => console.error('[perf]', err));
   return summary(job);
@@ -199,6 +206,7 @@ async function run(job) {
   for (const it of job.items) if (it.status === 'pending' || it.status === 'running') it.status = 'cancelled';
   job.status = job.cancelled ? 'cancelled' : 'done';
   job.finishedAt = Date.now();
+  await store.finish(job);
 }
 
 /** One Lighthouse run, in the shared queue behind the testers' own runs. */
@@ -231,14 +239,14 @@ function measure(job, item) {
 
 /* ---------------- Read / cancel ---------------- */
 
-export function getPerfCheck(id) {
-  const j = jobs.get(String(id));
-  if (!j) throw httpError(404, 'perf_gone', {}, 'This measurement no longer exists (results are kept for an hour).');
+export async function getPerfCheck(id) {
+  const j = await store.find(id);
+  if (!j) throw httpError(404, 'perf_gone', {}, 'This measurement is no longer on the server: it was deleted or is past its keeping time.');
   return j;
 }
 
-export function cancelPerfCheck(id) {
-  const j = getPerfCheck(id);
+export async function cancelPerfCheck(id) {
+  const j = await getPerfCheck(id);
   if (j.status === 'running') {
     j.cancelled = true;
     j.handle?.cancel();
@@ -246,29 +254,19 @@ export function cancelPerfCheck(id) {
   return summary(j);
 }
 
-export function removePerfCheck(id) {
-  const j = jobs.get(String(id));
-  if (!j) return;
-  j.cancelled = true;
-  j.handle?.cancel();
-  jobs.delete(j.id);
-  fs.rm(j.dir, { recursive: true, force: true }).catch(() => {});
+/** Delete a measurement for good (a running one stops). */
+export async function removePerfCheck(id) {
+  const j = store.live.get(String(id));
+  if (j?.status === 'running') {
+    j.cancelled = true;
+    j.handle?.cancel();
+  }
+  await store.discard(id);
 }
 
-/** Measurements still on the server, newest first. */
+/** Running and saved measurements, newest first. */
 export function listPerfChecks() {
-  return [...jobs.values()]
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map((j) => ({
-      id: j.id,
-      status: j.status,
-      createdAt: j.createdAt,
-      start: j.urls[0],
-      pages: j.urls.length,
-      profiles: j.profiles,
-      over: j.items.filter((it) => it.over?.length).length,
-      regress: j.items.filter((it) => it.regress?.length).length,
-    }));
+  return store.lines();
 }
 
 function averages(j) {
@@ -293,7 +291,7 @@ export function summary(j) {
     status: j.status,
     createdAt: j.createdAt,
     finishedAt: j.finishedAt,
-    expiresAt: j.finishedAt ? j.finishedAt + KEEP_MS : null,
+    expiresAt: j.finishedAt ? j.finishedAt + keepMs() : null,
     start: j.urls[0],
     pages: j.urls.length,
     profiles: j.profiles,

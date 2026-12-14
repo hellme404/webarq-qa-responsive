@@ -5,7 +5,7 @@
  * or closes the tab; the last one is picked up again from sessionStorage. */
 
 import { t, addStrings, getLang } from './i18n.js';
-import { el, toast, openModal, serverFetch } from './dom.js';
+import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
 import { loadAuth, startExtras } from './logins.js';
 import { lighthouseResult } from './audit.js';
 import { initLoad, renderLoad } from './loadtest.js';
@@ -38,13 +38,13 @@ addStrings({
     'pf.repeatTitle': 'The performance score moves by a few points between runs. 3 runs give a steadier number and take 3 times as long.',
     'pf.compare': 'Compare with',
     'pf.compareNone': 'Nothing',
-    'pf.compareItem': ({ time, n }) => `Measurement of ${time} (${n} page${n === 1 ? '' : 's'})`,
+    'pf.compareItem': ({ host, time, n }) => `${host} · ${time} (${n} page${n === 1 ? '' : 's'})`,
     'pf.compareTitle': 'An earlier measurement of the same pages, for example before a deploy. A score that falls by 10 points or more is flagged.',
     'pf.estimate': ({ n, min }) => `${n} Lighthouse run${n === 1 ? '' : 's'} · about ${min} min`,
     'pf.tooMany': ({ n, max }) => `${n} runs: at most ${max} per measurement. Fewer pages, one profile or one run per page.`,
     'pf.start': 'Start measuring',
     'pf.starting': 'Starting…',
-    'pf.history': 'Earlier measurements (kept for an hour)',
+    'pf.history': 'Earlier measurements',
     'pf.noHistory': 'No earlier measurements on the server.',
     'pf.running': ({ done, total }) => `Measuring: ${done} of ${total} done`,
     'pf.done': ({ n }) => `Done: ${n} measured`,
@@ -86,7 +86,7 @@ addStrings({
     'pf.openReport': 'Open the full report',
     'pf.downloadReport': 'Download report',
     'pf.done.toast': ({ n }) => `Performance: ${n} measured.`,
-    'pf.gone': 'This measurement no longer exists (results are kept for an hour).',
+    'pf.gone': 'This measurement is no longer on the server: it was deleted or is past its keeping time.',
     'pf.measureHere': 'Measure in the Performance module',
     'pf.measureHereTitle': 'This page (or many pages) as a phone and a desktop, with limits and a before / after comparison',
     'pf.tool.load': 'Load test',
@@ -95,8 +95,8 @@ addStrings({
     'err.perf_no_urls': 'Enter at least one valid URL.',
     'err.perf_no_profile': 'Pick mobile, desktop or both.',
     'err.perf_too_many_runs': ({ n, max }) => `${n} Lighthouse runs: at most ${max} per measurement.`,
-    'err.perf_compare_gone': 'The earlier measurement no longer exists (results are kept for an hour).',
-    'err.perf_gone': 'This measurement no longer exists (results are kept for an hour).',
+    'err.perf_compare_gone': 'The earlier measurement is no longer on the server: it was deleted or is past its keeping time.',
+    'err.perf_gone': 'This measurement is no longer on the server: it was deleted or is past its keeping time.',
   },
   id: {
     'mod.perf': 'Performa',
@@ -114,13 +114,13 @@ addStrings({
     'pf.repeatTitle': 'Skor performa bisa naik-turun beberapa poin antar-run. 3 run memberi angka yang lebih stabil, tapi waktunya 3× lipat.',
     'pf.compare': 'Bandingkan dengan',
     'pf.compareNone': 'Tidak',
-    'pf.compareItem': ({ time, n }) => `Pengukuran ${time} (${n} halaman)`,
+    'pf.compareItem': ({ host, time, n }) => `${host} · ${time} (${n} halaman)`,
     'pf.compareTitle': 'Pengukuran sebelumnya untuk halaman yang sama, misalnya sebelum deploy. Skor yang turun 10 poin atau lebih ditandai.',
     'pf.estimate': ({ n, min }) => `${n} run Lighthouse · sekitar ${min} menit`,
     'pf.tooMany': ({ n, max }) => `${n} run: maksimal ${max} per pengukuran. Kurangi halaman, pilih satu profil, atau satu run per halaman.`,
     'pf.start': 'Mulai ukur',
     'pf.starting': 'Memulai…',
-    'pf.history': 'Pengukuran sebelumnya (disimpan satu jam)',
+    'pf.history': 'Pengukuran sebelumnya',
     'pf.noHistory': 'Belum ada pengukuran sebelumnya di server.',
     'pf.running': ({ done, total }) => `Mengukur: ${done} dari ${total} selesai`,
     'pf.done': ({ n }) => `Selesai: ${n} diukur`,
@@ -162,7 +162,7 @@ addStrings({
     'pf.openReport': 'Buka laporan lengkap',
     'pf.downloadReport': 'Unduh laporan',
     'pf.done.toast': ({ n }) => `Performa: ${n} selesai diukur.`,
-    'pf.gone': 'Pengukuran ini sudah tidak ada (hasil disimpan satu jam).',
+    'pf.gone': 'Pengukuran ini sudah tidak ada di server: sudah dihapus atau melewati masa simpannya.',
     'pf.measureHere': 'Ukur di modul Performa',
     'pf.measureHereTitle': 'Halaman ini (atau banyak halaman) sebagai ponsel dan desktop, dengan batas skor dan perbandingan sebelum/sesudah',
     'pf.tool.load': 'Load test',
@@ -171,14 +171,15 @@ addStrings({
     'err.perf_no_urls': 'Masukkan minimal satu URL yang valid.',
     'err.perf_no_profile': 'Pilih mobile, desktop, atau keduanya.',
     'err.perf_too_many_runs': ({ n, max }) => `${n} run Lighthouse: maksimal ${max} per pengukuran.`,
-    'err.perf_compare_gone': 'Pengukuran pembanding sudah tidak ada (hasil disimpan satu jam).',
-    'err.perf_gone': 'Pengukuran ini sudah tidak ada (hasil disimpan satu jam).',
+    'err.perf_compare_gone': 'Pengukuran pembanding sudah tidak ada di server: sudah dihapus atau melewati masa simpannya.',
+    'err.perf_gone': 'Pengukuran ini sudah tidak ada di server: sudah dihapus atau melewati masa simpannya.',
   },
 });
 
 let ctx = { root: null, devices: () => [], visible: () => false, badge: () => {}, show: () => {} };
 let current = null; // latest summary from the server
 let history = [];
+let historyInfo = null; // how long the server keeps results
 let limits = null; // the fixed limits, from the server
 let pollTimer = null;
 let ticker = null;
@@ -351,6 +352,7 @@ function refreshHistory() {
   api('/perfs')
     .then((res) => {
       history = res.checks;
+      historyInfo = res.history || null;
       limits = res.limits;
       if (ctx.visible() && !current) draw();
       else if (view?.history) fillHistory(view.history);
@@ -481,10 +483,12 @@ function drawSetup() {
     saveForm();
     update();
   });
-  const earlier = history.filter((h) => h.status === 'done');
+  const typed = (form.mode === 'single' ? form.url : form.mode === 'list' ? form.urls.split('\n')[0] : form.sitemap).trim();
+  const site = hostOf(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`, '');
+  const earlier = history.filter((h) => h.status === 'done').sort((a, b) => (hostOf(b.start) === site) - (hostOf(a.start) === site) || b.createdAt - a.createdAt);
   const compare = el('select', { title: t('pf.compareTitle') }, [
     el('option', { value: '', textContent: t('pf.compareNone') }),
-    ...earlier.map((h) => el('option', { value: h.id, textContent: t('pf.compareItem', { time: timeLabel(h.createdAt), n: h.pages }), selected: h.id === form.compareWith })),
+    ...earlier.map((h) => el('option', { value: h.id, textContent: t('pf.compareItem', { host: hostOf(h.start), time: timeLabel(h.createdAt), n: h.pages }), selected: h.id === form.compareWith })),
   ]);
   compare.addEventListener('change', () => (form.compareWith = compare.value));
   const options = el('div', { className: 'sc-row pf-options' }, [
@@ -557,39 +561,46 @@ function drawSetup() {
 }
 
 function fillHistory(box) {
-  if (!history.length) return box.replaceChildren(el('p', { className: 'sc-empty', textContent: t('pf.noHistory') }));
-  box.replaceChildren(
-    ...history.map((h) =>
-      el(
-        'button',
-        {
-          type: 'button',
-          className: h.id === current?.id ? 'on' : '',
-          onclick: () => {
-            ui.filter = '';
-            ui.problems = false;
-            view = null;
-            load(h.id);
-          },
-        },
-        [
-          el('strong', { textContent: h.start }),
-          el('small', { textContent: timeLabel(h.createdAt) }),
-          el('small', {
-            textContent: [
-              t('sc.urlCount', { n: h.pages }),
-              h.profiles.map((p) => t(`pf.profile.${p}`)).join(' + '),
-              h.over ? `${h.over} ${t('pf.stat.over')}` : '',
-              h.regress ? `${h.regress} ${t('pf.stat.regress')}` : '',
-            ]
-              .filter(Boolean)
-              .join(' · '),
-          }),
-          el('small', { textContent: h.status === 'running' ? '…' : h.status === 'cancelled' ? t('pf.item.cancelled') : '' }),
-        ],
-      ),
-    ),
-  );
+  historyList(box, {
+    items: history,
+    activeId: current?.id,
+    info: historyInfo,
+    empty: t('pf.noHistory'),
+    render: (h) => [
+      el('strong', { textContent: h.start }),
+      el('small', { textContent: timeLabel(h.createdAt) }),
+      el('small', {
+        textContent: [
+          t('sc.urlCount', { n: h.pages }),
+          h.profiles.map((p) => t(`pf.profile.${p}`)).join(' + '),
+          h.over ? `${h.over} ${t('pf.stat.over')}` : '',
+          h.regress ? `${h.regress} ${t('pf.stat.regress')}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · '),
+      }),
+      el('small', { textContent: h.status === 'running' ? '…' : h.status === 'cancelled' ? t('pf.item.cancelled') : '' }),
+    ],
+    onOpen: (h) => {
+      ui.filter = '';
+      ui.problems = false;
+      view = null;
+      load(h.id);
+    },
+    describe: (h) => `${hostOf(h.start, h.start)} · ${timeLabel(h.createdAt)}`,
+    onDelete: async (h) => {
+      await api(`/perf/${h.id}?purge=1`, { method: 'DELETE' });
+      if (form.compareWith === h.id) form.compareWith = '';
+      if (current?.id === h.id) {
+        current = null;
+        sessionStorage.removeItem(SESSION_KEY);
+        updateBadge();
+        view = null;
+        draw();
+      }
+      refreshHistory();
+    },
+  });
 }
 
 /* ---------- Results ---------- */

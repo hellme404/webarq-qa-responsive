@@ -1,4 +1,5 @@
-/* Accessibility (axe-core) and SEO / responsive checks for the page a device has open.
+/* Accessibility (axe-core) and SEO / responsive checks for the page a device has open, and for every
+ * page of a Site Audit crawl (auditForSite, used by server/sitecheck.js).
  * Runs inside the page with page.evaluate, so it sees exactly what this device sees (its viewport,
  * user agent, language and colour scheme). Lighthouse is not used: it needs Chromium's DevTools
  * protocol and its own page load, so it could not run on the WebKit and Firefox devices. */
@@ -12,9 +13,11 @@ export const AXE_VERSION = JSON.parse(readFileSync(require.resolve('axe-core/pac
 
 const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'];
 const MAX_NODES = 15;
+const SITE_MAX_NODES = 3; // per rule and page in a Site Audit: hundreds of pages are kept
+const SITE_TIMEOUT_MS = 30_000;
 
 /** Runs in the page: axe-core, reduced to what the report shows. */
-async function runAxe({ tags, maxNodes }) {
+async function runAxe({ tags, maxNodes, summaryMax = 400 }) {
   const trim = (s, n) => (s && s.length > n ? `${s.slice(0, n)}…` : s || '');
   const res = await window.axe.run(document, { runOnly: { type: 'tag', values: tags }, resultTypes: ['violations', 'incomplete'], iframes: false });
   return {
@@ -29,7 +32,7 @@ async function runAxe({ tags, maxNodes }) {
       nodes: v.nodes.slice(0, maxNodes).map((n) => ({
         target: n.target.map((t) => (Array.isArray(t) ? t.join(' ') : String(t))).join(' » '),
         html: trim(n.html, 220),
-        summary: trim(n.failureSummary, 400),
+        summary: trim(n.failureSummary, summaryMax),
       })),
     })),
     incomplete: res.incomplete.length,
@@ -37,8 +40,12 @@ async function runAxe({ tags, maxNodes }) {
   };
 }
 
-/** Runs in the page: SEO and responsive checks. Each check: { id, level: pass|warn|fail|info, value?, examples? }. */
-function runSeo() {
+/**
+ * Runs in the page: SEO and responsive checks. Each check: { id, level: pass|warn|fail|info, value?, examples? }.
+ * `facts` are the raw values a Site Audit compares across pages (duplicate titles, canonical, hreflang).
+ * Without `responsive` the sideways-scroll and small-text checks are left out (one device's matter).
+ */
+function runSeo({ responsive = true } = {}) {
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => [...document.querySelectorAll(s)];
   const meta = (name) => $(`meta[name="${name}" i]`)?.getAttribute('content')?.trim() ?? null;
@@ -59,7 +66,9 @@ function runSeo() {
   // Responsive: content wider than the screen means sideways scrolling on this device.
   const root = document.scrollingElement || document.documentElement;
   const overflow = root.scrollWidth - innerWidth;
-  if (overflow > 1) {
+  if (!responsive) {
+    /* checked per device in Responsive Live */
+  } else if (overflow > 1) {
     const wide = $$('body *')
       .filter((el) => {
         const r = el.getBoundingClientRect();
@@ -81,14 +90,14 @@ function runSeo() {
   const small = [];
   const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
   const seen = new Set();
-  for (let n = walker.nextNode(), i = 0; n && i < 4000; n = walker.nextNode(), i++) {
+  for (let n = responsive ? walker.nextNode() : null, i = 0; n && i < 4000; n = walker.nextNode(), i++) {
     const el = n.parentElement;
     if (!el || seen.has(el) || !n.textContent.trim()) continue;
     seen.add(el);
     const size = parseFloat(getComputedStyle(el).fontSize);
     if (size < 12 && visible(el)) small.push(`${describe(el)} (${size}px): “${n.textContent.trim().slice(0, 40)}”`);
   }
-  add('smallText', small.length ? 'warn' : 'pass', small.length, small);
+  if (responsive) add('smallText', small.length ? 'warn' : 'pass', small.length, small);
 
   // Title and description
   const title = document.title.trim();
@@ -113,7 +122,8 @@ function runSeo() {
   add('og', ogMissing.length === 0 ? 'pass' : ogMissing.length === 4 ? 'fail' : 'warn', og.image || null, ogMissing);
   add('twitter', meta('twitter:card') ? 'pass' : 'info', meta('twitter:card'));
 
-  const hreflang = $$('link[rel="alternate" i][hreflang]').map((l) => `${l.hreflang} → ${l.href}`);
+  const alternates = $$('link[rel="alternate" i][hreflang]').map((l) => ({ lang: l.hreflang, href: l.href }));
+  const hreflang = alternates.map((a) => `${a.lang} → ${a.href}`);
   add('hreflang', hreflang.length ? 'pass' : 'info', hreflang.length, hreflang);
 
   const imgs = $$('img').filter((i) => !i.hasAttribute('alt') && visible(i));
@@ -144,7 +154,18 @@ function runSeo() {
       .filter((u) => u.startsWith('http:'));
     add('mixedContent', insecure.length ? 'fail' : 'pass', insecure.length, insecure);
   }
-  return { checks, url: location.href, title, viewport: { width: innerWidth, height: innerHeight } };
+  const facts = {
+    title,
+    description: desc,
+    h1: h1.slice(0, 5).map((h) => h.textContent.replace(/\s+/g, ' ').trim().slice(0, 200)),
+    canonical,
+    robots: robots || null,
+    lang,
+    hreflang: alternates.slice(0, 50),
+    ogUrl: og.url,
+    ogImage: og.image,
+  };
+  return { checks, facts, url: location.href, title, viewport: { width: innerWidth, height: innerHeight } };
 }
 
 /** Both audits for a page. axe is injected once per document (evaluate is not blocked by the page's CSP). */
@@ -154,6 +175,29 @@ export async function auditPage(page) {
   if (!hasAxe) await page.evaluate(AXE_SOURCE);
   const [axe, seo] = await Promise.all([page.evaluate(runAxe, { tags: AXE_TAGS, maxNodes: MAX_NODES }), page.evaluate(runSeo)]);
   return { ...seo, axe, axeVersion: AXE_VERSION, ms: Date.now() - started, at: Date.now() };
+}
+
+/**
+ * The SEO checks (without the responsive ones) and / or axe for one page of a Site Audit, with fewer
+ * elements per rule than the audit panel keeps. Gives up after 30 s (a page that never settles).
+ */
+export async function auditForSite(page, { seo = true, a11y = true } = {}) {
+  let timer;
+  const timeout = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('The page audit took longer than 30 s')), SITE_TIMEOUT_MS)));
+  const work = (async () => {
+    if (a11y && !(await page.evaluate(() => typeof window.axe?.run === 'function').catch(() => false))) await page.evaluate(AXE_SOURCE);
+    const [axe, s] = await Promise.all([
+      a11y ? page.evaluate(runAxe, { tags: AXE_TAGS, maxNodes: SITE_MAX_NODES, summaryMax: 240 }) : null,
+      seo ? page.evaluate(runSeo, { responsive: false }) : null,
+    ]);
+    return { axe, seo: s && { checks: s.checks, facts: s.facts } };
+  })();
+  work.catch(() => {}); // still running when the timeout wins
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Runs in the page: scroll an element into view and outline it for a few seconds. */

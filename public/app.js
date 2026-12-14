@@ -1496,7 +1496,7 @@ function initWorkspaceNav() {
 }
 
 /* ================================================================== */
-/* Modules: Responsive Live, Security & Link, …                         */
+/* Modules: Responsive Live, Site Audit, …                         */
 /* ================================================================== */
 
 addStrings({

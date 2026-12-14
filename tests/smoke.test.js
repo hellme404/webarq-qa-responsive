@@ -1,8 +1,8 @@
 /* Smoke tests: start the real server on a spare port, open devices on a local test site in all three
  * engines and run the main features end to end, including recovery after a browser or a tab
  * crashes (by killing the real processes), a Lighthouse run behind Basic Auth, and the security
- * header and broken link checks (on a device and as a whole-site crawl). Needs the Playwright browsers (`npm run setup:browsers`). Takes
- * about two minutes.
+ * header and broken link checks (on a device and as a whole-site crawl), and saved results surviving a
+ * restart of the server. Needs the Playwright browsers (`npm run setup:browsers`). Takes about three minutes.
  * Run with `npm run test:smoke`. */
 
 import { test, before, after } from 'node:test';
@@ -12,6 +12,7 @@ import zlib from 'node:zlib';
 import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CATEGORIES } from '../server/perf.js';
@@ -23,11 +24,14 @@ const API = `http://127.0.0.1:${PORT}`;
 let site; // local test site
 let SITE_PORT;
 let server;
-let batchDir;
+let dataDir; // saved results (server/store.js), kept across the restart test
+const saved = {}; // ids of results made by the tests, opened again after the restart
 const PRIVATE_AUTH = { username: 'qa', password: 'smoke-secret' };
 let privateHits = 0; // authorized requests for /private
 let logoutHits = 0; // nothing may ever request /logout
 const echoed = []; // bodies and content types of POST /api/echo (load test)
+const shop = { sessions: new Map(), logins: 0, searches: [], saves: 0 }; // load test scenario: /shop/*
+const SHOP_ACCOUNTS = { 'a@shop.test': 'pw-a-111', 'b@shop.test': 'pw-b-222' };
 let serverLog = '';
 
 /* ---------- Test site ---------- */
@@ -52,7 +56,7 @@ function startSite() {
     const urls = ['/', '/about', '/contact'];
     site = http.createServer((req, res) => {
       const host = `http://${req.headers.host}`;
-      if (req.url === '/robots.txt') return res.end(`User-agent: *\nSitemap: ${host}/sitemap_index.xml\n`);
+      if (req.url === '/robots.txt') return res.end(`User-agent: *\nDisallow: /from-script\nSitemap: ${host}/sitemap_index.xml\n`);
       if (req.url === '/sitemap_index.xml') {
         res.setHeader('content-type', 'application/xml');
         return res.end(`<?xml version="1.0"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><sitemap><loc>${host}/pages.xml.gz</loc></sitemap></sitemapindex>`);
@@ -79,11 +83,12 @@ function startSite() {
           res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
         });
       }
+      if (req.url.startsWith('/shop/')) return shopRoute(req, res);
       if (req.url === '/hop1') return res.writeHead(302, { location: '/hop2' }).end();
       if (req.url === '/hop2') return res.writeHead(301, { location: '/about' }).end();
       if (req.url === '/links') {
-        res.writeHead(200, { 'content-type': 'text/html', server: 'Apache/2.4.41 (Ubuntu)', 'set-cookie': 'laravel_session=1; Path=/', 'x-frame-options': 'DENY' });
-        return res.end(`<!doctype html><html lang="en"><head><title>Links</title></head><body>
+        res.writeHead(200, { 'content-type': 'text/html', server: 'Apache/2.4.41 (Ubuntu)', 'set-cookie': 'laravel_session=1; Path=/', 'x-frame-options': 'DENY', 'x-robots-tag': 'noindex' });
+        return res.end(`<!doctype html><html lang="en"><head><title>Links</title><link rel="canonical" href="http://localhost:${SITE_PORT}/links"></head><body><button></button>
 <a href="/about">About</a> <a href="/gone">Gone</a> <a href="/hop1">Chain</a> <a href="#nowhere">Anchor</a> <a href="#s1">Fine</a>
 <a href="http://localhost:${SITE_PORT}/about">Staging</a> <a href="/logout">Log out</a> <img src="/missing.png" alt=""><section id="s1"></section>
 <script>const a = document.createElement('a'); a.href = '/gone'; a.textContent = 'Added by a script'; document.body.append(a);
@@ -93,7 +98,7 @@ const b = document.createElement('a'); b.href = '/from-script'; b.textContent = 
       // A page that blocks the main thread for 1.2 s after it first paints: TBT far over the 200 ms limit.
       if (req.url === '/slow') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><html lang="en"><head><title>Slow</title><meta name="viewport" content="width=device-width"></head><body><h1>Slow page</h1><script>setTimeout(() => { const t = Date.now(); while (Date.now() - t < 1200) {} }, 300);</script></body></html>');
       res.setHeader('content-type', 'text/html');
-      res.end(PAGE(req.url === '/' ? 'Smoke home' : `Smoke ${req.url}`));
+      res.end(PAGE(req.url === '/' ? 'Smoke home' : req.url === '/from-script' ? 'Smoke /about' : `Smoke ${req.url}`));
     });
     site.listen(0, '127.0.0.1', () => {
       SITE_PORT = site.address().port;
@@ -102,13 +107,51 @@ const b = document.createElement('a'); b.href = '/from-script'; b.textContent = 
   });
 }
 
+/** A shop as Laravel builds one: the login page has a CSRF token, the session is a cookie, the API
+ * wants the XSRF-TOKEN cookie back in a header. For the load test scenario. */
+function shopRoute(req, res) {
+  const cookies = Object.fromEntries((req.headers.cookie || '').split(/;\s*/).filter(Boolean).map((c) => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
+  let sid = cookies.shop_session;
+  if (!shop.sessions.has(sid)) {
+    sid = crypto.randomUUID();
+    shop.sessions.set(sid, { csrf: crypto.randomUUID(), user: null });
+    res.setHeader('set-cookie', [`shop_session=${sid}; Path=/shop; HttpOnly`, `XSRF-TOKEN=${encodeURIComponent(shop.sessions.get(sid).csrf + '=')}; Path=/`]);
+  }
+  const sess = shop.sessions.get(sid);
+  const url = new URL(req.url, 'http://x');
+  let body = '';
+  req.on('data', (c) => (body += c));
+  req.on('end', () => {
+    if (url.pathname === '/shop/login' && req.method === 'GET') return res.writeHead(200, { 'content-type': 'text/html' }).end(`<meta name="csrf-token" content="${sess.csrf}"><form method="post"><input name="email"></form>`);
+    if (url.pathname === '/shop/login' && req.method === 'POST') {
+      shop.logins++;
+      const form = new URLSearchParams(body);
+      if (form.get('_token') !== sess.csrf) return res.writeHead(419).end('Page expired');
+      if (SHOP_ACCOUNTS[form.get('email')] !== form.get('password')) return res.writeHead(302, { location: '/shop/login?error=1' }).end();
+      sess.user = form.get('email');
+      return res.writeHead(302, { location: '/shop/account' }).end();
+    }
+    if (!sess.user) return res.writeHead(401, { 'content-type': 'application/json' }).end('{"message":"Unauthenticated."}');
+    if (url.pathname === '/shop/account') return res.writeHead(200, { 'content-type': 'text/html' }).end(`<h1>Welcome ${sess.user}</h1>`);
+    if (url.pathname === '/shop/api/search') {
+      shop.searches.push({ q: url.searchParams.get('q'), user: sess.user });
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ status: 'ok', data: { items: [{ id: 11 }, { id: 12 }], token: 'tok-from-api' } }));
+    }
+    if (url.pathname.startsWith('/shop/api/wishlist/') && req.method === 'PUT') {
+      if (req.headers['x-xsrf-token'] !== decodeURIComponent(cookies['XSRF-TOKEN'] || '')) return res.writeHead(419).end('CSRF token mismatch');
+      shop.saves++;
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ saved: Number(url.pathname.split('/').pop()) }));
+    }
+    res.writeHead(404).end();
+  });
+}
+
 /* ---------- Server ---------- */
 
 async function startServer() {
-  batchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wqa-test-'));
   server = spawn(process.execPath, ['server/index.js'], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', QA_AUTH: '', BATCH_DIR: batchDir, PERF_DIR: path.join(batchDir, 'perf') },
+    env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', QA_AUTH: '', DATA_DIR: dataDir, HISTORY_DAYS: '30', HISTORY_MAX_GB: '5' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -125,16 +168,23 @@ async function startServer() {
   throw new Error(`server did not start:\n${log}`);
 }
 
+async function stopServer() {
+  if (!server || server.exitCode !== null) return;
+  const exited = new Promise((r) => server.once('exit', r));
+  server.kill('SIGTERM');
+  await exited;
+}
+
 before(async () => {
+  dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wqa-test-'));
   await startSite();
   await startServer();
 });
 
 after(async () => {
-  server?.kill('SIGTERM');
-  await new Promise((r) => (server ? server.once('exit', r) : r()));
+  await stopServer();
   site?.close();
-  fs.rmSync(batchDir, { recursive: true, force: true });
+  fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
 /* ---------- Helpers ---------- */
@@ -425,7 +475,8 @@ test('performance module: fixed limits, before / after, CSV, report and ZIP', { 
   assert.match(gone.error, /404/);
   assert.equal(a.devices.desktop.name, 'Small Laptop');
 
-  const b = await finish(await json('/perf', { urls: [url], profiles: ['desktop'], compareWith: a.id }));
+  saved.perf = a.id;
+  const b = await finish(await json('/perf', { urls: [url], profiles: ['desktop'], compareWith: a.id, auth: [{ origin: new URL(url).origin, ...PRIVATE_AUTH }] }));
   assert.equal(b.status, 'done');
   assert.deepEqual(b.compare.id, a.id);
   assert.deepEqual(b.items[0].before.scores, ok.scores);
@@ -446,7 +497,7 @@ test('performance module: fixed limits, before / after, CSV, report and ZIP', { 
   assert.equal((await tooMany.json()).code, 'perf_too_many_runs');
 });
 
-test('load test: GET and POST, per URL and per second, CSV, guards', { timeout: 120_000 }, async () => {
+test('load test (URL list): GET and POST, per URL and per second, CSV, guards', { timeout: 120_000 }, async () => {
   const origin = `http://127.0.0.1:${SITE_PORT}`;
   const post = (body) => fetch(`${API}/api/loadtest`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
   assert.equal((await post({ requests: [{ url: `${origin}/about` }] })).code, 'load_no_consent');
@@ -468,13 +519,129 @@ test('load test: GET and POST, per URL and per second, CSV, guards', { timeout: 
   assert.equal(j.endpoints.length, 2);
   assert.ok(j.endpoints.every((e) => e.requests > 20 && e.p95 >= e.p50), JSON.stringify(j.endpoints));
   assert.ok(echoed.length > 20 && echoed.every((e) => e.body === '{"q":"test"}' && e.type === 'application/json' && e.key === 'secret-1'));
-  assert.equal(j.config.requests[1].headers['x-api-key'], '•••', 'secret headers are not shown back');
+  assert.equal(j.mode, 'list');
+  assert.equal(j.verdict, null, 'no pass criteria, no verdict');
+  assert.equal(j.config.steps[1].headers['x-api-key'], '•••', 'secret headers are not shown back');
   assert.equal(logoutHits, 0);
-  const ep = await (await fetch(`${API}/api/loadtest/${j.id}/endpoints.csv`)).text();
+  const ep = await (await fetch(`${API}/api/loadtest/${j.id}/aggregate.csv`)).text();
+  assert.ok(ep.startsWith('"Label","# Samples","Average","Median","90% Line"'), ep);
   assert.ok(ep.includes(`"POST","${origin}/api/echo"`) && ep.includes('"TOTAL"'), ep);
+  assert.equal((await (await fetch(`${API}/api/loadtest/${j.id}/errors.csv`)).text()).trim().split('\n').length, 1, 'no errors: the header row only');
   const tl = await fetch(`${API}/api/loadtest/${j.id}/timeline.csv`);
   assert.match(tl.headers.get('content-disposition'), /loadtest_127\.0\.0\.1_.*_timeline\.csv/);
   assert.equal((await json('/loadtests')).tests[0].id, j.id);
+  saved.loadtest = j.id;
+  saved.loadRequests = j.total.requests;
+});
+
+test('load test (scenario): login with CSRF and cookies per user, CSV accounts, checks, trial run, report', { timeout: 120_000 }, async () => {
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  const steps = [
+    { name: 'Login page', url: '/shop/login', once: true, extract: [{ name: 'csrf', from: 'regex', expr: 'name="csrf-token" content="([^"]+)"' }], assert: [{ type: 'status', value: '200' }] },
+    { name: 'Log in', method: 'POST', url: '/shop/login', once: true, follow: true, body: '_token=${csrf}&email=${email}&password=${password}', assert: [{ type: 'text', value: 'Welcome ${email}' }] },
+    { name: 'Search', url: '/shop/api/search?q=${__urlencode(${email})}', extract: [{ name: 'productId', from: 'json', expr: '$.data.items[*].id', pick: 'random' }, { name: 'xsrf', from: 'cookie', expr: 'XSRF-TOKEN' }], assert: [{ type: 'json', value: '$.status = ok' }] },
+    { name: 'Wishlist', method: 'PUT', url: '/shop/api/wishlist/${productId}', headers: { 'X-XSRF-TOKEN': '${xsrf}' }, body: '{"note":"${__RandomString(6)}"}', assert: [{ type: 'json', value: '$.saved = ${productId}' }] },
+  ];
+  const data = (text) => ({ name: 'accounts.csv', text, mode: 'user' });
+  const accounts = `email,password\n${Object.entries(SHOP_ACCOUNTS)
+    .map(([e, p]) => `${e},${p}`)
+    .join('\n')}\n`;
+  const passwords = Object.values(SHOP_ACCOUNTS);
+  const tryPlan = (body) => fetch(`${API}/api/loadtest/try`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+
+  // A trial run: one user, every step once, every request and response; secrets masked.
+  const t1 = await tryPlan({ origin, steps, data: data(accounts) });
+  assert.equal(t1.samples?.length, 4, JSON.stringify(t1));
+  assert.ok(t1.samples.every((s) => s.ok), JSON.stringify(t1.samples.map((s) => [s.step, s.status, s.fail, s.detail])));
+  const login = t1.samples[1];
+  assert.deepEqual(login.hops.map((h) => h.status), [302], 'the redirect after the login was followed');
+  assert.match(login.finalUrl, /\/shop\/account$/);
+  assert.equal(login.request.body, '_token=•••&email=a@shop.test&password=•••');
+  assert.equal(login.request.headers.cookie, '•••');
+  assert.ok(t1.samples[0].response.headers['set-cookie'].every((c) => /^[\w-]+=•••/.test(c)));
+  assert.equal(t1.samples[0].vars.csrf.length, 36, 'the CSRF token taken from the page');
+  assert.equal(t1.samples[2].vars.xsrf, `${t1.samples[0].vars.csrf}=`, 'the XSRF-TOKEN cookie, URL-decoded');
+  assert.equal(t1.samples[3].status, 200, 'the X-XSRF-TOKEN header matched the cookie');
+  assert.equal(t1.vars.password, '•••');
+  assert.equal(t1.vars.email, 'a@shop.test');
+  assert.ok(passwords.every((pw) => !JSON.stringify(t1).includes(pw)), 'no password of the test data in the answer');
+
+  const t2 = await tryPlan({ origin, steps, data: data('email,password\na@shop.test,wrong\n') });
+  assert.equal(t2.samples[1].ok, false);
+  assert.equal(t2.samples[1].fail, 'assert:0', 'the check "Welcome" failed');
+  assert.deepEqual(t2.samples.slice(2).map((s) => s.skipped), ['failed', 'failed'], 'the next steps need the login');
+
+  const bad = await tryPlan({ origin, steps: [{ url: '/shop/x/${nope}' }] });
+  assert.equal(bad.status, 400);
+  assert.deepEqual([bad.code, bad.params?.step, bad.params?.name], ['load_unknown_var', 1, 'nope']);
+
+  // The load test: 4 users, two accounts of the CSV file, a login each, then search and save again and again.
+  shop.logins = 0;
+  shop.searches.length = 0;
+  let j = await json('/loadtest', { consent: true, users: 4, durationSec: 10, rampSec: 0, thinkMs: 100, origin, steps, data: data(accounts), criteria: { p95Ms: 2000, errorPct: 0 }, apdexMs: 500 });
+  for (let i = 0; i < 30 && j.status === 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    j = await json(`/loadtest/${j.id}`);
+  }
+  assert.equal(j.status, 'done', JSON.stringify(j.stop));
+  assert.equal(j.mode, 'scenario');
+  assert.equal(shop.logins, 4, 'logged in once per user');
+  assert.deepEqual(
+    j.endpoints.map((e) => [e.name, e.once]),
+    [
+      ['Login page', true],
+      ['Log in', true],
+      ['Search', false],
+      ['Wishlist', false],
+    ],
+  );
+  assert.equal(j.endpoints[1].requests, 4);
+  assert.ok(j.endpoints[2].requests > 20 && j.endpoints[3].requests > 20, JSON.stringify(j.endpoints.map((e) => e.requests)));
+  assert.equal(j.total.errors, 0, JSON.stringify(j.errors));
+  assert.deepEqual(j.errors, []);
+  assert.deepEqual([...new Set(shop.searches.map((x) => x.user))].sort(), Object.keys(SHOP_ACCOUNTS).sort(), 'one CSV row per user');
+  assert.ok(shop.searches.every((x) => x.q === x.user), 'each user keeps its own session cookie');
+  assert.ok(j.iterations.requests > 20 && j.iterations.errors === 0, JSON.stringify(j.iterations));
+  assert.equal(j.verdict.pass, true, JSON.stringify(j.verdict));
+  assert.deepEqual(
+    j.verdict.checks.map((c) => c.id),
+    ['p95', 'errors'],
+  );
+  assert.ok(j.total.apdex > 0.9, String(j.total.apdex));
+  assert.equal(j.config.data.rowCount, 2);
+  assert.equal(j.config.data.rows, undefined, 'the rows of the CSV file are not shown back');
+  assert.ok(passwords.every((pw) => !JSON.stringify(j).includes(pw)));
+  // Requests to look at: the first good one of each step.
+  assert.deepEqual(j.samples.map((s) => s.step).sort(), [0, 1, 2, 3]);
+  const sample = await json(`/loadtest/${j.id}/sample/${j.samples.find((s) => s.step === 1).n}`);
+  assert.match(sample.request.body, /password=•••$/);
+  assert.match(sample.response.body, /Welcome/);
+  assert.equal((await fetch(`${API}/api/loadtest/${j.id}/sample/99`)).status, 404);
+  const agg = await (await fetch(`${API}/api/loadtest/${j.id}/aggregate.csv`)).text();
+  assert.ok(agg.includes('"Log in",') && agg.includes('"Scenario iteration"') && agg.includes('"TOTAL"'), agg);
+  saved.scenario = j.id;
+  saved.scenarioIterations = j.iterations.requests;
+
+  // A wrong password is tried 3 times, then that user stops; the others go on.
+  const run = async (text, users) => {
+    shop.logins = 0;
+    let r = await json('/loadtest', { consent: true, users, durationSec: 10, rampSec: 0, thinkMs: 100, origin, steps, data: data(text) });
+    for (let i = 0; i < 30 && r.status === 'running'; i++) {
+      await new Promise((res) => setTimeout(res, 500));
+      r = await json(`/loadtest/${r.id}`);
+    }
+    return r;
+  };
+  const some = await run('email,password\na@shop.test,pw-a-111\nb@shop.test,wrong\n', 2);
+  assert.equal(some.status, 'done', JSON.stringify(some.stop));
+  assert.deepEqual(some.gaveUp, { users: [2], tries: 3 });
+  assert.equal(shop.logins, 1 + 3, 'one good login, three failed ones');
+  assert.equal(some.timeline.at(-3).users, 1, 'the user that stopped is no longer counted');
+  assert.ok(some.endpoints[2].requests > 20, 'the other user went on');
+  const none = await run('email,password\na@shop.test,wrong\n', 3);
+  assert.deepEqual([none.status, none.stop.code], ['stopped', 'gave_up'], 'nobody left: the test ends');
+  assert.ok(none.elapsedSec < 8, `ended early: ${none.elapsedSec} s`);
+  assert.equal(shop.logins, 9);
 });
 
 /* ---------- Security headers and links ---------- */
@@ -512,9 +679,9 @@ test('security headers and link check of a live device', { timeout: 120_000 }, a
   }
 });
 
-test('security & link module: crawl a site', { timeout: 120_000 }, async () => {
+test('site audit: crawl a site (security, links, SEO, accessibility)', { timeout: 120_000 }, async () => {
   const origin = `http://127.0.0.1:${SITE_PORT}`;
-  let j = await json('/sitecheck', { mode: 'crawl', start: `${origin}/links`, maxPages: 20, deviceId: 'iphone-16' });
+  let j = await json('/sitecheck', { mode: 'crawl', start: `${origin}/links`, maxPages: 20, deviceId: 'iphone-16', checks: { seo: true, a11y: true } });
   for (let i = 0; i < 90 && j.status === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     j = await json(`/sitecheck/${j.id}`);
@@ -544,7 +711,42 @@ test('security & link module: crawl a site', { timeout: 120_000 }, async () => {
   assert.match(links, /"missing_anchor"/);
   assert.match(await (await fetch(`${API}/api/sitecheck/${j.id}/security.csv`)).text(), /"leak","warn"/);
   assert.match(await (await fetch(`${API}/api/sitecheck/${j.id}/pages.csv`)).text(), /same as http:\/\/127\.0\.0\.1:\d+\/about/);
-  assert.ok((await json('/sitechecks')).checks.some((c) => c.id === j.id));
+
+  // SEO: robots.txt, the noindex header, the page robots.txt blocks, a title on two pages, a local canonical.
+  assert.equal(j.checks.seo, true);
+  assert.equal(j.seo.robots.length, 1);
+  assert.equal(j.seo.robots[0].status, 200);
+  assert.equal(j.seo.robots[0].blocksAll, false);
+  assert.equal(j.seo.robots[0].sitemaps.length, 1);
+  assert.equal(page('/links').seo.hidden, true, 'X-Robots-Tag: noindex');
+  assert.equal(page('/from-script').seo.hidden, true, 'Disallow: /from-script');
+  assert.equal(page('/about').seo.hidden, false);
+  assert.equal(page('/gone').seo, undefined, 'a broken page gets no SEO check');
+  assert.equal(j.seo.pages.hidden, 2);
+  assert.deepEqual(j.seo.duplicates.title.groups.map((g) => g.pages.sort()), [[page('/about').u, page('/from-script').u].sort()]);
+  const staging = j.seo.checks.find((c) => c.id === 'stagingMeta');
+  assert.deepEqual(staging.pages.fail, [page('/links').u]);
+  assert.match(staging.sample.examples[0], /^canonical → http:\/\/localhost:\d+\/links$/);
+  assert.equal(j.seo.checks.find((c) => c.id === 'canonicalOther'), undefined, 'same path on another host is not a copy');
+  const seoDetail = (await json(`/sitecheck/${j.id}/page/${page('/links').u}`)).seo;
+  assert.equal(seoDetail.facts.robotsHeader, 'noindex');
+  assert.ok(!seoDetail.checks.some((c) => c.id === 'overflow' || c.id === 'smallText'), 'responsive checks stay in Responsive Live');
+  const seoCsv = await (await fetch(`${API}/api/sitecheck/${j.id}/seo.csv`)).text();
+  assert.match(seoCsv, /"X-Robots-Tag: noindex"/);
+  assert.match(seoCsv, /"Disallow: \/from-script"/);
+
+  // Accessibility: the button with no name on /links.
+  assert.match(j.a11y.axeVersion, /^\d+\.\d+/);
+  const buttonName = j.a11y.rules.find((r) => r.id === 'button-name');
+  assert.ok(buttonName, JSON.stringify(j.a11y.rules.map((r) => r.id)));
+  assert.deepEqual(buttonName.pages, [page('/links').u]);
+  assert.equal(page('/links').a11y.worst, 'critical');
+  assert.match(await (await fetch(`${API}/api/sitecheck/${j.id}/a11y.csv`)).text(), /"button-name","critical"/);
+
+  const line = (await json('/sitechecks')).checks.find((c) => c.id === j.id);
+  assert.ok(line);
+  assert.ok(line.seoFail >= 1 && line.a11ySevere >= 1);
+  saved.sitecheck = j.id;
 });
 
 /* ---------- Batch + comparison ---------- */
@@ -575,12 +777,15 @@ test('batch with A vs B comparison and ZIP', { timeout: 180_000 }, async () => {
   assert.ok(text.includes('/index.html') && text.includes('/summary.csv') && text.includes('/diff/') && text.includes('/B_localhost/'), 'ZIP has the gallery, A, B and diffs');
 
   // Same batch again as "after": compared with the first one.
-  let after = await json('/batch', { urls: [`http://127.0.0.1:${SITE_PORT}/`], devices: [{ deviceId: 'desktop-1280' }], autoScroll: false, compare: { mode: 'batch', id: b.id } });
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  let after = await json('/batch', { urls: [`${origin}/`], devices: [{ deviceId: 'desktop-1280' }], autoScroll: false, compare: { mode: 'batch', id: b.id }, auth: [{ origin, ...PRIVATE_AUTH }] });
   for (let i = 0; i < 90 && after.status === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     after = await json(`/batch/${after.id}`);
   }
   assert.equal(after.items[0].cmp, 'ok', after.items[0].cmpError);
+  saved.batch = b.id;
+  saved.after = after.id;
 });
 
 test('batch rejects a comparison with the same site', async () => {
@@ -599,4 +804,91 @@ test('sitemap: robots.txt → sitemap index → gzipped sitemap', { timeout: 60_
     res.urls.map((u) => new URL(u).pathname),
     ['/', '/about', '/contact'],
   );
+});
+
+/* ---------- Saved results (server/store.js) ---------- */
+
+test('saved results: no secrets on disk, all four modules open again after a restart, delete', { timeout: 120_000 }, async () => {
+  assert.ok(saved.batch && saved.after && saved.perf && saved.sitecheck && saved.loadtest && saved.scenario, `run the whole file: ${JSON.stringify(saved)}`);
+  // Staging passwords, cookies and secret request headers are only used while a job runs.
+  const files = fs.readdirSync(dataDir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile());
+  assert.ok(files.some((f) => f.name === 'job.json.gz') && files.some((f) => f.name === 'meta.json'));
+  for (const f of files) {
+    const file = path.join(f.parentPath ?? f.path, f.name);
+    let data = fs.readFileSync(file);
+    if (file.endsWith('.gz')) data = zlib.gunzipSync(data);
+    const text = data.toString('latin1');
+    assert.ok(!text.includes(PRIVATE_AUTH.password), `staging password in ${file}`);
+    assert.ok(!text.includes('secret-1'), `secret header in ${file}`);
+    for (const pw of Object.values(SHOP_ACCOUNTS)) assert.ok(!text.includes(pw), `a password of the test data in ${file}`);
+  }
+
+  await stopServer();
+  // A folder of a run that never finished (the server stopped during it) is cleared at start.
+  const orphan = path.join(dataDir, 'batch', '00000000-0000-4000-8000-000000000000');
+  fs.mkdirSync(orphan, { recursive: true });
+  fs.writeFileSync(path.join(orphan, '0.png'), 'x');
+  await startServer();
+  assert.ok(!fs.existsSync(orphan), 'unfinished run removed');
+  assert.equal((await json('/health')).history.days, 30);
+
+  // Batch: summary, screenshots, the "before" image of the after batch, ZIP.
+  assert.ok((await json('/batches')).batches.some((x) => x.id === saved.batch));
+  const b = await json(`/batch/${saved.batch}`);
+  assert.equal(b.status, 'done');
+  assert.ok(b.items.every((it) => it.status === 'ok' && it.cmp === 'ok'));
+  const thumb = await fetch(`${API}/api/batch/${saved.batch}/shot/0?thumb=1`);
+  assert.equal(thumb.headers.get('content-type'), 'image/jpeg');
+  const before = await fetch(`${API}/api/batch/${saved.after}/shot/0?v=b`);
+  assert.equal(before.status, 200, 'the "before" image was copied into the after batch');
+  const zip = Buffer.from(await (await fetch(`${API}/api/batch/${saved.batch}/zip`)).arrayBuffer()).toString('latin1');
+  assert.ok(zip.includes('/summary.csv') && zip.includes('/diff/'));
+
+  // Performa: summary, report, CSV.
+  const perf = await json(`/perf/${saved.perf}`);
+  assert.equal(perf.status, 'done');
+  assert.ok(perf.items[0].scores.performance >= 0);
+  assert.equal((await fetch(`${API}/api/perf/${saved.perf}/report/0`)).status, 200);
+  assert.match(await (await fetch(`${API}/api/perf/${saved.perf}/lighthouse.csv`)).text(), /"desktop"/);
+
+  // Site Audit: summary, page detail, CSV, SEO and accessibility results.
+  const sc = await json(`/sitecheck/${saved.sitecheck}`);
+  assert.equal(sc.status, 'done');
+  assert.equal(sc.pages.length, 5);
+  assert.equal(sc.seo.duplicates.title.total, 1);
+  assert.equal(sc.seo.robots[0].status, 200);
+  assert.ok(sc.a11y.rules.some((r) => r.id === 'button-name'));
+  assert.ok((await json(`/sitecheck/${saved.sitecheck}/page/0`)).links.links.length > 0);
+  assert.match(await (await fetch(`${API}/api/sitecheck/${saved.sitecheck}/links.csv`)).text(), /not_found/);
+
+  // Load test: the same totals and percentiles, CSV.
+  const lt = await json(`/loadtest/${saved.loadtest}`);
+  assert.equal(lt.total.requests, saved.loadRequests);
+  assert.ok(lt.total.p95 > 0 && lt.timeline.length >= 9);
+  assert.equal(lt.config.steps[1].headers['x-api-key'], '•••');
+  assert.match(await (await fetch(`${API}/api/loadtest/${saved.loadtest}/aggregate.csv`)).text(), /"TOTAL"/);
+  const sc2 = await json(`/loadtest/${saved.scenario}`);
+  assert.equal(sc2.mode, 'scenario');
+  assert.equal(sc2.verdict.pass, true);
+  assert.equal(sc2.config.data.rowCount, 2);
+  assert.equal(sc2.iterations.requests, saved.scenarioIterations);
+  assert.equal((await json(`/loadtest/${saved.scenario}/sample/0`)).step, 0, 'the requests to look at are kept');
+  assert.match(await (await fetch(`${API}/api/loadtest/${saved.scenario}/aggregate.csv`)).text(), /"Scenario iteration"/);
+
+  // Before / after across the restart: the saved batch is the "before".
+  let again = await json('/batch', { urls: [`http://127.0.0.1:${SITE_PORT}/`], devices: [{ deviceId: 'desktop-1280' }], autoScroll: false, compare: { mode: 'batch', id: saved.batch } });
+  for (let i = 0; i < 90 && again.status === 'running'; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    again = await json(`/batch/${again.id}`);
+  }
+  assert.equal(again.items[0].cmp, 'ok', again.items[0].cmpError);
+
+  // Delete for good: gone from the list, the API and the disk; the after batch keeps its "before" image.
+  assert.equal((await fetch(`${API}/api/batch/${saved.batch}?purge=1`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${API}/api/batch/${saved.batch}`)).status, 404);
+  assert.ok(!(await json('/batches')).batches.some((x) => x.id === saved.batch));
+  assert.ok(!fs.existsSync(path.join(dataDir, 'batch', saved.batch)));
+  assert.equal((await fetch(`${API}/api/batch/${again.id}/shot/0?v=b`)).status, 200);
+  assert.equal((await fetch(`${API}/api/sitecheck/${saved.sitecheck}?purge=1`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${API}/api/sitecheck/${saved.sitecheck}`)).status, 404);
 });

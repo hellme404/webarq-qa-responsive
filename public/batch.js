@@ -3,7 +3,7 @@
  * as one ZIP with an index.html gallery and a summary.csv. */
 
 import { t, addStrings } from './i18n.js';
-import { $, el, toast, openModal, serverFetch } from './dom.js';
+import { $, el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
 import { loadDefaults, conditionsLabel } from './conditions.js';
 
@@ -57,7 +57,12 @@ addStrings({
     'batch.zip': 'Download ZIP',
     'batch.zipPartial': 'Download ZIP (so far)',
     'batch.new': 'New batch',
-    'batch.keep': 'Results stay on the server for an hour. The batch keeps running if you close this window.',
+    'batch.keep': 'Results are saved on the server and stay under Earlier batches. The batch keeps running if you close this window.',
+    'batch.history': 'Earlier batches',
+    'batch.noHistory': 'No earlier batches on the server.',
+    'batch.histItem': ({ urls, devices, ok }) => `${urls} URL × ${devices} device${devices === 1 ? '' : 's'} · ${ok} screenshot${ok === 1 ? '' : 's'}`,
+    'batch.histCompare': 'compared',
+    'batch.histCancelled': 'cancelled',
     'batch.gone': 'That batch is no longer on the server.',
     'batch.url': 'URL',
     'batch.open': 'Open full size',
@@ -73,7 +78,7 @@ addStrings({
     'err.batch_too_many_urls': 'At most {max} URLs per batch.',
     'err.batch_no_devices': 'Pick at least one device.',
     'err.batch_too_many_items': '{n} screenshots is too many (max {max}).',
-    'err.batch_gone': 'This batch no longer exists (results are kept for an hour).',
+    'err.batch_gone': 'This batch is no longer on the server: it was deleted or is past its keeping time.',
     'err.sitemap_not_found': 'No sitemap found. {detail}',
     'err.sitemap_auth': '{origin} asks for a password. Save it under Logins first, then try again.',
     'cmp.label': 'Compare',
@@ -83,8 +88,8 @@ addStrings({
     'cmp.originPh': 'Site B, e.g. https://www.example.com',
     'cmp.originTitle': 'The same paths are captured on this site too and compared pixel by pixel (e.g. staging vs production).',
     'cmp.noBatches': 'no earlier batch on the server yet',
-    'cmp.batchOption': '{time} · {urls} URL × {devices}',
-    'cmp.batchTitle': 'Same URL and same device as in that batch are compared. Run the “before” batch first (results stay an hour).',
+    'cmp.batchOption': '{host} · {time} · {urls} URL × {devices}',
+    'cmp.batchTitle': 'Same URL and same device as in that batch are compared. Run the “before” batch first; it stays saved on the server.',
     'cmp.totalNote': '(A and B)',
     'cmp.with': 'Compared with {target}',
     'cmp.withBatch': 'the batch of {time}',
@@ -149,7 +154,12 @@ addStrings({
     'batch.zip': 'Unduh ZIP',
     'batch.zipPartial': 'Unduh ZIP (sejauh ini)',
     'batch.new': 'Batch baru',
-    'batch.keep': 'Hasil disimpan di server selama satu jam. Batch tetap berjalan walau jendela ini ditutup.',
+    'batch.keep': 'Hasil disimpan di server dan tetap ada di Batch sebelumnya. Batch tetap berjalan walau jendela ini ditutup.',
+    'batch.history': 'Batch sebelumnya',
+    'batch.noHistory': 'Belum ada batch sebelumnya di server.',
+    'batch.histItem': ({ urls, devices, ok }) => `${urls} URL × ${devices} perangkat · ${ok} screenshot`,
+    'batch.histCompare': 'dibandingkan',
+    'batch.histCancelled': 'dibatalkan',
     'batch.gone': 'Batch itu sudah tidak ada di server.',
     'batch.url': 'URL',
     'batch.open': 'Buka ukuran penuh',
@@ -165,7 +175,7 @@ addStrings({
     'err.batch_too_many_urls': 'Maksimal {max} URL per batch.',
     'err.batch_no_devices': 'Pilih minimal satu perangkat.',
     'err.batch_too_many_items': '{n} screenshot terlalu banyak (maks {max}).',
-    'err.batch_gone': 'Batch ini sudah tidak ada (hasil disimpan satu jam).',
+    'err.batch_gone': 'Batch ini sudah tidak ada di server: sudah dihapus atau melewati masa simpannya.',
     'err.sitemap_not_found': 'Sitemap tidak ditemukan. {detail}',
     'err.sitemap_auth': '{origin} meminta password. Simpan dulu di menu Login, lalu coba lagi.',
     'cmp.label': 'Bandingkan',
@@ -175,8 +185,8 @@ addStrings({
     'cmp.originPh': 'Situs B, mis. https://www.contoh.com',
     'cmp.originTitle': 'Path yang sama juga diambil di situs ini lalu dibandingkan per piksel (mis. staging vs production).',
     'cmp.noBatches': 'belum ada batch sebelumnya di server',
-    'cmp.batchOption': '{time} · {urls} URL × {devices}',
-    'cmp.batchTitle': 'URL dan perangkat yang sama dengan batch itu yang dibandingkan. Jalankan batch “sebelum” lebih dulu (hasil disimpan satu jam).',
+    'cmp.batchOption': '{host} · {time} · {urls} URL × {devices}',
+    'cmp.batchTitle': 'URL dan perangkat yang sama dengan batch itu yang dibandingkan. Jalankan batch “sebelum” lebih dulu; hasilnya tetap tersimpan di server.',
     'cmp.totalNote': '(A dan B)',
     'cmp.with': 'Dibandingkan dengan {target}',
     'cmp.withBatch': 'batch {time}',
@@ -211,7 +221,9 @@ let current = null; // latest summary from the server
 let pollTimer = null;
 // The setup form survives closing the window and switching language.
 const form = { urls: '', sitemap: '', selected: null, fullPage: true, autoScroll: true, waitMs: 0, compare: 'off', compareOrigin: '', compareBatch: '' };
-let earlier = []; // finished batches on the server (before / after)
+let earlier = []; // finished batches on the server: to open again, or the "before" of a before / after
+let historyInfo = null; // how long the server keeps results
+let historyBox = null; // the "Earlier batches" list of the open setup view
 
 export function initBatch(context) {
   ctx = { ...ctx, ...context };
@@ -501,14 +513,66 @@ function renderSetup() {
       title: t('batch.conditionsTitle'),
     }),
   ]);
+  historyBox = el('div', { className: 'sc-history' });
+  fillHistory();
   const compareRow = compareSetup(() => updateTotal());
   const foot = el('div', { className: 'batch-foot' }, [total, start]);
   const prev = current && current.status !== 'running' ? backToResults() : null;
-  modal.body.replaceChildren(el('div', { className: 'batch-setup' }, [pages, devicesCol]), options, compareRow, foot, ...(prev ? [prev] : []));
+  modal.body.replaceChildren(
+    el('div', { className: 'batch-setup' }, [pages, devicesCol]),
+    options,
+    compareRow,
+    foot,
+    ...(prev ? [prev] : []),
+    el('section', { className: 'batch-history' }, [el('h4', { textContent: t('batch.history') }), historyBox]),
+  );
   updateTotal();
 }
 
-const timeLabel = (ms) => new Date(ms).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
+const timeLabel = (ms) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+
+/** Earlier batches: open the gallery again, or delete it. */
+function fillHistory() {
+  if (!historyBox) return;
+  historyList(historyBox, {
+    items: earlier,
+    activeId: current?.id,
+    info: historyInfo,
+    empty: t('batch.noHistory'),
+    limit: 5,
+    render: (b) => [
+      el('strong', { textContent: b.start || b.label }),
+      el('small', { textContent: timeLabel(b.createdAt) }),
+      el('small', { textContent: [t('batch.histItem', b), b.compare ? t('batch.histCompare') : ''].filter(Boolean).join(' · ') }),
+      el('small', { textContent: b.status === 'cancelled' ? t('batch.histCancelled') : '' }),
+    ],
+    onOpen: async (b) => {
+      try {
+        current = await api(`/batch/${b.id}`);
+        sessionStorage.setItem(SESSION_KEY, current.id);
+        modal.view = 'results';
+        render();
+        renderButton();
+      } catch (err) {
+        toast(err.message);
+        loadEarlier();
+      }
+    },
+    describe: (b) => `${hostOf(b.start, b.label)} · ${timeLabel(b.createdAt)}`,
+    onDelete: async (b) => {
+      await api(`/batch/${b.id}?purge=1`, { method: 'DELETE' });
+      if (current?.id === b.id) {
+        current = null;
+        sessionStorage.removeItem(SESSION_KEY);
+        renderButton();
+      }
+      if (form.compareBatch === b.id) form.compareBatch = '';
+      earlier = earlier.filter((x) => x.id !== b.id);
+      if (modal) render();
+      loadEarlier();
+    },
+  });
+}
 
 /** "Compare: off / with another site / with an earlier batch". */
 function compareSetup(changed) {
@@ -521,7 +585,7 @@ function compareSetup(changed) {
   const batchSel = el('select', { title: t('cmp.batchTitle') });
   const fillBatches = () => {
     const opts = earlier.map((b) =>
-      el('option', { value: b.id, selected: form.compareBatch === b.id, textContent: t('cmp.batchOption', { time: timeLabel(b.createdAt), urls: b.urls, devices: b.devices }) }),
+      el('option', { value: b.id, selected: form.compareBatch === b.id, textContent: t('cmp.batchOption', { host: hostOf(b.start, b.label), time: timeLabel(b.createdAt), urls: b.urls, devices: b.devices }) }),
     );
     batchSel.replaceChildren(...(opts.length ? opts : [el('option', { value: '', textContent: t('cmp.noBatches') })]));
     batchSel.disabled = !opts.length;
@@ -548,13 +612,20 @@ function compareSetup(changed) {
   });
   show();
   fillBatches();
+  loadEarlier(fillBatches);
+  return el('div', { className: 'batch-compare' }, [el('span', { className: 'cmp-label', textContent: t('cmp.label') }), mode, origin, batchSel]);
+}
+
+/** The finished batches on the server, for the compare list and Earlier batches. */
+function loadEarlier(then) {
   api('/batches')
     .then((res) => {
       earlier = res.batches;
-      fillBatches();
+      historyInfo = res.history || null;
+      then?.();
+      fillHistory();
     })
     .catch(() => {});
-  return el('div', { className: 'batch-compare' }, [el('span', { className: 'cmp-label', textContent: t('cmp.label') }), mode, origin, batchSel]);
 }
 
 const batchConditions = () => {

@@ -1,11 +1,12 @@
-/* Security & Link module: the security headers and broken links of a list of pages, or of a whole
- * site by following its internal links (crawl), without opening live devices.
+/* Site Audit module: the security headers, broken links, SEO & content and accessibility of a list
+ * of pages, or of a whole site by following its internal links (crawl), without opening live devices.
  *
  * Every page is rendered in a headless Chromium with the chosen device's identity (screen, user
  * agent) so links added by scripts are found too. Links are checked from the server through one
  * shared checker (every URL once per run, at most LINK_PER_HOST requests at a time per site); the
- * security headers come from an ordinary request per page (server/security.js). Results are kept
- * in memory for an hour, like batches. */
+ * security headers come from an ordinary request per page (server/security.js). SEO and axe run in
+ * the open page (server/audit.js); robots.txt, duplicates across pages and the totals are in
+ * server/seo.js. Finished checks are saved like batches (server/store.js). */
 
 import crypto from 'node:crypto';
 import { resolveDevice } from './devices.js';
@@ -13,22 +14,38 @@ import { openDevicePage, credentialsFor, sanitizeAuthList, sanitizeStorageState,
 import { createProbe } from './probe.js';
 import { checkSecurity } from './security.js';
 import { collectLinksInPage, createLinkChecker, checkCollectedLinks, isUnsafeLink, MAX_LINKS_PER_PAGE } from './links.js';
+import { createStore, keepMs } from './store.js';
+import { auditForSite, AXE_VERSION } from './audit.js';
+import { fetchRobots, pageSeo, seoLevel, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from './seo.js';
 
 export const MAX_PAGES = Math.max(1, Math.min(2000, Number(process.env.SITECHECK_MAX_PAGES || 500)));
-const KEEP_MS = Number(process.env.BATCH_KEEP_MIN || 60) * 60_000;
 const PAGE_CONCURRENCY = Math.max(1, Number(process.env.SITECHECK_CONCURRENCY || 2)); // pages rendered at once
 const SECURITY_CONCURRENCY = 2;
 const MAX_RUNNING = 2;
-const MAX_KEPT = 20;
 const DEFAULT_DEVICE = 'desktop-1440';
 
-/** @type {Map<string, object>} */
-const jobs = new Map();
-
-setInterval(() => {
-  const now = Date.now();
-  for (const j of jobs.values()) if (j.finishedAt && now - j.finishedAt > KEEP_MS) jobs.delete(j.id);
-}, 5 * 60_000).unref();
+// Running checks in memory, finished ones on disk. Passwords, cookies and the live crawl state
+// (browser pages, link checker, pending requests) are not saved.
+const SAVED = ['id', 'status', 'createdAt', 'finishedAt', 'mode', 'start', 'startKey', 'maxPages', 'checks', 'locale', 'userAgent', 'pages', 'skipped', 'robots'];
+const store = createStore('sitecheck', {
+  entry: (j) => {
+    const s = totals(j);
+    return {
+      id: j.id,
+      status: j.status,
+      createdAt: j.createdAt,
+      mode: j.mode,
+      start: j.start,
+      pages: j.pages.length,
+      broken: s.links.counts.fail,
+      securityFail: s.security.pages.fail,
+      ...(j.checks.seo && { seoFail: s.seo.pages.fail }),
+      ...(j.checks.a11y && { a11ySevere: s.a11y.pages.severe }),
+    };
+  },
+  toDisk: (j) => ({ ...pick(j, SAVED), device: pick(j.device, ['id', 'name', 'viewport', 'category']) }),
+  fromDisk: (data) => ({ robots: [], ...data, cancelled: false }),
+});
 
 const httpError = (status, code, params, message) => Object.assign(new CodedError(code, params, message), { status });
 const firstLine = (err) => String(err?.message || err).split('\n')[0].slice(0, 300);
@@ -68,11 +85,12 @@ export function crawlTarget(href, startKey) {
 /* ---------------- Create ---------------- */
 
 export function createSiteCheck(body = {}) {
-  const running = [...jobs.values()].filter((j) => j.status === 'running').length;
+  const running = store.running().filter((j) => j.status === 'running').length;
   if (running >= MAX_RUNNING) throw httpError(429, 'sitecheck_busy', { max: MAX_RUNNING }, `${MAX_RUNNING} checks are already running. Wait for one to finish.`);
 
-  const checks = { security: body.checks?.security !== false, links: body.checks?.links !== false };
-  if (!checks.security && !checks.links) throw httpError(400, 'sitecheck_no_checks', {}, 'Pick at least one check.');
+  // Security and links are on unless turned off; SEO and accessibility (slower) only when asked for.
+  const checks = { security: body.checks?.security !== false, links: body.checks?.links !== false, seo: body.checks?.seo === true, a11y: body.checks?.a11y === true };
+  if (!Object.values(checks).some(Boolean)) throw httpError(400, 'sitecheck_no_checks', {}, 'Pick at least one check.');
 
   const crawl = body.mode === 'crawl';
   const urls = [];
@@ -110,15 +128,14 @@ export function createSiteCheck(body = {}) {
     seen: new Set(),
     finals: new Map(), // final URL (after redirects) → page that has it
     skipped: 0, // pages found by the crawl past maxPages
+    robots: [], // robots.txt of each site in the run (SEO)
+    robotsReq: new Map(), // origin → pending fetchRobots
     work: [],
     abort: new AbortController(),
     cancelled: false,
   };
   for (const url of urls) addPage(job, url, 0, null);
-  jobs.set(id, job);
-  // Old results go first when too many are kept.
-  const done = [...jobs.values()].filter((j) => j.status !== 'running').sort((a, b) => a.createdAt - b.createdAt);
-  while (jobs.size > MAX_KEPT && done.length) jobs.delete(done.shift().id);
+  store.start(job);
 
   run(job).catch((err) => console.error('[sitecheck]', err));
   return summary(job);
@@ -180,6 +197,7 @@ async function run(job) {
   await Promise.allSettled(job.work);
   job.status = job.cancelled ? 'cancelled' : 'done';
   job.finishedAt = Date.now();
+  await store.finish(job);
 }
 
 function requesters(job) {
@@ -272,18 +290,60 @@ async function visit(job, opened, page) {
       ),
     );
   }
+  if (job.checks.seo || job.checks.a11y) await auditVisit(job, tab, page, response);
+}
+
+/** SEO and axe while the page is still open (the next page replaces it). */
+async function auditVisit(job, tab, page, response) {
+  let result;
+  try {
+    result = await auditForSite(tab, { seo: job.checks.seo, a11y: job.checks.a11y });
+  } catch (err) {
+    if (job.cancelled) return;
+    const failed = { state: 'error', error: firstLine(err) };
+    if (job.checks.seo) page.seo = failed;
+    if (job.checks.a11y) page.a11y = failed;
+    return;
+  }
+  if (job.checks.a11y) page.a11y = { state: 'done', violations: result.axe.violations, incomplete: result.axe.incomplete };
+  if (job.checks.seo) {
+    const headers = response ? await response.allHeaders().catch(() => response.headers()) : {};
+    const robots = await robotsOf(job, tab, page.finalUrl);
+    page.seo = { state: 'done', ...pageSeo(result.seo, { url: page.finalUrl, headers, rules: robots?.status && robots.status < 400 ? robots.rules : null }) };
+  }
+}
+
+/** robots.txt of a page's site, fetched once per run and origin (with the crawl's login). */
+async function robotsOf(job, tab, url) {
+  let origin;
+  try {
+    origin = new URL(url).origin;
+  } catch {
+    return null;
+  }
+  if (!job.robotsReq.has(origin)) {
+    if (job.robotsReq.size >= 10) return null; // a list of many sites: the first ten
+    job.robotsReq.set(
+      origin,
+      fetchRobots(tab.context().request, origin).then((r) => {
+        job.robots.push({ origin, ...r });
+        return r;
+      }),
+    );
+  }
+  return job.robotsReq.get(origin);
 }
 
 /* ---------------- Read / cancel ---------------- */
 
-export function getSiteCheck(id) {
-  const j = jobs.get(String(id));
-  if (!j) throw httpError(404, 'sitecheck_gone', {}, 'This check no longer exists (results are kept for an hour).');
+export async function getSiteCheck(id) {
+  const j = await store.find(id);
+  if (!j) throw httpError(404, 'sitecheck_gone', {}, 'This check is no longer on the server: it was deleted or is past its keeping time.');
   return j;
 }
 
-export function cancelSiteCheck(id) {
-  const j = getSiteCheck(id);
+export async function cancelSiteCheck(id) {
+  const j = await getSiteCheck(id);
   if (j.status === 'running') {
     j.cancelled = true;
     j.abort.abort();
@@ -291,22 +351,19 @@ export function cancelSiteCheck(id) {
   return summary(j);
 }
 
-export function removeSiteCheck(id) {
-  const j = jobs.get(String(id));
-  if (!j) return;
-  j.cancelled = true;
-  j.abort.abort();
-  jobs.delete(j.id);
+/** Delete a check for good (a running one stops). */
+export async function removeSiteCheck(id) {
+  const j = store.live.get(String(id));
+  if (j?.status === 'running') {
+    j.cancelled = true;
+    j.abort.abort();
+  }
+  await store.discard(id);
 }
 
-/** Checks still on the server, newest first. */
+/** Running and saved checks, newest first. */
 export function listSiteChecks() {
-  return [...jobs.values()]
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map((j) => {
-      const s = totals(j);
-      return { id: j.id, status: j.status, createdAt: j.createdAt, mode: j.mode, start: j.start, pages: j.pages.length, broken: s.links.counts.fail, securityFail: s.security.pages.fail };
-    });
+  return store.lines();
 }
 
 const LEVEL_RANK = { ok: 0, info: 1, warn: 2, fail: 3 };
@@ -345,23 +402,25 @@ function totals(j) {
   const counts = { fail: 0, warn: 0, info: 0, ok: 0 };
   for (const l of links) counts[l.level]++;
   const secPages = { fail: 0, warn: 0, pass: 0, error: 0 };
-  const byCheck = new Map();
+  const secDone = [];
   for (const p of j.pages) {
     const level = securityLevel(p.security);
     if (!level) continue;
     if (p.security.result.error) secPages.error++;
     secPages[level]++;
-    for (const c of p.security.result.checks) {
-      if (!byCheck.has(c.id)) byCheck.set(c.id, { id: c.id, fail: [], warn: [], info: [], pass: [], sample: null });
-      const row = byCheck.get(c.id);
-      row[c.level].push(p.u);
-      // The first page with the worst level shows what is wrong.
-      if (!row.sample || LEVEL_RANK[c.level === 'pass' ? 'ok' : c.level] > LEVEL_RANK[row.sample.level === 'pass' ? 'ok' : row.sample.level]) row.sample = { ...c, u: p.u };
-    }
+    secDone.push({ u: p.u, checks: p.security.result.checks });
   }
-  const checks = [...byCheck.values()].map((r) => ({ id: r.id, counts: { fail: r.fail.length, warn: r.warn.length, info: r.info.length, pass: r.pass.length }, pages: { fail: r.fail.slice(0, 50), warn: r.warn.slice(0, 50) }, sample: r.sample }));
-  return { links: { list: links, counts, staging: links.filter((l) => l.reasons.includes('staging')).length }, security: { pages: secPages, checks } };
+  return {
+    links: { list: links, counts, staging: links.filter((l) => l.reasons.includes('staging')).length },
+    // The first page with the worst level shows what is wrong.
+    security: { pages: secPages, checks: checkRows(secDone) },
+    seo: seoTotals(j.pages),
+    a11y: a11yTotals(j.pages),
+  };
 }
+
+const GROUPS_SHOWN = 100;
+const groupView = (g) => ({ value: g.value.slice(0, 300), pages: g.pages.slice(0, 20), pageCount: g.pages.length });
 
 export function summary(j) {
   const t = totals(j);
@@ -372,7 +431,7 @@ export function summary(j) {
     status: j.status,
     createdAt: j.createdAt,
     finishedAt: j.finishedAt,
-    expiresAt: j.finishedAt ? j.finishedAt + KEEP_MS : null,
+    expiresAt: j.finishedAt ? j.finishedAt + keepMs() : null,
     mode: j.mode,
     start: j.start,
     maxPages: j.maxPages,
@@ -384,6 +443,8 @@ export function summary(j) {
       ...pick(p, ['u', 'url', 'depth', 'from', 'status', 'http', 'finalUrl', 'title', 'warning', 'error', 'found', 'sameAs']),
       security: p.security && (p.security.state === 'done' ? { state: 'done', level: securityLevel(p.security), error: p.security.result.error, ...countLevels(p.security.result.checks) } : pick(p.security, ['state', 'error'])),
       links: p.links && { status: p.links.status, done: p.links.done || 0, total: p.links.total || 0, counts: p.links.counts, anchors: p.links.anchors?.length || 0, staging: p.links.staging, error: p.links.error },
+      seo: p.seo && (p.seo.state === 'done' ? { state: 'done', level: seoLevel(p.seo), hidden: isHidden(p.seo), ...countLevels(p.seo.checks) } : pick(p.seo, ['state', 'error'])),
+      a11y: p.a11y && a11yBrief(p.a11y),
     })),
     links: {
       total: t.links.list.length,
@@ -395,6 +456,24 @@ export function summary(j) {
       problems: problems.slice(0, 500).map((l) => ({ ...pick(l, ['url', 'kind', 'tag', 'text', 'status', 'finalUrl', 'redirects', 'chain', 'error', 'level', 'reasons', 'count']), pages: l.pages.slice(0, 50), pageCount: l.pages.length })),
     },
     security: t.security,
+    ...(j.checks.seo && {
+      seo: {
+        pages: t.seo.pages,
+        checks: t.seo.checks,
+        duplicates: {
+          title: { groups: t.seo.duplicates.title.slice(0, GROUPS_SHOWN).map(groupView), total: t.seo.duplicates.title.length, pages: t.seo.duplicates.title.reduce((n, g) => n + g.pages.length, 0) },
+          description: { groups: t.seo.duplicates.description.slice(0, GROUPS_SHOWN).map(groupView), total: t.seo.duplicates.description.length, pages: t.seo.duplicates.description.reduce((n, g) => n + g.pages.length, 0) },
+        },
+        robots: (j.robots || []).map((r) => pick(r, ['origin', 'url', 'status', 'error', 'level', 'blocksAll', 'sitemaps', 'text', 'truncated'])),
+      },
+    }),
+    ...(j.checks.a11y && {
+      a11y: {
+        axeVersion: AXE_VERSION,
+        pages: t.a11y.pages,
+        rules: t.a11y.rules.map((r) => ({ ...r, pages: r.pages.slice(0, 50), pageCount: r.pages.length })),
+      },
+    }),
   };
 }
 
@@ -409,6 +488,8 @@ export function pageDetail(j, u) {
     fromUrl: p.from !== null && p.from !== undefined ? j.pages[p.from]?.url : undefined,
     security: p.security && (p.security.result ? { state: 'done', ...p.security.result } : p.security),
     links: p.links,
+    seo: p.seo,
+    a11y: p.a11y,
   };
 }
 
@@ -464,9 +545,73 @@ export function securityCsv(j) {
   return lines.join('\r\n');
 }
 
+/** One row per page: its title, description, headings and indexing, the SEO problems, and the pages it shares a title or description with. */
+export function seoCsv(j) {
+  const head = ['page', 'http_status', 'title', 'title_length', 'title_shared_with', 'description', 'description_length', 'description_shared_with', 'h1_count', 'h1', 'canonical', 'robots', 'robots_txt', 'lang', 'hreflang', 'problems', 'to_check', 'error'];
+  const lines = [head.join(',')];
+  const t = seoTotals(j.pages);
+  const sharedWith = (groups) => {
+    const out = new Map();
+    for (const g of groups) for (const u of g.pages) out.set(u, g.pages.length - 1);
+    return out;
+  };
+  const titles = sharedWith(t.duplicates.title);
+  const descriptions = sharedWith(t.duplicates.description);
+  for (const p of j.pages) {
+    if (!p.seo) continue;
+    if (p.seo.state !== 'done') {
+      lines.push([p.url, p.http ?? '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', p.seo.error || p.seo.state].map(csv).join(','));
+      continue;
+    }
+    const f = p.seo.facts;
+    const ids = (level) => p.seo.checks.filter((c) => c.level === level).map((c) => c.id).join(' ');
+    const h1 = p.seo.checks.find((c) => c.id === 'h1');
+    lines.push(
+      [
+        p.finalUrl || p.url,
+        p.http ?? '',
+        f.title || '',
+        f.title ? f.title.length : 0,
+        titles.get(p.u) || '',
+        f.description || '',
+        f.description ? f.description.length : 0,
+        descriptions.get(p.u) || '',
+        h1?.value ?? '',
+        (f.h1 || []).join(' | '),
+        f.canonical || '',
+        [f.robots, f.robotsHeader && `X-Robots-Tag: ${f.robotsHeader}`].filter(Boolean).join(', '),
+        f.robotsTxt || '',
+        f.lang || '',
+        (f.hreflang || []).map((h) => `${h.lang} ${h.href}`).join(' | '),
+        ids('fail'),
+        ids('warn'),
+        '',
+      ]
+        .map(csv)
+        .join(','),
+    );
+  }
+  return lines.join('\r\n');
+}
+
+/** One row per page and axe rule that fails there. */
+export function a11yCsv(j) {
+  const head = ['page', 'rule', 'impact', 'problem', 'elements', 'wcag', 'example', 'how_to_fix'];
+  const lines = [head.join(',')];
+  for (const p of j.pages) {
+    if (!p.a11y) continue;
+    if (p.a11y.state !== 'done') {
+      lines.push([p.url, 'audit', 'error', p.a11y.error || p.a11y.state, '', '', '', ''].map(csv).join(','));
+      continue;
+    }
+    for (const v of p.a11y.violations) lines.push([p.finalUrl || p.url, v.id, v.impact, v.help, v.count, v.tags.join(' '), v.nodes[0]?.target || '', v.helpUrl].map(csv).join(','));
+  }
+  return lines.join('\r\n');
+}
+
 /** One row per page: how it loaded, how deep the crawl found it, its checks in short. */
 export function pagesCsv(j) {
-  const head = ['url', 'status', 'http_status', 'final_url', 'title', 'depth', 'found_on', 'security', 'security_fail', 'security_warn', 'links', 'links_broken', 'links_to_check', 'missing_anchors', 'error'];
+  const head = ['url', 'status', 'http_status', 'final_url', 'title', 'depth', 'found_on', 'security', 'security_fail', 'security_warn', 'links', 'links_broken', 'links_to_check', 'missing_anchors', 'seo', 'seo_fail', 'seo_warn', 'a11y_rules', 'a11y_worst', 'error'];
   const lines = [head.join(',')];
   for (const p of j.pages) {
     const sec = p.security?.result;
@@ -486,7 +631,12 @@ export function pagesCsv(j) {
         p.links?.counts?.fail ?? '',
         p.links?.counts?.warn ?? '',
         p.links?.anchors?.length ?? '',
-        p.sameAs !== undefined ? `same as ${j.pages[p.sameAs].url}` : p.error || p.warning || '',
+        seoLevel(p.seo) || '',
+        p.seo?.state === 'done' ? p.seo.checks.filter((c) => c.level === 'fail').length : '',
+        p.seo?.state === 'done' ? p.seo.checks.filter((c) => c.level === 'warn').length : '',
+        p.a11y?.state === 'done' ? p.a11y.violations.length : '',
+        p.a11y?.state === 'done' ? a11yBrief(p.a11y).worst || '' : '',
+        p.sameAs !== undefined ? `same as ${j.pages[p.sameAs].url}` : p.error || p.warning || p.seo?.error || p.a11y?.error || '',
       ]
         .map(csv)
         .join(','),

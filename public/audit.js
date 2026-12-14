@@ -184,7 +184,7 @@ addStrings({
 export const AUDIT_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4H7a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2"/><rect x="9" y="2.5" width="6" height="3.5" rx="1"/><path d="M9 12.5l2 2 4-4M9 17.5h6"/></svg>';
 
-const IMPACT_ORDER = { critical: 0, serious: 1, moderate: 2, minor: 3 };
+export const IMPACT_ORDER = { critical: 0, serious: 1, moderate: 2, minor: 3 };
 const LEVEL_ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
 
 let ctx = { panes: () => [], engineName: (e) => e };
@@ -548,12 +548,13 @@ function resultView(pane, r) {
   return [head, a11y, seo];
 }
 
-function violationView(pane, v) {
+/** One axe rule. Without a pane (Site Audit) there is no live device to show the element on. */
+export function violationView(pane, v) {
   const nodes = v.nodes.map((n) =>
     el('li', {}, [
       el('div', { className: 'audit-node-head' }, [
         el('code', { textContent: n.target }),
-        el('button', { type: 'button', className: 'link-btn', textContent: t('audit.show'), onclick: () => show(pane, n.target) }),
+        pane ? el('button', { type: 'button', className: 'link-btn', textContent: t('audit.show'), onclick: () => show(pane, n.target) }) : null,
       ]),
       el('pre', { textContent: n.html }),
       n.summary ? el('small', { textContent: n.summary }) : null,
@@ -575,7 +576,7 @@ function checkLabel(c) {
   return t(`chk.${c.id}`);
 }
 
-function checkValue(c) {
+export function checkValue(c) {
   const v = c.value;
   if (c.id === 'overflow') return c.level === 'fail' ? t('chk.overflowFail', v) : `${v.width}px`;
   if (c.id === 'title' || c.id === 'description') return v ? `${t('chk.chars', { n: v.length })} · ${v}` : t('chk.missing');
@@ -584,7 +585,7 @@ function checkValue(c) {
   return String(v);
 }
 
-function checkView(c) {
+export function checkView(c) {
   return el('div', { className: `audit-check ${c.level}` }, [
     el('span', { className: `lvl ${c.level}`, textContent: t(`level.${c.level}`) }),
     el('div', {}, [

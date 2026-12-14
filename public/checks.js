@@ -1,5 +1,5 @@
 /* Shared views of the server-side page checks (server/security.js, server/links.js): the audit
- * modal shows them for one device's page, the Security & Link module (sitecheck.js) for every page
+ * modal shows them for one device's page, the Site Audit module (sitecheck.js) for every page
  * of a check. */
 
 import { t, addStrings } from './i18n.js';

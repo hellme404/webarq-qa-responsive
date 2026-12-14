@@ -8,10 +8,11 @@ import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
-import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadTestRunning, timelineCsv, endpointsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
+import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadSample, loadTestRunning, tryLoadPlan, timelineCsv, aggregateCsv, errorsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
 import { CodedError } from './session.js';
-import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
-import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, pagesCsv, fileStem } from './sitecheck.js';
+import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
+import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, seoCsv, a11yCsv, pagesCsv, fileStem } from './sitecheck.js';
+import { openStores, historyInfo } from './store.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -43,7 +44,7 @@ app.use((req, res, next) => {
 /* ---------------- HTTP ---------------- */
 
 app.get('/api/devices', (_req, res) => res.json({ devices: DEVICES, maxSessions: MAX_SESSIONS }));
-app.get('/api/health', (_req, res) => res.json({ ok: true, sessions: sessions.size, maxSessions: MAX_SESSIONS }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, sessions: sessions.size, maxSessions: MAX_SESSIONS, history: historyInfo() }));
 
 /* Batch screenshots (see batch.js) */
 const api = (fn) => async (req, res) => {
@@ -57,7 +58,7 @@ const api = (fn) => async (req, res) => {
 };
 app.use('/api', express.json({ limit: '4mb' }));
 app.post('/api/batch', api((req) => createBatch(req.body)));
-app.get('/api/batches', api(() => ({ batches: listBatches() })));
+app.get('/api/batches', api(() => ({ batches: listBatches(), history: historyInfo() })));
 // The full Lighthouse report. Its scripts run sandboxed (opaque origin), away from this app's
 // storage, where the testers' saved logins are.
 const sandboxReport = (res) => {
@@ -71,12 +72,14 @@ app.get('/api/lighthouse/:id', (req, res) => {
   if (req.query.download) res.attachment(r.name);
   res.type('html').send(r.html);
 });
-app.get('/api/batch/:id', api((req) => summary(getBatch(req.params.id))));
-app.delete('/api/batch/:id', api((req) => (req.query.purge ? (removeBatch(req.params.id), { ok: true }) : cancelBatch(req.params.id))));
+app.get('/api/batch/:id', api(async (req) => summary(await getBatch(req.params.id))));
+// Without ?purge: stop a running batch. With ?purge=1: delete it for good.
+const purge = (remove) => async (id) => (await remove(id), { ok: true });
+app.delete('/api/batch/:id', api((req) => (req.query.purge ? purge(removeBatch)(req.params.id) : cancelBatch(req.params.id))));
 app.get(
   '/api/batch/:id/shot/:i',
-  api((req, res) => {
-    const b = getBatch(req.params.id);
+  api(async (req, res) => {
+    const b = await getBatch(req.params.id);
     const thumb = req.query.thumb === '1';
     const variant = ['b', 'diff'].includes(req.query.v) ? req.query.v : '';
     const file = shotPath(b, req.params.i, thumb, variant);
@@ -85,19 +88,19 @@ app.get(
     return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
   }),
 );
-app.get('/api/batch/:id/zip', api((req, res) => streamZip(getBatch(req.params.id), res)));
+app.get('/api/batch/:id/zip', api(async (req, res) => streamZip(await getBatch(req.params.id), res)));
 
-/* Security & Link module (see sitecheck.js) */
+/* Site Audit module (see sitecheck.js) */
 app.post('/api/sitecheck', api((req) => createSiteCheck(req.body)));
-app.get('/api/sitechecks', api(() => ({ checks: listSiteChecks() })));
-app.get('/api/sitecheck/:id', api((req) => siteSummary(getSiteCheck(req.params.id))));
-app.delete('/api/sitecheck/:id', api((req) => (req.query.purge ? (removeSiteCheck(req.params.id), { ok: true }) : cancelSiteCheck(req.params.id))));
-app.get('/api/sitecheck/:id/page/:u', api((req) => pageDetail(getSiteCheck(req.params.id), req.params.u)));
-for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['pages', pagesCsv]]) {
+app.get('/api/sitechecks', api(() => ({ checks: listSiteChecks(), history: historyInfo() })));
+app.get('/api/sitecheck/:id', api(async (req) => siteSummary(await getSiteCheck(req.params.id))));
+app.delete('/api/sitecheck/:id', api((req) => (req.query.purge ? purge(removeSiteCheck)(req.params.id) : cancelSiteCheck(req.params.id))));
+app.get('/api/sitecheck/:id/page/:u', api(async (req) => pageDetail(await getSiteCheck(req.params.id), req.params.u)));
+for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['seo', seoCsv], ['a11y', a11yCsv], ['pages', pagesCsv]]) {
   app.get(
     `/api/sitecheck/:id/${name}.csv`,
-    api((req, res) => {
-      const j = getSiteCheck(req.params.id);
+    api(async (req, res) => {
+      const j = await getSiteCheck(req.params.id);
       res.attachment(`${fileStem(j, name)}.csv`);
       res.type('text/csv; charset=utf-8').send(`\uFEFF${make(j)}`);
     }),
@@ -112,14 +115,14 @@ app.post(
     return createPerfCheck(req.body);
   }),
 );
-app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), limits: PERF_LIMITS })));
-app.get('/api/perf/:id', api((req) => perfSummary(getPerfCheck(req.params.id))));
-app.delete('/api/perf/:id', api((req) => (req.query.purge ? (removePerfCheck(req.params.id), { ok: true }) : cancelPerfCheck(req.params.id))));
-app.get('/api/perf/:id/item/:i', api((req) => itemDetail(getPerfCheck(req.params.id), req.params.i)));
+app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), limits: PERF_LIMITS, history: historyInfo() })));
+app.get('/api/perf/:id', api(async (req) => perfSummary(await getPerfCheck(req.params.id))));
+app.delete('/api/perf/:id', api((req) => (req.query.purge ? purge(removePerfCheck)(req.params.id) : cancelPerfCheck(req.params.id))));
+app.get('/api/perf/:id/item/:i', api(async (req) => itemDetail(await getPerfCheck(req.params.id), req.params.i)));
 app.get(
   '/api/perf/:id/report/:i',
-  api((req, res) => {
-    const j = getPerfCheck(req.params.id);
+  api(async (req, res) => {
+    const j = await getPerfCheck(req.params.id);
     const file = reportPath(j, req.params.i);
     sandboxReport(res);
     if (req.query.download) res.attachment(reportFileName(j, req.params.i));
@@ -129,26 +132,29 @@ app.get(
 );
 app.get(
   '/api/perf/:id/lighthouse.csv',
-  api((req, res) => {
-    const j = getPerfCheck(req.params.id);
+  api(async (req, res) => {
+    const j = await getPerfCheck(req.params.id);
     res.attachment(`${perfStem(j)}.csv`);
     res.type('text/csv; charset=utf-8').send(`﻿${lighthouseCsv(j)}`);
   }),
 );
-app.get('/api/perf/:id/zip', api((req, res) => streamPerfZip(getPerfCheck(req.params.id), res)));
+app.get('/api/perf/:id/zip', api(async (req, res) => streamPerfZip(await getPerfCheck(req.params.id), res)));
 /* Performa module, Load test (see loadtest.js) */
-app.post('/api/loadtest', api((req) => createLoadTest(req.body, { busy: () => listPerfChecks().some((c) => c.status === 'running') })));
-app.get('/api/loadtests', api(() => ({ tests: listLoadTests(), limits: LOAD_LIMITS })));
-app.get('/api/loadtest/:id', api((req) => loadSummary(getLoadTest(req.params.id))));
-app.delete('/api/loadtest/:id', api((req) => (req.query.purge ? (removeLoadTest(req.params.id), { ok: true }) : cancelLoadTest(req.params.id))));
+app.post('/api/loadtest', api((req) => createLoadTest(req.body, { busy: perfRunning })));
+app.post('/api/loadtest/try', api((req) => tryLoadPlan(req.body)));
+app.get('/api/loadtests', api(() => ({ tests: listLoadTests(), limits: LOAD_LIMITS, history: historyInfo() })));
+app.get('/api/loadtest/:id', api(async (req) => loadSummary(await getLoadTest(req.params.id))));
+app.get('/api/loadtest/:id/sample/:n', api(async (req) => loadSample(await getLoadTest(req.params.id), req.params.n)));
+app.delete('/api/loadtest/:id', api((req) => (req.query.purge ? purge(removeLoadTest)(req.params.id) : cancelLoadTest(req.params.id))));
 for (const [name, make] of [
   ['timeline', timelineCsv],
-  ['endpoints', endpointsCsv],
+  ['aggregate', aggregateCsv],
+  ['errors', errorsCsv],
 ]) {
   app.get(
     `/api/loadtest/:id/${name}.csv`,
-    api((req, res) => {
-      const j = getLoadTest(req.params.id);
+    api(async (req, res) => {
+      const j = await getLoadTest(req.params.id);
       res.attachment(`${loadFileStem(j)}_${name}.csv`);
       res.type('text/csv; charset=utf-8').send(`﻿${make(j)}`);
     }),
@@ -212,6 +218,10 @@ wss.on('connection', (ws) => {
     session.dispose();
   });
 });
+
+// Saved results (server/store.js): read before the first request can ask for one.
+const history = await openStores();
+console.log(`Saved results: ${history.root} (kept ${Math.round((history.keepMs / 86_400_000) * 100) / 100} days, at most ${Math.round((history.maxBytes / 1024 ** 3) * 10) / 10} GB)`);
 
 server.listen(PORT, HOST, () => {
   console.log(`WEBARQ QA Responsive Live → http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
