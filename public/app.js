@@ -19,6 +19,7 @@ import { chromeSpec, chromeNodes } from './chrome.js';
 import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, onLighthouseMessage, onSecurityMessage, onLinksMessage, renderAuditTexts } from './audit.js';
 import { initSiteCheck, renderSiteCheck, openSiteCheckWith, SITECHECK_ICON } from './sitecheck.js';
 import { initPerf, renderPerf, openPerfWith, PERF_ICON } from './perf.js';
+import { initMobile, renderMobile, hideMobile, MOBILE_ICON } from './mobile.js';
 import { INSPECT_ICON, initInspect, attachInspect, renderInspectTexts, toggleInspect, onInspectMessage, refreshInspect, layoutInspect, isInspecting } from './inspect.js';
 
 const ICONS = {
@@ -1511,6 +1512,7 @@ const MODULES = [
   { id: 'live', key: 'mod.live', icon: LIVE_ICON },
   { id: 'sitecheck', key: 'mod.sitecheck', icon: SITECHECK_ICON },
   { id: 'perf', key: 'mod.perf', icon: PERF_ICON },
+  { id: 'mobile', key: 'mod.mobile', icon: MOBILE_ICON },
 ];
 let moduleId = 'live';
 
@@ -1556,6 +1558,7 @@ function showModule(id) {
   $('#drawer').hidden = !live;
   $('#mod-sitecheck').hidden = id !== 'sitecheck';
   $('#mod-perf').hidden = id !== 'perf';
+  $('#mod-mobile').hidden = id !== 'mobile';
   if (!live) {
     closePicker();
     document.querySelectorAll('.popover:not([hidden])').forEach((pop) => (pop.hidden = true));
@@ -1564,6 +1567,8 @@ function showModule(id) {
   renderModuleTabs();
   if (id === 'sitecheck') renderSiteCheck();
   if (id === 'perf') renderPerf();
+  if (id === 'mobile') renderMobile();
+  else if (was === 'mobile') hideMobile();
   // Sizes were measured while hidden: fit the devices again.
   if (live && was !== 'live') requestAnimationFrame(relayout);
 }
@@ -1582,6 +1587,12 @@ function initModules() {
     visible: () => moduleId === 'perf',
     badge: (text) => setModuleBadge('perf', text),
     show: () => (location.hash === '#/perf' ? showModule('perf') : (location.hash = '#/perf')),
+  });
+  initMobile({
+    root: $('#mod-mobile'),
+    visible: () => moduleId === 'mobile',
+    badge: (text) => setModuleBadge('mobile', text),
+    show: () => (location.hash = '#/mobile'),
   });
   window.addEventListener('hashchange', () => showModule(moduleFromHash()));
   showModule(moduleFromHash());
@@ -1627,6 +1638,7 @@ function refreshDynamicTexts() {
   renderModuleTabs();
   if (moduleId === 'sitecheck') renderSiteCheck();
   if (moduleId === 'perf') renderPerf();
+  if (moduleId === 'mobile') renderMobile();
 }
 
 function initTheme() {

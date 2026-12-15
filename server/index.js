@@ -12,6 +12,12 @@ import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTe
 import { CodedError } from './session.js';
 import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
 import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, seoCsv, a11yCsv, pagesCsv, fileStem } from './sitecheck.js';
+import * as mobile from './mobile.js';
+import { streamReport } from './mobile-report.js';
+import * as sdk from './android-sdk.js';
+import * as virtual from './virtual.js';
+import * as apptest from './apptest.js';
+import { addApk, removeApk } from './apk.js';
 import { openStores, historyInfo } from './store.js';
 
 const PORT = Number(process.env.PORT || 5177);
@@ -160,6 +166,80 @@ for (const [name, make] of [
     }),
   );
 }
+/* Mobile App module (see mobile.js). The device itself is driven over /ws/mobile below. */
+const sendFile = (res, file) => {
+  res.set('Cache-Control', 'private, no-store');
+  return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
+};
+app.get('/api/mobile', api(() => mobile.listDevices()));
+app.post('/api/mobile/connect', api((req) => mobile.connectDevice(req.body)));
+app.post('/api/mobile/pair', api((req) => mobile.pairDevice(req.body)));
+app.post('/api/mobile/emulator', api((req) => mobile.startEmulator(req.body)));
+app.get('/api/mobile/tests', api(async () => ({ tests: await mobile.listTests() })));
+app.post('/api/mobile/tests', api((req) => mobile.saveTest(req.body)));
+app.get('/api/mobile/tests/:id', api((req) => mobile.getTest(req.params.id)));
+app.delete('/api/mobile/tests/:id', api((req) => purge(mobile.removeTest)(req.params.id)));
+app.get('/api/mobile/runs', api(() => ({ runs: mobile.listRuns(), history: historyInfo() })));
+app.get('/api/mobile/runs/:id', api((req) => mobile.getRun(req.params.id)));
+app.get('/api/mobile/runs/:id/shot/:i', api(async (req, res) => sendFile(res, await mobile.runShot(req.params.id, req.params.i))));
+app.delete('/api/mobile/runs/:id', api((req) => purge(mobile.removeRun)(req.params.id)));
+// Test an APK on virtual phones (see apptest.js, virtual.js and android-sdk.js).
+app.get('/api/mobile/lab', api(() => apptest.labState()));
+app.post('/api/mobile/sdk', api((req) => sdk.installPackages(req.body)));
+app.delete('/api/mobile/sdk', api((req) => sdk.cancelInstall({ id: req.query.id })));
+app.get('/api/mobile/sdk/licence/:id', api((req) => sdk.licenceText(req.params.id)));
+app.delete(
+  '/api/mobile/sdk/android/:api',
+  api(async (req) => {
+    await virtual.dropPhones(req.params.api);
+    return sdk.removeImage(req.params.api);
+  }),
+);
+app.post(
+  '/api/mobile/virtual',
+  api(async (req) => {
+    if (apptest.appTestRunning()) throw Object.assign(new CodedError('mb_apptest_busy', {}, 'A test is running already: wait for it or stop it.'), { status: 409 });
+    const p = await virtual.startPhone(req.body);
+    return { name: p.name, serial: p.serial };
+  }),
+);
+app.delete('/api/mobile/virtual/:name', api((req) => mobile.stopVirtual(req.params.name)));
+app.post(
+  '/api/mobile/apks',
+  api((req) => {
+    if (!sameOrigin(req)) throw Object.assign(new Error('Another website may not upload here.'), { status: 403 });
+    return addApk(req, req.query.name);
+  }),
+);
+app.delete('/api/mobile/apks/:id', api((req) => purge(removeApk)(req.params.id)));
+app.post('/api/mobile/apptest', api((req) => apptest.startAppTest(req.body, { openAuto: mobile.openAuto, getTest: mobile.getTest })));
+app.get('/api/mobile/apptests', api(() => ({ tests: apptest.listAppTests(), history: historyInfo() })));
+app.get('/api/mobile/apptest/:id', api((req) => apptest.getAppTest(req.params.id)));
+app.delete('/api/mobile/apptest/:id', api((req) => (req.query.purge ? purge(apptest.removeAppTest)(req.params.id) : apptest.cancelAppTest(req.params.id))));
+app.get('/api/mobile/apptest/:id/shot/:name', api(async (req, res) => sendFile(res, await apptest.appTestShot(req.params.id, req.params.name))));
+app.get(
+  '/api/mobile/apptest/:id/results.csv',
+  api(async (req, res) => {
+    const { name, csv } = await apptest.appTestCsv(req.params.id);
+    res.attachment(`app-test_${name}.csv`);
+    res.type('text/csv; charset=utf-8').send(`\uFEFF${csv}`);
+  }),
+);
+// The APK is the body itself (it can be hundreds of MB), streamed to disk.
+app.post('/api/mobile/session/:id/apk', api((req) => mobile.getSession(req.params.id).install(req, req.query.name)));
+app.get('/api/mobile/session/:id/:kind/:n', (req, res, next) => {
+  if (!['shot', 'video'].includes(req.params.kind)) return next();
+  return api((_req, r) => sendFile(r, mobile.sessionFile(mobile.getSession(req.params.id), req.params.kind, req.params.n)))(req, res);
+});
+app.post('/api/mobile/session/:id/report', api((req, res) => streamReport(mobile.getSession(req.params.id), res, req.body)));
+app.get(
+  '/api/mobile/session/:id/performance.csv',
+  api((req, res) => {
+    const s = mobile.getSession(req.params.id);
+    res.attachment(`app-performance_${s.perf.pkg || 'android'}.csv`);
+    res.type('text/csv; charset=utf-8').send(`\uFEFF${s.perfCsv()}`);
+  }),
+);
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
 app.use(express.static(path.join(root, '..', 'public')));
 // Brand font served locally so the tool also works on an offline office network.
@@ -168,7 +248,11 @@ app.use('/fonts/plus-jakarta-sans', express.static(path.join(root, '..', 'node_m
 /* ---------------- WebSocket: one socket = one live device ---------------- */
 
 server.on('upgrade', (req, socket, head) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
+  const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+  if (pathname === '/ws/mobile' && authorized(req.headers.authorization) && sameOrigin(req)) {
+    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || ''));
+    return;
+  }
   if (pathname !== '/ws' || !authorized(req.headers.authorization)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
@@ -176,6 +260,50 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
 });
+
+/** A browser lets any website open a WebSocket to this computer; only this tool's own page may drive a phone. */
+function sameOrigin(req) {
+  if (!req.headers.origin) return true; // not a browser
+  try {
+    return new URL(req.headers.origin).host === (req.headers['x-forwarded-host'] || req.headers.host);
+  } catch {
+    return false;
+  }
+}
+
+/** One socket = one phone or emulator in use (see mobile.js). Commands: { id, cmd, args } → { t: 'reply', id, … }. */
+async function mobileSocket(ws, serial) {
+  const json = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
+  const problem = (err) => ({ error: String(err?.message || err).split('\n')[0], code: err?.code, params: err?.params });
+  const client = {
+    json,
+    frame: (buf) => new Promise((resolve) => (ws.readyState === ws.OPEN ? ws.send(buf, { binary: true }, () => resolve()) : resolve())),
+  };
+  let session = null;
+  ws.on('close', () => session?.detach(client));
+  ws.on('error', () => {});
+  ws.on('message', async (data, isBinary) => {
+    if (isBinary || !session) return;
+    let msg;
+    try {
+      msg = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    try {
+      json({ t: 'reply', id: msg?.id, result: await mobile.runCommand(session, msg?.cmd, msg?.args) });
+    } catch (err) {
+      json({ t: 'reply', id: msg?.id, ...problem(err) });
+    }
+  });
+  try {
+    session = await mobile.openSession(serial, client);
+    if (ws.readyState !== ws.OPEN) session.detach(client); // the page was closed while the device was opening
+  } catch (err) {
+    json({ t: 'closed', ...problem(err) });
+    ws.close();
+  }
+}
 
 wss.on('connection', (ws) => {
   if (sessions.size >= MAX_SESSIONS) {
@@ -229,6 +357,7 @@ server.listen(PORT, HOST, () => {
 });
 
 async function shutdown() {
+  await mobile.closeMobile(); // phones are left as they were found
   for (const s of sessions) await s.dispose();
   await closeAllBrowsers();
   process.exit(0);

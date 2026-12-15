@@ -25,6 +25,7 @@ Aplikasi terdiri dari beberapa modul. Bilah paling atas berisi tab modul, dan di
 | **Responsive Live** | `#/live` (default) | Perangkat live, screenshot batch, perbandingan visual, audit per perangkat. Lihat [Fitur Responsive Live](#fitur-responsive-live) |
 | **Audit Situs** (*Site Audit*) | `#/sitecheck` | Security header, broken link, SEO & konten, dan aksesibilitas satu halaman, daftar URL, sitemap, atau seluruh situs (crawl), tanpa membuka perangkat live. Lihat [Modul Audit Situs](#modul-audit-situs) |
 | **Performa** | `#/perf` | Dua tab. **Lighthouse**: satu halaman, daftar halaman, atau sitemap, sebagai mobile dan/atau desktop, dengan batas skor dan perbandingan sebelum/sesudah deploy. **Load test**: banyak pengguna sekaligus ke satu situs, berupa daftar URL atau skenario ala JMeter (login, variabel, cek respons, data CSV, laporan lulus/gagal). Lihat [Modul Performa](#modul-performa) dan [Load test](#load-test) |
+| **Aplikasi Mobile** (*Mobile App*) | `#/mobile` | Uji APK di HP virtual tanpa HP fisik (pilih versi Android dan ukuran layar, cek otomatis), atau uji di HP asli lewat adb: layar live, bukti bug, kondisi perangkat, performa, rekam dan putar ulang. Lihat [Modul Aplikasi Mobile](#modul-aplikasi-mobile) |
 
 Pindah modul tidak menutup perangkat live: perangkat tetap berjalan di latar belakang, dan pengecekan yang sedang berjalan tetap jalan di server (progresnya tampil sebagai badge di tab modul).
 
@@ -215,6 +216,39 @@ Untuk kedua cara:
 - **Ekspor CSV**: `timeline.csv` (per detik) di atas grafik, `aggregate.csv` di atas tabel per langkah (kolom Aggregate Report JMeter: Label, # Samples, Average, Median, 90% / 95% / 99% Line, Min, Maximum, Error %, Throughput, Received / Sent KB/sec, Std. Dev., lalu Apdex, metode, URL, dan kode jawaban; plus baris putaran skenario dan TOTAL), dan `errors.csv` di atas tabel error.
 - **Riwayat**: hasil disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)) dan tampil di **Load test sebelumnya**, dengan tanda **skenario** dan **lulus / gagal**. Isi formulir (tanpa file CSV) diingat di browser.
 
+## Modul Aplikasi Mobile
+
+Menguji aplikasi **Android**. iOS belum didukung (butuh Mac dan Xcode). Halamannya punya dua tab: **Uji APK (tanpa HP)** dan **HP tersambung**.
+
+### Uji APK (tanpa HP)
+
+1. **Unggah APK.** Alat membaca nama paket, versi, Android minimum, dan jenis prosesor dari APK-nya.
+2. **Pilih HP virtual.** Tabel menampilkan semua versi Android dari Google (Android 7 ke atas) untuk lima ukuran layar: Pixel 8, Galaxy S24, Galaxy A55, HP layar kecil, dan Galaxy Tab S9. Versi yang tidak bisa menjalankan aplikasinya ditandai beserta alasannya. Versi yang belum ada di komputer diunduh sekali dengan tombol **Unduh** (1–2 GB, di disk beberapa kali lipat) setelah lisensi Android SDK disetujui.
+3. **Pilih yang diperiksa, lalu Mulai uji.** Selalu: pasang, buka, cari crash/ANR, screenshot, waktu buka, dan memori. Semua izin aplikasi diberikan saat dipasang, jadi dialog izin dicoba lewat **Pakai sendiri**. Pilihan: mode gelap, teks besar, layar mendatar, offline, jelajahi otomatis, dan satu tes rekaman. HP diuji satu per satu lalu dimatikan; hasilnya tersimpan dan bisa diekspor ke CSV.
+
+- **Jelajahi otomatis** mengetuk maksimal 30 tombol (3 menit). Ia tidak pernah mengetik dan melewati tombol dengan kata seperti hapus, bayar, pesan, kirim, atau keluar. Daftar kata itu tidak mungkin lengkap: pakai build yang terhubung ke staging.
+- **Pakai sendiri** menyalakan satu HP virtual dan membukanya dengan semua fitur di bawah. HP yang tidak dipakai mati sendiri setelah 15 menit.
+- **Tonton** membuka layar HP yang sedang diuji otomatis; ketukan ditolak sampai selesai.
+- **Syarat komputer:** Windows Hypervisor Platform (Windows), KVM (Linux), atau Mac; RAM bebas sekitar 3 GB per HP. Emulator dan Platform-Tools ikut diunduh ke `tools/` (tidak masuk git). Java dan Android Studio tidak diperlukan.
+
+### HP tersambung: persiapan
+
+1. **adb.** Unduh [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) dari Google (perlu menyetujui lisensi Android SDK), lalu ekstrak sampai ada `tools/platform-tools/adb.exe` di folder project. Folder `tools/` tidak masuk git. adb dari Android Studio, `ANDROID_HOME`, atau `PATH` dikenali otomatis; lokasi lain lewat `ADB_PATH`.
+2. **HP.** Setelan → Tentang ponsel → ketuk "Nomor build" 7 kali, lalu Opsi developer → **Proses debug USB**. Pasang kabel dan setujui di HP. Di Xiaomi/Redmi/POCO aktifkan juga "Debugging USB (Setelan keamanan)" dan "Instal via USB".
+3. **Wi-Fi** (Android 11 ke atas): Opsi developer → Proses debug nirkabel, lalu isi alamat dan kode penyambungan di modul.
+4. **Emulator.** Emulator yang sudah dibuat di Android Studio (Device Manager) tampil di daftar dan bisa dijalankan dari sini.
+
+Belum punya HP? `npm run demo:mobile` membuka alat ini di port 5188 dengan HP tiruan.
+
+### Yang bisa dilakukan di HP yang dibuka
+
+- **Layar HP di browser.** Klik = ketuk, seret = geser, tahan = tekan lama, roda mouse = scroll, keyboard = mengetik. Satu perangkat dipakai satu tester; halaman yang dimuat ulang menemukan perangkatnya seperti semula.
+- **Aplikasi.** Pasang APK, buka, paksa berhenti, hapus data, copot, dan buka deep link.
+- **Bukti bug.** Screenshot, video (maks. 3 menit), logcat, serta deteksi crash Java/Kotlin, crash native, dan ANR. Semuanya dalam satu ZIP bersama versi perangkat dan aplikasi serta urutan yang dilakukan. Teks yang diketik tidak ikut dicatat, hanya jumlah karakternya. Log dan screenshot berisi apa pun yang ditampilkan aplikasi, jadi periksa dulu sebelum dibagikan.
+- **Kondisi.** Mode gelap, ukuran font, rotasi, offline, bahasa per aplikasi (Android 13 ke atas), dan izin aplikasi. Saat perangkat dilepas, halaman ditutup lebih dari 5 menit, atau server dihentikan dengan normal, semuanya dikembalikan seperti semula.
+- **Performa.** Waktu cold start (5 kali, nilai tengah, batas 5 detik dari Android vitals), memori (PSS), CPU, dan persentase frame patah-patah tiap 2 detik; ekspor CSV.
+- **Rekam dan putar ulang.** Ketukan disimpan berdasarkan elemennya (id, teks, atau deskripsi), bukan posisi, jadi tetap jalan di ukuran layar lain. Posisi hanya dipakai bila elemennya tidak bisa dikenali (game, peta); langkah seperti itu ditandai di hasilnya. Tambahkan pemeriksaan "teks ini tampil/tidak tampil". Tes berhenti di langkah pertama yang gagal, atau bila aplikasinya crash, dan tiap langkah punya screenshot. Password yang diketik saat merekam tidak disimpan; nilainya diminta setiap kali tes dijalankan.
+
 ## Menjalankan
 
 Butuh Node.js 22.19+ (syarat Lighthouse).
@@ -249,9 +283,18 @@ Buka <http://localhost:5177>. Untuk pengembangan, `npm run dev` me-restart serve
 | `POLL_MAX_FPS` | `30` | Frame rate maksimum WebKit/Firefox saat perangkat dipakai atau layarnya bergerak (`POLL_FPS` lama masih dibaca) |
 | `POLL_IDLE_FPS` | `4` | Frame rate WebKit/Firefox saat layar diam |
 | `BATCH_CONCURRENCY` | `2` | Jumlah perangkat yang diproses bersamaan dalam satu batch screenshot |
-| `DATA_DIR` | `data/` di folder project | Folder hasil tersimpan semua modul (`batch/`, `sitecheck/`, `perf/`, `loadtest/`). Di Docker: `/app/data` di volume `qa-data` |
+| `DATA_DIR` | `data/` di folder project | Folder hasil tersimpan semua modul (`batch/`, `sitecheck/`, `perf/`, `loadtest/`, `mobile/`, `apptest/`, tes tersimpan di `mobile-tests/`, dan APK yang diunggah di `mobile-apks/`; APK disimpan sampai dihapus). Di Docker: `/app/data` di volume `qa-data` |
 | `HISTORY_DAYS` | `30` | Berapa hari hasil disimpan (boleh pecahan, mis. `0.5`) |
 | `HISTORY_MAX_GB` | `10` | Batas total ukuran hasil tersimpan; bila lewat, hasil paling lama dihapus lebih dulu |
+| `ADB_PATH` | (dicari otomatis) | Lokasi `adb` untuk modul Aplikasi Mobile |
+| `EMULATOR_PATH` | (dicari otomatis) | Lokasi emulator Android |
+| `ANDROID_TOOLS_DIR` | `tools/` di folder project | Tempat Platform-Tools, emulator, versi Android, dan HP virtual |
+| `MAX_EMULATORS` | `1` | HP virtual yang boleh menyala bersamaan. Tiap HP butuh sekitar 3 GB RAM |
+| `EMULATOR_BOOT_SEC` | `600` | Berapa lama menunggu HP virtual menyala |
+| `EMULATOR_SETTLE_SEC` | `120` | Berapa lama paling banyak menunggu HP virtual tenang setelah menyala, supaya ANR karena komputer sibuk tidak ikut tercatat |
+| `EMULATOR_GPU` | `host` | Mode grafis emulator. Bila gagal menyala, percobaan berikutnya memakai `swiftshader` |
+| `EMULATOR_VULKAN` | kosong | `1` menyalakan Vulkan di HP virtual, misalnya untuk game yang membutuhkannya. Default mati: di GPU laptop Intel, aplikasi Flutter membuat layarnya kosong setelah beberapa kali dibuka |
+| `MOBILE_GRACE_SEC` | `300` | Berapa detik perangkat Android tetap dipegang setelah halamannya ditutup, sebelum dilepas dan dikembalikan seperti semula |
 | `LIGHTHOUSE_CONCURRENCY` | `1` | Jumlah run Lighthouse bersamaan. Lebih dari 1 membuat skor performa kurang akurat |
 | `LIGHTHOUSE_TIMEOUT_S` | `150` | Batas waktu satu run Lighthouse |
 | `PERF_MAX_RUNS` | `100` | Batas run Lighthouse per pengukuran modul Performa (halaman × profil × run per halaman) |
@@ -290,6 +333,7 @@ npm test
 ```
 
 - `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse, penilaian security header, cookie, deteksi host staging, klasifikasi link, link yang tidak boleh direquest, cakupan crawl, penggabungan link antar halaman, batas skor Lighthouse, median 3 run, penurunan skor, statistik load test yang disimpan, APDEX dan vonis lulus/gagal, skenario load test (variabel dan fungsi, JSON path, daftar status, CSV, cookie per pengguna, penyamaran password/token, regular expression yang dihentikan setelah 500 ms, validasi langkah dengan nomornya), aturan `robots.txt` seperti Google, cek SEO per halaman di server, judul/description ganda, total axe per aturan) plus pengecek link terhadap server HTTP lokal (redirect, Basic Auth, cookie, batas 2 request per host) dan penyimpanan hasil di folder sementara (simpan tanpa rahasia, baca ulang setelah restart, folder run yang tidak selesai dibersihkan, hapus, batas hari dan ukuran, hasil yang sedang dipakai tidak dihapus), tanpa browser, ±4 detik.
+- `npm run test:mobile`: modul Aplikasi Mobile dari awal sampai akhir dengan adb dan emulator tiruan ([tests/fake-adb.mjs](tests/fake-adb.mjs), [tests/fake-emulator.mjs](tests/fake-emulator.mjs)), tanpa HP, ±4 menit: termasuk unduhan yang terputus atau rusak, versi yang cocok untuk sebuah APK, uji otomatis di dua HP, aplikasi yang crash saat dibuka, dan uji yang dihentikan. Tes ini tidak membuktikan perilaku HP asli.
 - `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±3 menit:
   - perangkat di Chromium, WebKit, dan Firefox: frame, inspect, breakpoint, audit, scroll, kondisi pengunjung;
   - **pemulihan crash** di ketiga engine, dengan mematikan proses sungguhan: proses browser dimatikan (perangkat dibuka ulang di URL yang sama, server tetap hidup), dimatikan lagi dalam 1 menit (dibuka di halaman kosong), dan proses render tab dimatikan (tab crash, perangkat dibuka ulang);
@@ -366,6 +410,8 @@ Browser QA (public/)                 Server Node (server/)
 - **Audit Situs** ([server/sitecheck.js](server/sitecheck.js)) membuka halaman lewat `openDevicePage()` (Chromium, identitas perangkat yang dipilih), mengumpulkan link dengan `collectLinksInPage` yang sama, lalu mengecek security dan link di latar belakang lewat satu pengecek link bersama, jadi tiap URL hanya diminta sekali per pengecekan. SEO dan axe berjalan di halaman yang masih terbuka (`auditForSite` di [server/audit.js](server/audit.js), maksimal 30 detik per halaman); `robots.txt` diambil sekali per origin lewat `context.request` (cookie dan password ikut); cek yang butuh server atau banyak halaman ada di [server/seo.js](server/seo.js). API: `POST /api/sitecheck` (`{mode: 'list', urls}` atau `{mode: 'crawl', start, maxPages}`, plus `deviceId`, `checks`, `auth`, `storageState`), `GET /api/sitechecks`, `GET /api/sitecheck/:id`, `GET /api/sitecheck/:id/page/:u`, `GET /api/sitecheck/:id/{pages,links,security,seo,a11y}.csv`, `DELETE /api/sitecheck/:id` (`?purge=1` untuk menghapus).
 - **Performa** ([server/perf.js](server/perf.js)) memasukkan run satu per satu ke antrean Lighthouse yang sama dengan panel Audit sebagai run latar belakang (`background: true`), jadi run tester selalu didahulukan. Laporan HTML tidak disimpan di memori seperti run Audit (`keepReport: false`) tapi ditulis ke disk. API: `POST /api/perf` (`{urls, profiles: ['mobile', 'desktop'], devices: {mobile, desktop}, repeat: 1|3, compareWith, auth, storageState, locale}`), `GET /api/perfs` (beserta batasnya), `GET /api/perf/:id`, `GET /api/perf/:id/item/:i`, `GET /api/perf/:id/report/:i` (`?download=1`), `GET /api/perf/:id/lighthouse.csv`, `GET /api/perf/:id/zip`, `DELETE /api/perf/:id` (`?purge=1` untuk menghapus). Pengukuran ditolak (`perf_load_running`) selama load test berjalan.
 - **Load test** ([server/loadtest.js](server/loadtest.js)): setiap pengguna simulasi adalah satu loop async yang mengirim request berikutnya dari daftar setelah jawaban sebelumnya selesai diterima. Waktu respons dicatat di histogram dengan jarak 2 % (persentil akurat sampai ±2 %, memori tetap berapa pun jumlah request), per detik dan per URL. Skenario ([server/scenario.js](server/scenario.js)): variabel `${...}` dan fungsi, JSON path, daftar status, CSV, cookie jar per pengguna, penyamaran rahasia, dan regular expression yang dijalankan di worker thread dengan batas 500 ms (worker dihentikan dan dibuat lagi bila lewat). Body respons hanya dibaca (dan didekompresi, maks. 8 MB) bila ada nilai yang diambil, cek teks/JSON, atau contoh request yang perlu disimpan. API: `POST /api/loadtest` (daftar URL: `{requests: [{method: 'GET'|'POST', url, body, headers}], ...}`; skenario: `{origin, steps: [{name, method, url, headers, body, once, follow, extract: [{name, from: 'json'|'regex'|'header'|'cookie', expr, pick: 'first'|'random', fallback}], assert: [{type: 'status'|'text'|'not_text'|'json'|'max_ms', value}]}], data: {name, text, mode: 'user'|'iteration'}, onError: 'next'|'continue', ...}`; keduanya juga `users, durationSec, rampSec, thinkMs, criteria: {p95Ms, errorPct, apdex}, apdexMs, consent: true, auth, storageState, locale`), `POST /api/loadtest/try` (skenario yang sama, satu pengguna satu putaran, tanpa `consent`; maks. 3 sekaligus), `GET /api/loadtests` (beserta batasnya), `GET /api/loadtest/:id`, `GET /api/loadtest/:id/sample/:n` (satu contoh request), `GET /api/loadtest/:id/timeline.csv`, `GET /api/loadtest/:id/aggregate.csv`, `GET /api/loadtest/:id/errors.csv`, `DELETE /api/loadtest/:id` (`?purge=1` untuk menghapus).
+- **Aplikasi Mobile** ([server/mobile.js](server/mobile.js)): semua lewat proses `adb` ([server/adb.js](server/adb.js)), tanpa aplikasi tambahan di HP. Layar diambil dengan `screencap` berulang dan hanya dikirim bila berubah. Satu WebSocket `/ws/mobile` = satu perangkat; halaman dari origin lain ditolak, karena browser mengizinkan situs mana pun membuka WebSocket ke localhost. Nilai dari tester selalu dikutip sebelum masuk shell HP, dan hanya perintah yang terdaftar yang bisa dipanggil. Elemen layar dibaca dengan `uiautomator dump` ([server/mobile-ui.js](server/mobile-ui.js)).
+- **Uji APK** ([server/apptest.js](server/apptest.js)): katalog XML Google dibaca langsung dan tiap unduhan dicek SHA-1-nya ([server/android-sdk.js](server/android-sdk.js)), manifest biner APK dibaca tanpa alat tambahan ([server/apk.js](server/apk.js)), dan emulator dijalankan tanpa jendela ([server/virtual.js](server/virtual.js)). Uji otomatis memakai sesi perangkat yang sama dengan layar live. API: `GET /api/mobile/lab`, `POST|DELETE /api/mobile/sdk`, `POST /api/mobile/apks?name=`, `POST /api/mobile/virtual`, `POST /api/mobile/apptest`, `GET|DELETE /api/mobile/apptest/:id` (`?purge=1` untuk menghapus), `GET /api/mobile/apptest/:id/results.csv`.
 - **Hasil tersimpan** ([server/store.js](server/store.js)): satu folder per hasil, `DATA_DIR/<modul>/<id>/`, berisi file-nya sendiri (PNG, laporan HTML), `job.json.gz` (semua yang dibutuhkan halaman hasil, CSV, dan ZIP) dan `meta.json` (baris di daftar riwayat). `meta.json` ditulis terakhir, jadi folder tanpa `meta.json` adalah run yang tidak selesai dan dihapus saat server mulai. Hanya baris riwayat yang disimpan di memori; hasil dibaca dari disk saat dibuka, dan beberapa yang terakhir dibuka di-cache. Job yang sedang berjalan tetap di memori dan baru ditulis saat selesai. Pembersihan (umur dan ukuran) jalan saat server mulai dan tiap 10 menit. `DELETE …?purge=1` di tiap modul menghapus hasil dari disk.
 - **Diff piksel** ([server/png.js](server/png.js)) memakai decoder/encoder PNG sendiri (zlib Node, tanpa library native) dan berjalan di worker thread ([server/diff-worker.js](server/diff-worker.js)), jadi stream perangkat live tidak tersendat. Piksel dianggap berbeda bila selisih RGB-nya > 48 (mengabaikan noise anti-aliasing). Area yang hanya ada di satu gambar dihitung berubah. Halaman di atas 60 juta piksel hanya dibandingkan bagian atasnya.
 - **Inspect dan audit** berjalan di dalam halaman lewat `page.evaluate`, jadi hasilnya sama di ketiga engine dan tidak terhalang CSP situs. Stylesheet lintas domain (yang tidak bisa dibaca halaman) diambil lewat `context.request` dengan cookie dan password perangkat itu. axe-core disuntik sekali per dokumen.
@@ -383,6 +429,8 @@ File utama:
 - [server/perf.js](server/perf.js): modul Performa (antrean Lighthouse latar belakang, batas skor, median, perbandingan, CSV dan ZIP)
 - [server/loadtest.js](server/loadtest.js): load test (pengguna simulasi, langkah skenario, histogram waktu respons, APDEX, vonis, aturan berhenti sendiri, CSV)
 - [server/scenario.js](server/scenario.js): bagian skenario load test (variabel dan fungsi, JSON path, CSV, cookie per pengguna, penyamaran rahasia, regular expression dengan batas waktu)
+- [server/mobile.js](server/mobile.js), [server/adb.js](server/adb.js), [server/mobile-ui.js](server/mobile-ui.js), [server/mobile-report.js](server/mobile-report.js): modul Aplikasi Mobile (sesi perangkat, perintah adb dan pembaca output-nya, elemen layar dan langkah tes, laporan bug)
+- [server/apptest.js](server/apptest.js), [server/virtual.js](server/virtual.js), [server/android-sdk.js](server/android-sdk.js), [server/apk.js](server/apk.js): Uji APK (uji otomatis, HP virtual, unduhan versi Android, pembaca APK)
 - [server/conditions.js](server/conditions.js): kondisi pengunjung, pembatasan jaringan/CPU, skrip sinkron scroll
 - [server/store.js](server/store.js): hasil tersimpan semua modul (simpan, baca, hapus, batas hari dan ukuran)
 - [server/zip.js](server/zip.js): penulis ZIP kecil tanpa dependensi
@@ -396,12 +444,21 @@ File utama:
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
 - [public/sitecheck.js](public/sitecheck.js): halaman modul Audit Situs
 - [public/perf.js](public/perf.js), [public/loadtest.js](public/loadtest.js), [public/scenario.js](public/scenario.js): halaman modul Performa, tab Lighthouse dan Load test, editor skenario load test
+- [public/mobile.js](public/mobile.js), [public/mobile-lab.js](public/mobile-lab.js), [public/mobile-tests.js](public/mobile-tests.js), [public/mobile-strings.js](public/mobile-strings.js): halaman modul Aplikasi Mobile
 - [public/dom.js](public/dom.js): helper DOM, toast dan dialog
 - [tests/](tests/): unit test dan smoke test (`npm test`)
 - [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [.env.example](.env.example): server tim
 
 ## Keterbatasan
 
+- **Aplikasi Mobile belum dicoba di HP fisik.** Yang sudah dicoba: emulator asli Android 14 dan adb tiruan. Merek HP bisa membatasi perintah tertentu; pesannya ditampilkan apa adanya.
+- **HP virtual memakai Android dari Google**, bukan software Samsung, Xiaomi, atau merek lain. Versi Android dan ukuran layarnya sama, tetapi penghemat baterai, kamera, dan keyboard bawaan merek tetap perlu HP asli. Waktu buka dan memorinya hanya untuk perbandingan antar versi aplikasi.
+- **Uji APK menemukan crash, bukan tampilan yang salah.** Layar yang berantakan harus dinilai dari screenshot-nya. Split APK (`.apks`, `.xapk`) dan `.aab` tidak didukung; minta satu APK universal.
+- **Menyalakan HP virtual lama**: beberapa menit di laptop biasa, lebih lama bila komputer sedang sibuk.
+- **Layar HP berupa screenshot beruntun**, jadi geraknya patah-patah (perkiraan 1–3 gambar per detik di HP biasa). Untuk menilai kehalusan animasi, lihat langsung di HP atau rekam video.
+- **adb hanya bisa mengetik huruf, angka, dan simbol biasa** (tanpa emoji atau huruf beraksen). Layar yang melarang screenshot (perbankan, password) tampil hitam.
+- **Rekam dan putar ulang membaca elemen Android.** Game, peta, dan sebagian aplikasi Flutter tidak menyediakannya, jadi pemeriksaan teks tidak berlaku di sana dan ketukannya memakai posisi.
+- **Modul Aplikasi Mobile tidak berlaku di Docker.** Container tidak melihat HP di USB; jalankan server langsung di komputer yang tersambung ke HP.
 - **Load test dari satu mesin.** Beban dikirim dari server QA, jadi dibatasi oleh CPU dan jaringan server itu, dan semua request datang dari satu IP: firewall atau CDN bisa membatasi atau memblokirnya (403/429), dan cache CDN bisa membuat hasilnya lebih baik daripada server origin-nya. Request berupa HTTP biasa tanpa browser: JavaScript, gambar, dan panggilan API halaman tidak dijalankan, jadi 200 pengguna load test lebih ringan daripada 200 pengunjung sungguhan. Untuk uji beban besar (ribuan pengguna, dari banyak lokasi), pakai layanan khusus.
 - **Skenario load test bukan JMeter penuh.** Yang ada: langkah berurutan, langkah sekali per pengguna, redirect, cookie per pengguna, variabel dari CSV dan dari respons, fungsi dasar, cek respons, dan laporan ala JMeter. Yang tidak ada: if/loop/controller lain, timer per langkah, upload file (multipart), WebSocket, beban dari banyak mesin, dan impor file `.jmx`. Token CSRF harus diambil sendiri dengan langkah dan nilai dari respons (lihat bantuan **Variabel dan fungsi** di editor).
 

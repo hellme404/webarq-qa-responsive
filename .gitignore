@@ -3,3 +3,5 @@ data/
 .env
 *.log
 .claude/settings.local.json
+# Android SDK Platform-Tools (adb), installed by hand: see README, Modul Aplikasi Mobile
+tools/
