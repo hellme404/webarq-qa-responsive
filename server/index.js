@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,18 @@ import { WebSocketServer } from 'ws';
 import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
-import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches, linksCsv, securityCsv, zipName } from './batch.js';
+import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
+import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadSample, loadTestRunning, tryLoadPlan, timelineCsv, aggregateCsv, errorsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
+import { CodedError } from './session.js';
+import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem } from './perf.js';
+import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, seoCsv, a11yCsv, pagesCsv, fileStem } from './sitecheck.js';
+import * as mobile from './mobile.js';
+import { streamReport } from './mobile-report.js';
+import * as sdk from './android-sdk.js';
+import * as virtual from './virtual.js';
+import * as apptest from './apptest.js';
+import { addApk, removeApk } from './apk.js';
+import { openStores, historyInfo } from './store.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -39,7 +51,7 @@ app.use((req, res, next) => {
 /* ---------------- HTTP ---------------- */
 
 app.get('/api/devices', (_req, res) => res.json({ devices: DEVICES, maxSessions: MAX_SESSIONS }));
-app.get('/api/health', (_req, res) => res.json({ ok: true, sessions: sessions.size, maxSessions: MAX_SESSIONS }));
+app.get('/api/health', (_req, res) => res.json({ ok: true, sessions: sessions.size, maxSessions: MAX_SESSIONS, history: historyInfo() }));
 
 /* Batch screenshots (see batch.js) */
 const api = (fn) => async (req, res) => {
@@ -53,23 +65,28 @@ const api = (fn) => async (req, res) => {
 };
 app.use('/api', express.json({ limit: '4mb' }));
 app.post('/api/batch', api((req) => createBatch(req.body)));
-app.get('/api/batches', api(() => ({ batches: listBatches() })));
+app.get('/api/batches', api(() => ({ batches: listBatches(), history: historyInfo() })));
 // The full Lighthouse report. Its scripts run sandboxed (opaque origin), away from this app's
 // storage, where the testers' saved logins are.
+const sandboxReport = (res) => {
+  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
+  res.set('X-Content-Type-Options', 'nosniff');
+};
 app.get('/api/lighthouse/:id', (req, res) => {
   const r = getReport(req.params.id);
   if (!r) return res.status(404).type('text/plain').send('This Lighthouse report has expired. Run Lighthouse again.');
-  res.set('Content-Security-Policy', 'sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals');
-  res.set('X-Content-Type-Options', 'nosniff');
+  sandboxReport(res);
   if (req.query.download) res.attachment(r.name);
   res.type('html').send(r.html);
 });
-app.get('/api/batch/:id', api((req) => summary(getBatch(req.params.id))));
-app.delete('/api/batch/:id', api((req) => (req.query.purge ? (removeBatch(req.params.id), { ok: true }) : cancelBatch(req.params.id))));
+app.get('/api/batch/:id', api(async (req) => summary(await getBatch(req.params.id))));
+// Without ?purge: stop a running batch. With ?purge=1: delete it for good.
+const purge = (remove) => async (id) => (await remove(id), { ok: true });
+app.delete('/api/batch/:id', api((req) => (req.query.purge ? purge(removeBatch)(req.params.id) : cancelBatch(req.params.id))));
 app.get(
   '/api/batch/:id/shot/:i',
-  api((req, res) => {
-    const b = getBatch(req.params.id);
+  api(async (req, res) => {
+    const b = await getBatch(req.params.id);
     const thumb = req.query.thumb === '1';
     const variant = ['b', 'diff'].includes(req.query.v) ? req.query.v : '';
     const file = shotPath(b, req.params.i, thumb, variant);
@@ -78,17 +95,158 @@ app.get(
     return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
   }),
 );
-app.get('/api/batch/:id/zip', api((req, res) => streamZip(getBatch(req.params.id), res)));
-for (const [name, make] of [['links', linksCsv], ['security', securityCsv]]) {
+app.get('/api/batch/:id/zip', api(async (req, res) => streamZip(await getBatch(req.params.id), res)));
+
+/* Site Audit module (see sitecheck.js) */
+app.post('/api/sitecheck', api((req) => createSiteCheck(req.body)));
+app.get('/api/sitechecks', api(() => ({ checks: listSiteChecks(), history: historyInfo() })));
+app.get('/api/sitecheck/:id', api(async (req) => siteSummary(await getSiteCheck(req.params.id))));
+app.delete('/api/sitecheck/:id', api((req) => (req.query.purge ? purge(removeSiteCheck)(req.params.id) : cancelSiteCheck(req.params.id))));
+app.get('/api/sitecheck/:id/page/:u', api(async (req) => pageDetail(await getSiteCheck(req.params.id), req.params.u)));
+for (const [name, make] of [['links', linksCsv], ['security', securityCsv], ['seo', seoCsv], ['a11y', a11yCsv], ['pages', pagesCsv]]) {
   app.get(
-    `/api/batch/:id/${name}.csv`,
-    api((req, res) => {
-      const b = getBatch(req.params.id);
-      res.attachment(`${zipName(b).replace('_screenshots_', `_${name}_`)}.csv`);
-      res.type('text/csv; charset=utf-8').send(`\uFEFF${make(b)}`);
+    `/api/sitecheck/:id/${name}.csv`,
+    api(async (req, res) => {
+      const j = await getSiteCheck(req.params.id);
+      res.attachment(`${fileStem(j, name)}.csv`);
+      res.type('text/csv; charset=utf-8').send(`\uFEFF${make(j)}`);
     }),
   );
 }
+/* Performa module (see perf.js) */
+app.post(
+  '/api/perf',
+  api((req) => {
+    // A load test running at the same time would skew the Lighthouse scores (and the other way round).
+    if (loadTestRunning()) throw Object.assign(new CodedError('perf_load_running', {}, 'A load test is running: Lighthouse scores would be skewed. Wait for it to finish.'), { status: 409 });
+    return createPerfCheck(req.body);
+  }),
+);
+app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), history: historyInfo() })));
+app.get('/api/perf/:id', api(async (req) => perfSummary(await getPerfCheck(req.params.id))));
+app.delete('/api/perf/:id', api((req) => (req.query.purge ? purge(removePerfCheck)(req.params.id) : cancelPerfCheck(req.params.id))));
+app.get('/api/perf/:id/item/:i', api(async (req) => itemDetail(await getPerfCheck(req.params.id), req.params.i)));
+app.get(
+  '/api/perf/:id/report/:i',
+  api(async (req, res) => {
+    const j = await getPerfCheck(req.params.id);
+    const file = reportPath(j, req.params.i);
+    sandboxReport(res);
+    if (req.query.download) res.attachment(reportFileName(j, req.params.i));
+    res.type('html');
+    return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
+  }),
+);
+app.get(
+  '/api/perf/:id/lighthouse.csv',
+  api(async (req, res) => {
+    const j = await getPerfCheck(req.params.id);
+    res.attachment(`${perfStem(j)}.csv`);
+    res.type('text/csv; charset=utf-8').send(`﻿${lighthouseCsv(j)}`);
+  }),
+);
+app.get('/api/perf/:id/zip', api(async (req, res) => streamPerfZip(await getPerfCheck(req.params.id), res)));
+/* Performa module, Load test (see loadtest.js) */
+app.post('/api/loadtest', api((req) => createLoadTest(req.body, { busy: perfRunning })));
+app.post('/api/loadtest/try', api((req) => tryLoadPlan(req.body)));
+app.get('/api/loadtests', api(() => ({ tests: listLoadTests(), limits: LOAD_LIMITS, history: historyInfo() })));
+app.get('/api/loadtest/:id', api(async (req) => loadSummary(await getLoadTest(req.params.id))));
+app.get('/api/loadtest/:id/sample/:n', api(async (req) => loadSample(await getLoadTest(req.params.id), req.params.n)));
+app.delete('/api/loadtest/:id', api((req) => (req.query.purge ? purge(removeLoadTest)(req.params.id) : cancelLoadTest(req.params.id))));
+for (const [name, make] of [
+  ['timeline', timelineCsv],
+  ['aggregate', aggregateCsv],
+  ['errors', errorsCsv],
+]) {
+  app.get(
+    `/api/loadtest/:id/${name}.csv`,
+    api(async (req, res) => {
+      const j = await getLoadTest(req.params.id);
+      res.attachment(`${loadFileStem(j)}_${name}.csv`);
+      res.type('text/csv; charset=utf-8').send(`﻿${make(j)}`);
+    }),
+  );
+}
+/* Mobile App module (see mobile.js). The device itself is driven over /ws/mobile below. */
+const sendFile = (res, file) => {
+  res.set('Cache-Control', 'private, no-store');
+  return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
+};
+app.get('/api/mobile', api(() => mobile.listDevices()));
+app.post('/api/mobile/connect', api((req) => mobile.connectDevice(req.body)));
+app.post('/api/mobile/pair', api((req) => mobile.pairDevice(req.body)));
+app.post('/api/mobile/emulator', api((req) => mobile.startEmulator(req.body)));
+app.get('/api/mobile/tests', api(async () => ({ tests: await mobile.listTests() })));
+app.post('/api/mobile/tests', api((req) => mobile.saveTest(req.body)));
+app.get('/api/mobile/tests/:id', api((req) => mobile.getTest(req.params.id)));
+app.delete('/api/mobile/tests/:id', api((req) => purge(mobile.removeTest)(req.params.id)));
+app.get('/api/mobile/runs', api(() => ({ runs: mobile.listRuns(), history: historyInfo() })));
+app.get('/api/mobile/runs/:id', api((req) => mobile.getRun(req.params.id)));
+app.get('/api/mobile/runs/:id/shot/:i', api(async (req, res) => sendFile(res, await mobile.runShot(req.params.id, req.params.i))));
+app.delete('/api/mobile/runs/:id', api((req) => purge(mobile.removeRun)(req.params.id)));
+// Test an APK on virtual phones (see apptest.js, virtual.js and android-sdk.js).
+app.get('/api/mobile/lab', api(() => apptest.labState()));
+app.post('/api/mobile/sdk', api((req) => sdk.installPackages(req.body)));
+app.delete('/api/mobile/sdk', api((req) => sdk.cancelInstall({ id: req.query.id })));
+app.get('/api/mobile/sdk/licence/:id', api((req) => sdk.licenceText(req.params.id)));
+app.delete(
+  '/api/mobile/sdk/android/:api',
+  api(async (req) => {
+    await virtual.dropPhones(req.params.api);
+    return sdk.removeImage(req.params.api);
+  }),
+);
+app.post(
+  '/api/mobile/virtual',
+  api(async (req) => {
+    if (apptest.appTestRunning()) throw Object.assign(new CodedError('mb_apptest_busy', {}, 'A test is running already: wait for it or stop it.'), { status: 409 });
+    const { model, api: version, apk, fast, again } = req.body || {};
+    const app = apk ? await apptest.appFor(apk, version) : null;
+    // How the screen is drawn is fixed when a phone starts: for the other way, or when it was lost, it has to start again.
+    const on = virtual.virtualPhones().find((p) => p.model === model && p.api === String(version) && p.state !== 'stopping');
+    const other = !virtual.FIXED_GPU && typeof fast === 'boolean' && on?.fast !== fast;
+    if (on && (again === true || on.broken || other)) await mobile.stopVirtual(on.name);
+    const p = await virtual.startPhone({ model, api: version, app, fast });
+    return { name: p.name, serial: p.serial };
+  }),
+);
+app.delete('/api/mobile/virtual/:name', api((req) => mobile.stopVirtual(req.params.name)));
+app.post(
+  '/api/mobile/apks',
+  api((req) => {
+    if (!sameOrigin(req)) throw Object.assign(new Error('Another website may not upload here.'), { status: 403 });
+    return addApk(req, req.query.name);
+  }),
+);
+app.delete('/api/mobile/apks/:id', api((req) => purge(removeApk)(req.params.id)));
+app.post('/api/mobile/apptest', api((req) => apptest.startAppTest(req.body, { openAuto: mobile.openAuto, getTest: mobile.getTest })));
+app.get('/api/mobile/apptests', api(() => ({ tests: apptest.listAppTests(), history: historyInfo() })));
+app.get('/api/mobile/apptest/:id', api((req) => apptest.getAppTest(req.params.id)));
+app.delete('/api/mobile/apptest/:id', api((req) => (req.query.purge ? purge(apptest.removeAppTest)(req.params.id) : apptest.cancelAppTest(req.params.id))));
+app.get('/api/mobile/apptest/:id/shot/:name', api(async (req, res) => sendFile(res, await apptest.appTestShot(req.params.id, req.params.name))));
+app.get(
+  '/api/mobile/apptest/:id/results.csv',
+  api(async (req, res) => {
+    const { name, csv } = await apptest.appTestCsv(req.params.id);
+    res.attachment(`app-test_${name}.csv`);
+    res.type('text/csv; charset=utf-8').send(`\uFEFF${csv}`);
+  }),
+);
+// The APK is the body itself (it can be hundreds of MB), streamed to disk.
+app.post('/api/mobile/session/:id/apk', api((req) => mobile.getSession(req.params.id).install(req, req.query.name)));
+app.get('/api/mobile/session/:id/:kind/:n', (req, res, next) => {
+  if (!['shot', 'video'].includes(req.params.kind)) return next();
+  return api((_req, r) => sendFile(r, mobile.sessionFile(mobile.getSession(req.params.id), req.params.kind, req.params.n)))(req, res);
+});
+app.post('/api/mobile/session/:id/report', api((req, res) => streamReport(mobile.getSession(req.params.id), res, req.body)));
+app.get(
+  '/api/mobile/session/:id/performance.csv',
+  api((req, res) => {
+    const s = mobile.getSession(req.params.id);
+    res.attachment(`app-performance_${s.perf.pkg || 'android'}.csv`);
+    res.type('text/csv; charset=utf-8').send(`\uFEFF${s.perfCsv()}`);
+  }),
+);
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
 app.use(express.static(path.join(root, '..', 'public')));
 // Brand font served locally so the tool also works on an offline office network.
@@ -97,7 +255,11 @@ app.use('/fonts/plus-jakarta-sans', express.static(path.join(root, '..', 'node_m
 /* ---------------- WebSocket: one socket = one live device ---------------- */
 
 server.on('upgrade', (req, socket, head) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
+  const { pathname, searchParams } = new URL(req.url, 'http://localhost');
+  if (pathname === '/ws/mobile' && authorized(req.headers.authorization) && sameOrigin(req)) {
+    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || '', /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '')));
+    return;
+  }
   if (pathname !== '/ws' || !authorized(req.headers.authorization)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
@@ -105,6 +267,51 @@ server.on('upgrade', (req, socket, head) => {
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws));
 });
+
+/** A browser lets any website open a WebSocket to this computer; only this tool's own page may drive a phone. */
+function sameOrigin(req) {
+  if (!req.headers.origin) return true; // not a browser
+  try {
+    return new URL(req.headers.origin).host === (req.headers['x-forwarded-host'] || req.headers.host);
+  } catch {
+    return false;
+  }
+}
+
+/** One socket = one phone or emulator in use (see mobile.js). Commands: { id, cmd, args } → { t: 'reply', id, … }. */
+async function mobileSocket(ws, serial, local) {
+  const json = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
+  const problem = (err) => ({ error: String(err?.message || err).split('\n')[0], code: err?.code, params: err?.params });
+  const client = {
+    json,
+    local, // a page on this computer: size of the pictures does not matter
+    frame: (buf) => new Promise((resolve) => (ws.readyState === ws.OPEN ? ws.send(buf, { binary: true }, () => resolve()) : resolve())),
+  };
+  let session = null;
+  ws.on('close', () => session?.detach(client));
+  ws.on('error', () => {});
+  ws.on('message', async (data, isBinary) => {
+    if (isBinary || !session) return;
+    let msg;
+    try {
+      msg = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    try {
+      json({ t: 'reply', id: msg?.id, result: await mobile.runCommand(session, msg?.cmd, msg?.args) });
+    } catch (err) {
+      json({ t: 'reply', id: msg?.id, ...problem(err) });
+    }
+  });
+  try {
+    session = await mobile.openSession(serial, client);
+    if (ws.readyState !== ws.OPEN) session.detach(client); // the page was closed while the device was opening
+  } catch (err) {
+    json({ t: 'closed', ...problem(err) });
+    ws.close();
+  }
+}
 
 wss.on('connection', (ws) => {
   if (sessions.size >= MAX_SESSIONS) {
@@ -148,12 +355,29 @@ wss.on('connection', (ws) => {
   });
 });
 
+// Started twice: stop here. Reading the saved results removes the folders of unfinished runs, and for a
+// second server those are the ones the first is working on.
+await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', (err) => {
+    if (err.code !== 'EADDRINUSE') console.error(err.message);
+    else console.error(`Port ${PORT} is in use: the dashboard is probably running already. Open http://localhost:${PORT}, or stop that one first (or set another PORT).`);
+    process.exit(1);
+  });
+  probe.listen(PORT, HOST, () => probe.close(resolve));
+});
+
+// Saved results (server/store.js): read before the first request can ask for one.
+const history = await openStores();
+console.log(`Saved results: ${history.root} (kept ${Math.round((history.keepMs / 86_400_000) * 100) / 100} days, at most ${Math.round((history.maxBytes / 1024 ** 3) * 10) / 10} GB)`);
+
 server.listen(PORT, HOST, () => {
   console.log(`WEBARQ QA Responsive Live → http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
   if (HOST === '0.0.0.0' && !QA_AUTH) console.warn('Warning: exposed on the network without QA_AUTH.');
 });
 
 async function shutdown() {
+  await mobile.closeMobile(); // phones are left as they were found
   for (const s of sessions) await s.dispose();
   await closeAllBrowsers();
   process.exit(0);

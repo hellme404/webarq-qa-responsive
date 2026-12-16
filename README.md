@@ -16,9 +16,32 @@ Tampilan mengikuti identitas brand [WEBARQ](https://webarq.com/):
 
 Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI didefinisikan di `:root` untuk mode gelap dan ditimpa di `:root[data-theme='light']` untuk mode terang.
 
-## Fitur
+## Modul
 
-- **Multi-perangkat sekaligus.** Desktop, tablet dan mobile tampil berdampingan dan live.
+Aplikasi terdiri dari beberapa modul. Bilah paling atas berisi tab modul, dan di kanannya **Login**, bahasa (EN/ID), dan mode gelap/terang yang berlaku untuk semua modul. Tiap modul punya alamat sendiri, jadi bisa dibookmark atau dibagikan:
+
+| Modul | Alamat | Isi |
+|---|---|---|
+| **Responsive Live** | `#/live` (default) | Perangkat live, screenshot batch, perbandingan visual, audit per perangkat. Lihat [Fitur Responsive Live](#fitur-responsive-live) |
+| **Audit Situs** (*Site Audit*) | `#/sitecheck` | Security header, broken link, SEO & konten, dan aksesibilitas satu halaman, daftar URL, sitemap, atau seluruh situs (crawl), tanpa membuka perangkat live. Lihat [Modul Audit Situs](#modul-audit-situs) |
+| **Performa** | `#/perf` | Dua tab. **Lighthouse**: satu halaman, daftar halaman, atau sitemap, sebagai mobile dan/atau desktop, dengan batas skor dan perbandingan sebelum/sesudah deploy. **Load test**: banyak pengguna sekaligus ke satu situs, dengan form ala JMeter (pengguna, ramp-up, putaran, HTTP request; bisa dengan login, variabel, cek respons, dan data CSV) dan laporan lulus/gagal. Lihat [Modul Performa](#modul-performa) dan [Load test](#load-test) |
+| **Aplikasi Mobile** (*Mobile App*) | `#/mobile` | Uji APK di HP virtual tanpa HP fisik (pilih versi Android dan ukuran layar, cek otomatis), atau uji di HP asli lewat adb: layar live, bukti bug, kondisi perangkat, performa, rekam dan putar ulang. Lihat [Modul Aplikasi Mobile](#modul-aplikasi-mobile) |
+
+Pindah modul tidak menutup perangkat live: perangkat tetap berjalan di latar belakang, dan pengecekan yang sedang berjalan tetap jalan di server (progresnya tampil sebagai badge di tab modul).
+
+### Riwayat hasil
+
+Hasil batch screenshot, Audit Situs, Lighthouse modul Performa, dan load test **disimpan di disk server** begitu selesai, jadi tetap ada walau server restart (atau container di-rebuild) dan perbandingan sebelum/sesudah deploy bisa berjarak beberapa hari.
+
+- **Lama simpan:** 30 hari (`HISTORY_DAYS`). Total ukurannya dibatasi 10 GB (`HISTORY_MAX_GB`); bila penuh, hasil paling lama dihapus lebih dulu. Hasil yang sedang dipakai sebagai pembanding oleh batch yang berjalan tidak pernah dihapus.
+- **Daftar hasil sebelumnya** ada di tiap modul (**Batch sebelumnya** di dialog Batch, **Pengecekan / Pengukuran / Load test sebelumnya** di modul lain), terbaru di atas, dengan tanggal. Klik untuk membuka lagi beserta ekspor CSV dan ZIP-nya. Di bawah daftar tertulis lama simpan dan ruang disk yang terpakai.
+- **Hapus:** tombol tempat sampah di tiap baris menghapus hasil itu dari server untuk semua tester, beserta file-nya (dengan konfirmasi).
+- **Pembanding ikut tersimpan:** batch "sesudah" menyalin gambar "sebelum"-nya ke foldernya sendiri (hard link, tanpa tambahan ruang di kebanyakan disk), dan pengukuran Lighthouse menyimpan skor pembandingnya. Hasil pembanding boleh dihapus tanpa merusak perbandingan yang sudah jadi.
+- **Tidak disimpan:** password staging, cookie login bersama, nilai header rahasia load test (`Authorization`, token, API key), dan file CSV data uji load test. Semua itu hanya dipakai selama pengecekan berjalan. Password, token, dan cookie sesi di body, header, dan contoh request/respons load test disimpan sebagai `•••`.
+
+## Fitur Responsive Live
+
+- **Multi-perangkat sekaligus.** Desktop, tablet dan mobile tampil berdampingan dan live. Saat modul lain dibuka, perangkatnya tetap terbuka tetapi berhenti mengirim gambar dan animasinya ditahan, supaya tidak memakan CPU.
 - **Preset perangkat akurat.** iPhone 15–17, iPhone SE, iPad Pro/Mini, Galaxy S24/A55/Fold/Flip/Tab, Pixel dan resolusi desktop umum. Setiap preset membawa user agent, ukuran viewport, device pixel ratio dan dukungan touch masing-masing.
 - **Ukuran custom.** Untuk cek breakpoint (mis. 360 / 768 / 1024 / 1280).
 - **Pilihan engine per perangkat.** Chromium (Chrome/Edge), WebKit (mendekati Safari) atau Firefox.
@@ -51,17 +74,13 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
   - URL diketik satu per baris, atau dibaca dari `sitemap.xml` (termasuk sitemap index, `robots.txt` dan `.xml.gz`). Maksimal 200 URL dan 600 screenshot per batch.
   - Pilih perangkat (default: perangkat yang sedang terbuka), engine dan landscape per perangkat. Opsi: halaman penuh, scroll dulu untuk memuat gambar lazy, dan waktu tunggu tambahan.
   - Hasil tampil sebagai matriks (satu baris per URL, satu kolom per perangkat) dengan tanda HTTP 4xx/5xx, jumlah console error dan request gagal.
-  - **Unduh ZIP** berisi PNG per folder perangkat, `index.html` (galeri) dan `summary.csv`. Hasil disimpan di server selama 1 jam, dan batch tetap berjalan walau jendelanya ditutup.
+  - **Unduh ZIP** berisi PNG per folder perangkat, `index.html` (galeri) dan `summary.csv`. Batch tetap berjalan walau jendelanya ditutup, dan hasilnya disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)): buka lagi lewat **Batch sebelumnya** di bawah form Batch.
   - Identitas perangkat sama persis dengan pane live (user agent, Client Hints, DPR), dan memakai login staging serta login bersama yang aktif.
   - **Perbandingan visual** (pilihan **Bandingkan**):
     - **Dengan situs lain (A vs B)**: path yang sama juga diambil di situs B (mis. staging vs production) dan dibandingkan per piksel. Semua halaman A diambil dulu, baru halaman B, jadi password staging tidak bolak-balik ganti.
-    - **Dengan batch sebelumnya (sebelum / sesudah)**: jalankan batch sebelum deploy, lalu batch baru dengan pilihan ini. URL dan perangkat yang sama dicocokkan.
+    - **Dengan batch sebelumnya (sebelum / sesudah)**: jalankan batch sebelum deploy, lalu batch baru dengan pilihan ini, juga beberapa hari kemudian. Daftar pilihannya menampilkan situs dan tanggal tiap batch. URL dan perangkat yang sama dicocokkan.
     - Tiap sel matriks mendapat badge **Δ %** (hijau = tidak berubah, kuning < 2 %, merah ≥ 2 %; ↕ = tinggi halaman berbeda). Klik thumbnail untuk viewer: berdampingan (scroll bersama), slider, gambar perbedaan (merah = piksel berbeda), dan tombol lompat ke area yang berubah.
     - Animasi CSS dan kursor teks dimatikan saat capture supaya carousel atau kursor berkedip tidak terhitung sebagai perubahan. ZIP berisi juga folder `B_<situs>` / `before_<jam>` dan `diff/`, dan `summary.csv` mendapat kolom `diff_percent`.
-  - **Cek security header** dan **Cek link** (opsi di bawah pilihan screenshot): sekali per halaman, di perangkat pertama, berjalan di latar belakang sambil screenshot diambil.
-    - Tiap baris URL mendapat chip (mis. "Security: 1 masalah · 4 cek", "Link: 3 rusak · 1 cek"); klik untuk detailnya. Ringkasan di atas matriks menghitung semua link batch, termasuk berapa yang mengarah ke alamat staging.
-    - **Link bermasalah** menampilkan tiap link sekali beserta halaman tempat link itu ditemukan (link menu yang rusak di 40 halaman tampil satu kali), dengan filter per halaman.
-    - Satu URL hanya diminta sekali per batch. ZIP berisi `links.csv` (semua link, yang bermasalah di atas) dan `security.csv` (satu baris per halaman × cek); keduanya juga bisa diunduh langsung dari ringkasan.
 - **Bar perangkat** (toggle **Bar perangkat** di header, default aktif): status bar, notch / Dynamic Island / lubang kamera, dan bar browser (Safari bawah di iPhone, Safari atas di iPad, Chrome atas + gesture bar di Android) digambar di sekitar layar.
   - Bar berada di luar area halaman, sama seperti di perangkat asli: viewport preset adalah area yang benar-benar didapat halaman. Status bar mengambil warna bagian atas halaman, seperti Safari dan Chrome.
   - Preset yang viewport-nya sama dengan layar penuh (iPad, Galaxy S24/A55, iPhone SE, Moto G4) diberi strip arsir merah di bawah: bagian itu tertutup bar browser di perangkat asli sampai bar tersembunyi saat scroll. Di situ biasanya elemen `100vh` dan tombol fixed di bawah terpotong.
@@ -78,7 +97,7 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
     - **Masalah**: tidak HTTPS; sertifikat TLS kedaluwarsa, untuk domain lain, self-signed, atau rantainya tidak lengkap; `http://` tidak dialihkan ke `https://`; cookie sesi tanpa `Secure` di HTTPS; `SameSite=None` tanpa `Secure`;
     - **Cek**: sertifikat habis dalam 21 hari; redirect http→https sementara (302/307, sebaiknya 301/308); HSTS tidak ada atau di bawah 180 hari; Content-Security-Policy tidak ada, hanya Report-Only, atau mengizinkan `'unsafe-inline'` / `'unsafe-eval'`; tanpa proteksi clickjacking (`X-Frame-Options` / `frame-ancestors`); tanpa `X-Content-Type-Options: nosniff`; cookie sesi tanpa `HttpOnly`; versi server terlihat (`Server: Apache/2.4.41`, `X-Powered-By: PHP/7.4`);
     - **Info**: Referrer-Policy, Permissions-Policy, CORS `*`.
-  - **Cek link** (tombol tersendiri): semua link dan resource (gambar, script, CSS, favicon, iframe, video) di halaman seperti yang tampil di perangkat itu, termasuk yang ditambahkan JavaScript, dicek dari server:
+  - **Cek link** (tombol tersendiri): semua link dan resource (gambar, script, CSS, favicon, iframe, video) di halaman seperti yang tampil di perangkat itu, termasuk yang ditambahkan JavaScript, dicek dari server. Tombol **Cek seluruh situs** di sebelahnya membuka modul Audit Situs dengan crawl situs itu:
     - **Masalah**: 404/410, 5xx, domain tidak ditemukan, koneksi ditolak, dan **link ke alamat staging atau lokal** di host lain (sub-domain `dev`, `staging`, `stg`, `uat`, `qa`, `test`, `demo`, `preview`…, `localhost`, `.local`, `.test`, IP privat, plus `STAGING_HOSTS`). Link yang di-redirect ke alamat staging juga tertangkap;
     - **Cek**: redirect berantai (2 lompatan atau lebih), 401/403 (perlu login, atau situs memblokir bot), 429, timeout, dan `#anchor` di halaman itu yang tidak punya elemen tujuan;
     - redirect tunggal dihitung tapi disembunyikan (tampilkan lewat **Tampilkan juga link yang normal**);
@@ -87,7 +106,8 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
     - jalan di Chromium tersendiri yang meniru layar dan user agent perangkat itu, dengan throttling standar Lighthouse (mobile untuk HP/tablet, desktop untuk desktop). Skornya sebanding dengan PageSpeed Insights, bukan dengan engine atau setelan jaringan perangkat itu;
     - halaman di balik login tetap bisa diukur: password Basic Auth situs itu (hanya untuk origin-nya, tidak dikirim ke pihak ketiga) dan cookie perangkat itu ikut dipakai;
     - hasilnya: 4 skor, Core Web Vitals (FCP, LCP, TBT, CLS, Speed Index), "Perbaiki dulu" diurutkan dari penghematan terbesar, dan daftar yang perlu diperbaiki per kategori. **Buka laporan lengkap** atau **Unduh laporan** untuk laporan HTML Lighthouse (dalam bahasa tool, disimpan 1 jam);
-    - satu run berjalan pada satu waktu supaya pengukuran performa tidak saling mengganggu. Run lain menunggu giliran, dengan posisi antrean ditampilkan. **Jalankan Lighthouse di semua perangkat** ada di tampilan semua perangkat.
+    - satu run berjalan pada satu waktu supaya pengukuran performa tidak saling mengganggu. Run lain menunggu giliran, dengan posisi antrean ditampilkan; run dari panel Audit didahulukan dari antrean modul Performa. **Jalankan Lighthouse di semua perangkat** ada di tampilan semua perangkat;
+    - **Ukur di modul Performa** membuka modul Performa dengan URL halaman itu, untuk mengukur sebagai mobile dan desktop sekaligus dengan batas skor.
 - **Laporan bug sekali klik.** Ikon kumbang di header perangkat membuka editor laporan:
   - screenshot area terlihat atau halaman penuh, dengan anotasi panah, kotak, pena dan teks (5 warna, undo);
   - judul dan catatan (template langkah / seharusnya / yang terjadi);
@@ -101,6 +121,148 @@ Warna brand berupa token `--wq-*` di bagian atas `public/styles.css`. Token UI d
 - **Bahasa: Inggris (default) dan Indonesia.** Pindah lewat tombol EN / ID di kanan atas. Pilihan tersimpan di browser. Semua teks UI ada di [public/i18n.js](public/i18n.js). Pesan error dari server membawa `code` supaya ikut diterjemahkan.
 - **Layout tersimpan.** Set perangkat, URL terakhir dan zoom tersimpan di browser.
 - **Situs staging dan localhost.** Sertifikat HTTPS self-signed diterima.
+
+## Modul Audit Situs
+
+(Di UI berbahasa Inggris: *Site Audit*; sebelumnya bernama *Security & Link*.) Security header, broken link, SEO & konten, dan aksesibilitas tanpa perlu membuka perangkat live. Penilaiannya sama dengan yang ada di panel Audit (lihat di atas), tapi untuk banyak halaman sekaligus, ditambah cek yang hanya bisa dilakukan untuk seluruh situs (judul ganda, `robots.txt`).
+
+- **Masukan:**
+  - **Satu URL**, atau **Daftar URL** (satu per baris, maksimal 500);
+  - **Sitemap**: dibaca seperti di Batch (termasuk sitemap index, `robots.txt`, dan `.xml.gz`), lalu masuk ke daftar URL untuk diperiksa dulu;
+  - **Crawl situs**: mulai dari satu halaman, mengikuti link di situs yang sama (host yang sama, dengan atau tanpa `www.`), maksimal 25 / 50 / 100 / 250 / 500 halaman. File (PDF, gambar, ZIP, dan sejenisnya) dicek sebagai link tapi tidak dibuka sebagai halaman. Bila batasnya tercapai, jumlah halaman yang terlewat ditampilkan.
+- **Pengecekan** (centang di form, bisa dipilih sendiri-sendiri): **Security header**, **Broken link**, **SEO & konten**, dan **Aksesibilitas (axe)**. Dua yang terakhir membuat tiap halaman sedikit lebih lama dibuka. Lewat API, SEO dan aksesibilitas hanya jalan bila diminta (`checks: {seo: true, a11y: true}`).
+- **Dibuka sebagai desktop** (Chromium, MacBook Air 1440×900): security header sama untuk semua pengunjung, jadi tidak perlu memilih perangkat. Link yang ditambahkan JavaScript ikut terkumpul. Password staging dari menu **Login** dan login yang dibagikan dari perangkat ikut dipakai.
+- **Aman untuk situs klien:**
+  - link logout, hapus (`delete`, `remove`, `hapus`), unsubscribe, dan tambah ke keranjang tidak pernah direquest atau di-crawl, supaya login tester tidak terputus dan data situs tidak berubah. Di hasil, link ini tampil sebagai Info "tidak direquest";
+  - batas request link sama dengan cek link biasa (6 bersamaan, 2 per situs), dan 2 halaman dibuka bersamaan.
+- **Hasil:**
+  - kartu ringkasan: halaman dicek, link rusak, link perlu dicek, link ke staging/lokal, #anchor tanpa target, halaman dengan masalah security, halaman dengan masalah SEO, judul/description yang dipakai lebih dari satu halaman, halaman yang tersembunyi dari mesin pencari, halaman dengan masalah aksesibilitas serius;
+  - **Link bermasalah**: tiap link sekali beserta halaman tempat link itu muncul, dengan saringan teks, level, dan halaman;
+  - **Security header** per cek untuk seluruh situs (mis. "Content-Security-Policy · tidak ada · 40 dari 40 halaman"), karena header biasanya sama di semua halaman. Tombol **Halaman** menampilkan halaman mana saja yang bermasalah;
+  - **SEO & konten**:
+    - `robots.txt` tiap situs: diblokir seluruhnya (`Disallow: /`), tidak ada, atau error 5xx (Google lalu tidak meng-crawl apa pun), beserta sitemap yang dicantumkan dan isi filenya;
+    - **judul dan meta description yang sama** di lebih dari satu halaman (huruf besar/kecil dan spasi tidak dihitung), dengan daftar halamannya. Halaman yang canonical-nya menunjuk ke halaman lain tidak dihitung, karena halaman itu menyatakan dirinya salinan;
+    - cek per halaman untuk seluruh situs, seperti di tab Security header: title, meta description, H1, `lang`, canonical, noindex (meta `robots` **dan** header `X-Robots-Tag`), diblokir `robots.txt`, canonical ke halaman lain, **alamat staging/lokal di canonical, hreflang, `og:url`, atau `og:image`**, Open Graph, Twitter card, hreflang, alt gambar, link tanpa teks, JSON-LD, favicon, mixed content, meta viewport. Cek responsif (scroll ke samping, teks kecil) tetap di panel Audit per perangkat;
+    - noindex dan blokir `robots.txt` memang benar di situs staging; catatan di tab mengingatkan untuk memastikan keduanya hilang di situs live. Canonical yang menunjuk ke path yang sama di domain live (`staging.contoh.com/a` → `www.contoh.com/a`) dianggap normal;
+  - **Aksesibilitas**: aturan axe-core (WCAG 2.2 A/AA + best practice) untuk seluruh situs, urut dari dampak terberat lalu jumlah halaman, dengan jumlah elemen, contoh elemen dari satu halaman, dan tombol **Halaman**;
+  - **Halaman**: status HTTP, chip security, link, SEO (plus tanda *tersembunyi* untuk noindex/robots.txt), dan aksesibilitas, kedalaman crawl. Klik satu baris untuk detail lengkap (semua cek security, semua link, #anchor, semua cek SEO, semua pelanggaran axe);
+  - halaman yang rusak (4xx/5xx) tidak dicek lagi karena sudah tercatat sebagai link rusak, dan redirect ke halaman yang sudah ada (`/promo` → `/produk`) dicek sekali saja.
+- **Ekspor CSV** di tiap tab: `links.csv` di tab Link bermasalah, `security.csv` di tab Security header, `seo.csv` di tab SEO & konten (satu baris per halaman: title, description, berapa halaman lain yang memakai judul/description yang sama, H1, canonical, robots, robots.txt, hreflang, daftar masalah), `a11y.csv` di tab Aksesibilitas (satu baris per halaman dan aturan), `pages.csv` di tab Halaman. CSV berisi semua baris, bukan hanya yang lolos saringan.
+- **Riwayat**: hasil disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)) dan tampil di **Pengecekan sebelumnya**. Pengecekan tetap berjalan walau modul atau tab ditutup, dan hasil terakhir dibuka lagi otomatis.
+
+## Modul Performa
+
+Dua tab di kanan judul: **Lighthouse** dan **Load test** (lihat [di bawah](#load-test)).
+
+Tab **Lighthouse**: Lighthouse untuk banyak halaman sekaligus, dengan batas skor tetap dan perbandingan sebelum/sesudah deploy. Cara ukurnya sama dengan Lighthouse di panel Audit (lihat di atas), tapi dengan layar standar Lighthouse.
+
+- **Masukan**: satu URL, daftar URL, atau sitemap (dibaca ke daftar URL dulu).
+- **Ukur sebagai**: **Mobile**, **Desktop**, atau **Keduanya**. Layar, user agent, dan throttling-nya selalu standar Lighthouse (ponsel 412×823, desktop 1350×940), seperti PageSpeed Insights, jadi skornya bisa dibandingkan. Untuk mengukur dengan layar perangkat tertentu, pakai Lighthouse di panel Audit.
+- **Run per halaman**: **Sekali**, atau **3× (lebih stabil)**, yang memakai run median. Skor performa bisa naik-turun beberapa poin antar-run; 3 run lebih stabil tapi 3× lebih lama.
+- **Batas** (tetap, sama untuk semua tester dan proyek supaya hasilnya bisa dibandingkan; tampil di hasil): Performa ≥ 50, Aksesibilitas ≥ 90, Praktik terbaik ≥ 90, SEO ≥ 90, LCP ≤ 2,5 dtk, CLS ≤ 0,1, TBT ≤ 200 ms. Batas LCP, CLS, dan TBT mengikuti ambang "baik" dari Google; TBT dipakai sebagai pengganti INP, yang tidak bisa diukur di lab. Untuk mengubahnya, ubah `LIMITS` di [server/perf.js](server/perf.js).
+- **Bandingkan dengan** pengukuran sebelumnya: pilihan ini baru muncul kalau situs yang diketik sudah pernah diukur dan hasilnya masih di server. Halaman yang sama dicocokkan per URL dan profil. Selisih skor dan metrik tampil di bawah angkanya, dan skor yang turun 10 poin atau lebih ditandai.
+- **Lama**: satu run ±20–30 detik, satu per satu. Form menampilkan perkiraan waktu sebelum mulai. Maksimal 100 run per pengukuran (`PERF_MAX_RUNS`), misalnya 50 halaman × mobile + desktop. Run Lighthouse dari panel Audit tetap didahulukan, jadi tester lain tidak tertahan.
+- **Hasil**:
+  - kartu: jumlah diukur, di bawah batas, turun 10+ poin, rata-rata performa per profil, gagal diukur;
+  - tabel per halaman × profil: 4 skor, LCP, CLS, TBT. Nilai yang melewati batas diberi kotak merah. Saringan teks dan **Hanya yang di bawah batas atau turun**;
+  - klik satu baris untuk detail: apa yang melewati batas, apa yang turun, skor, metrik, "Perbaiki dulu", dan laporan HTML Lighthouse lengkap;
+  - halaman yang tidak bisa dimuat (404, timeout) tercatat "gagal diukur" dan tidak diulang.
+- **Ekspor** (di atas tabel): **Ekspor CSV** (`lighthouse.csv`: skor, metrik dalam ms, batas yang dilewati, skor sebelumnya dan selisihnya) dan **ZIP** berisi CSV dan laporan HTML tiap halaman.
+- **Riwayat**: hasil dan laporan HTML-nya disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)) dan tampil di **Pengukuran sebelumnya**.
+
+### Load test
+
+Banyak pengguna simulasi mengirim request ke satu situs selama beberapa menit, untuk melihat seberapa kuat server, cache, dan CDN-nya. Request dikirim dari server QA sebagai HTTP biasa (`node:http` dengan keep-alive, tanpa browser): satu halaman adalah satu request, gambar, script, dan panggilan API-nya tidak ikut diambil kecuali dimasukkan ke daftar atau skenario.
+
+Formnya mengikuti JMeter. Untuk tes paling sederhana cukup isi jumlah pengguna dan satu URL; sisanya opsional dan tertutup sampai dibutuhkan.
+
+**Import dari JMeter**: pilih file `.jmx` (bersama file CSV-nya bila ada), atau tarik ke bar di atas form. File dibaca di browser dan tidak dikirim ke mana pun ([public/jmx.js](public/jmx.js)).
+
+- Yang terbawa: Thread Group (pengguna, ramp-up, loop atau durasi, aksi saat error), HTTP Request beserta HTTP Request Defaults, parameter, body, redirect, HTTP Header Manager, User Defined Variables (langsung ditulis sebagai nilainya), Once Only Controller, CSV Data Set, Regular Expression / JSON / Boundary Extractor, Response / JSON / Duration Assertion, dan timer (menjadi satu jeda). Elemen yang dinonaktifkan dilewati.
+- Yang tidak bisa dibawa tidak hilang diam-diam: ringkasan setelah import menyebutkannya, misalnya Files Upload, script JSR223, syarat di If Controller, Thread Group kedua, request ke situs lain, dan request setelah yang ke-20.
+- Di CSV Data Set nama kolom ada di test plan, bukan di file; saat kedua file dipilih bersama, baris judulnya ditambahkan sendiri.
+- **Urungkan** mengembalikan form seperti sebelum import. Kriteria lulus tidak diubah, dan izin tetap harus dicentang.
+
+**1. Pengguna** (JMeter: Thread Group)
+
+- **Jumlah pengguna** (Number of Threads): 1 sampai 200.
+- **Ramp-up** (Ramp-up period): pengguna masuk satu per satu selama waktu ini, 0 sampai 120 detik. 0 berarti sekaligus.
+- **Putaran** (Loop Count): berapa kali setiap pengguna mengirim semua request, 1 sampai 1.000. Tes selesai begitu semua pengguna selesai.
+- **Ulangi terus selama waktu tertentu** (Infinite): mengganti putaran dengan **Durasi**, 10 sampai 300 detik. Ramp-up paling lama setengah durasi.
+- **Jeda**: waktu tunggu tiap pengguna di antara dua request (± 50 %), 0 sampai 10 detik. 0 berarti tanpa jeda, seperti JMeter tanpa timer.
+- Kalimat di bawahnya merangkum tesnya, misalnya "5 pengguna masuk bertahap selama 1 detik, masing-masing 1 putaran: total 5 request".
+
+**2. HTTP Request**: pilih **Request** atau **Banyak URL**.
+
+**Banyak URL**: satu URL per baris, atau diambil dari sitemap (maksimal 100). Setiap pengguna membuka semuanya bergiliran, mulai dari URL yang berbeda. Link logout, hapus, dan keranjang ditolak.
+
+**Request**: metode dan URL lengkap. `https://` boleh tidak ditulis. Tambahan lain ada di **Pengaturan lain**, dalam tab seperti di JMeter: Parameter, Body Data, Header, Cek respons, Ambil nilai, dan Lainnya (nama, ikuti redirect, sekali per pengguna).
+
+- **Parameter**: nama dan nilai. Pada GET ditambahkan ke URL; pada metode lain dikirim sebagai form, atau ke URL bila Body Data diisi. Nilainya di-encode otomatis, termasuk isi `${variabel}`.
+- **Beberapa request** (**+ Request**): setiap pengguna mengirim semuanya dari atas ke bawah (satu **putaran**, di JMeter: iteration). Request berikutnya boleh berupa path di situs yang sama (`/login`). Maksimal 20, dan bisa dinaikkan, diturunkan, dan dihapus. Metode: GET, POST, PUT, PATCH, DELETE. Content-Type diisi otomatis dari body (JSON, form `a=1&b=2`, atau teks).
+- **Sekali per pengguna** (JMeter: Once Only Controller; tampil bila ada lebih dari satu request): misalnya membuka halaman login lalu login. Bila gagal, request ini diulang di putaran berikutnya, **paling banyak 3 kali per pengguna** (`onceTries` di `LOAD_LIMITS`). Setelah itu pengguna tersebut berhenti, supaya password yang salah tidak mengunci akun uji atau membuat IP server QA diblokir; hasil menampilkan nomor pengguna yang berhenti. Bila semua pengguna berhenti, tesnya ikut berhenti. Batasnya per pengguna, jadi bila beberapa pengguna memakai baris CSV yang sama, akun itu bisa dicoba lebih dari 3 kali.
+- **Ikuti redirect** (bawaan aktif, seperti Follow Redirects): 301, 302, 303, 307, dan 308 ke situs yang sama diikuti (maksimal 5 lompatan) dan halaman akhirnya yang dicek; waktunya adalah total semua lompatan. Tanpa centang ini, redirect itu sendiri adalah jawabannya (cocok untuk cek status `302`).
+- **Cookie per pengguna**: setiap pengguna simulasi menyimpan cookie dari situs seperti browser (session, `XSRF-TOKEN`), dimulai dari login yang dibagikan dari perangkat bila ada.
+- **Variabel `${nama}`** di URL, header, body, dan cek:
+  - kolom file CSV data uji (lihat di bawah);
+  - **nilai yang diambil dari respons** (JMeter: extractor), maksimal 5 per request: JSON path (`$.data.token`, `$.items[0].id`, `$.items[*].id`, `$..id`), regular expression (grup pertama, misalnya `name="csrf-token" content="([^"]+)"`), header (misalnya `Location`), atau cookie (nilainya di-decode, untuk header `X-XSRF-TOKEN` Laravel). Bila ada beberapa yang cocok: yang pertama atau satu secara acak. Bisa diberi nilai default; tanpa default, request yang tidak menemukan nilainya dihitung gagal. Nilai disimpan per pengguna untuk request dan putaran berikutnya. Regular expression dijalankan terpisah dengan batas 500 ms, jadi pola yang lambat tidak membuat server QA macet;
+  - fungsi: `${__threadNum}` (nomor pengguna), `${__iteration}`, `${__UUID()}`, `${__Random(1,100)}`, `${__RandomString(8)}`, `${__time()}`, dan `${__urlencode(${q})}` (bisa bersarang).
+  - Variabel yang belum didefinisikan dan fungsi yang tidak dikenal ditolak sebelum tes mulai, dengan nomor requestnya. Variabel hanya bisa mengubah path dan query, tidak pernah situsnya.
+- **Cek respons** (JMeter: assertion), maksimal 5 per request: status (`200`, `200, 302`, `2xx`, `301-308`), berisi teks, tidak berisi teks, JSON (`$.status = ok`, atau `$.data.id` untuk "ada"), dan waktu paling lama (ms). Request yang tidak lolos dihitung error, dengan alasannya. Tanpa cek status, status 400 ke atas adalah error; dengan cek status, status yang diharapkan (misalnya `404`) dihitung berhasil.
+- **Bila request gagal** (JMeter: Action to be taken after a Sampler error): lanjut ke request berikutnya (bawaan, "Continue") atau mulai putaran berikutnya ("Start Next Thread Loop").
+- **Data uji (CSV)**: file dengan baris judul (pemisah koma, titik koma, atau tab, seperti dari Excel), paling besar 1 MB dan 10.000 baris, maksimal 20 kolom. **Satu baris tetap per pengguna** (akun uji: pengguna 1 memakai baris 1, pengguna 2 baris 2, dan seterusnya, kembali ke baris 1 bila pengguna lebih banyak dari baris) atau **baris berikutnya di setiap putaran** (kata pencarian). Isi file hanya ada di halaman browser itu dan dikirim saat tes dimulai: tidak disimpan di server, di riwayat, atau di browser. Setelah halaman dimuat ulang, pilih file-nya lagi (nama file-nya diingat sebagai pengingat).
+- **Coba dengan 1 pengguna**: mengirim setiap request sekali (tanpa centang izin, paling lama satu menit), lalu menampilkan status, waktu, nilai yang diambil, dan alasan gagal tiap request; klik salah satunya untuk request, redirect, dan respons lengkapnya. Cek ini dulu sebelum memberi beban.
+- Bantuan **Variabel dan fungsi** di **Data uji (CSV) dan variabel** berisi contoh untuk login Laravel (token CSRF dari halaman, atau cookie `XSRF-TOKEN` ke header `X-XSRF-TOKEN`).
+
+Untuk kedua cara:
+
+- Semua URL harus di satu origin: satu load test membebani satu situs. Password staging dari menu **Login** dan login yang dibagikan dari perangkat ikut dipakai.
+- **Kriteria lulus** (diisi di form, diingat browser): waktu respons paling lama, yaitu p95 (bawaan 1 detik, 0,1 sampai 10), dan request gagal paling banyak (bawaan 1 %, 0 sampai 50). Kriteria disimpan bersama hasilnya; mengubahnya hanya berlaku untuk tes berikutnya. Nilai bawaan di server: `passP95Ms` dan `passErrorPct` di `LOAD_LIMITS`. Hasilnya **LULUS** atau **TIDAK LULUS** atas seluruh tes; tes yang berhenti sendiri selalu gagal.
+- **Batas tetap** (`LOAD_LIMITS` di [server/loadtest.js](server/loadtest.js)): paling banyak 200 pengguna, 1.000 putaran, dan 5 menit (tes dengan putaran yang belum selesai berakhir di batas ini, dan hasilnya menyebutkannya), 100 URL atau 20 request berurutan, dan 10 request yang mengubah data (POST, PUT, PATCH, DELETE). Tes **berhenti sendiri** bila lebih dari 50 % request dalam 5 detik terakhir gagal, p95 5 detik terakhir lebih dari 10 detik, atau tidak ada jawaban sama sekali. Satu load test dalam satu waktu (untuk semua tester), dan tidak bersamaan dengan pengukuran Lighthouse modul Performa, karena keduanya saling mengganggu.
+- **Izin**: tester harus mencentang bahwa ia berwenang memberi beban pada server itu, setiap kali memulai. Request dikirim dengan user agent `WEBARQ-QA-LoadTest/1.0`, jadi mudah dikenali (dan di-whitelist) di log server atau firewall.
+- **Hasil** (diperbarui tiap detik selama berjalan), seperti laporan JMeter:
+  - vonis **LULUS / TIDAK LULUS** dengan alasannya dalam satu kalimat, tiap kriteria dengan nilai dan batasnya, lalu **Apa yang terjadi** (request mana yang melewati batas, error terbanyak) dan **Yang bisa dilakukan** ([public/load-verdict.js](public/load-verdict.js)). Sementara selama tes berjalan;
+  - kartu: jumlah request, rata-rata request per detik, p50, p95, p99, persentase error, dan **APDEX** dengan T = 500 ms seperti JMeter (0 sampai 1: (memuaskan + diterima / 2) / semua request; memuaskan = dalam T, diterima = dalam 3 × T, sisanya dan request gagal membuat frustrasi);
+  - grafik per detik: request yang dijawab dan error, serta waktu respons p95 (tidak ada bila tesnya selesai dalam kurang dari 3 detik). Arahkan kursor ke grafik untuk angka detik itu (jumlah pengguna, request, error, p50, p95);
+  - **tabel per request** (JMeter: Aggregate Report): request, error, rata-rata, min, p50, p90, p95, p99, maks, request per detik, KB per detik, APDEX, dan kode jawaban (misalnya `200 × 620 · 503 × 4`). Tes dengan beberapa request juga punya baris **Satu putaran** (semua request satu pengguna dari awal sampai akhir tanpa jeda; JMeter: Transaction Controller). Request "sekali per pengguna" ditandai **sekali**;
+  - **tabel error**: jenis error (status HTTP, error jaringan, cek yang gagal, atau nilai yang tidak ditemukan), requestnya, jumlah, persen dari semua error dan dari semua request;
+  - **contoh request** (JMeter: View Results Tree): jawaban pertama yang berhasil untuk tiap request dan sampai 3 yang gagal, maksimal 60, dengan request, redirect, respons (8.000 karakter pertama), dan nilai yang diambil. Password, token, dan cookie sesi tampil sebagai `•••`;
+  - catatan bila banyak jawaban 403/429 (kemungkinan firewall atau CDN yang memblokir, bukan situsnya) atau 503 (server kelebihan beban).
+- **Ekspor CSV**: `timeline.csv` (per detik) di atas grafik, `aggregate.csv` di atas tabel per request (kolom Aggregate Report JMeter: Label, # Samples, Average, Median, 90% / 95% / 99% Line, Min, Maximum, Error %, Throughput, Received / Sent KB/sec, Std. Dev., lalu Apdex, metode, URL, dan kode jawaban; plus baris putaran skenario dan TOTAL), dan `errors.csv` di atas tabel error.
+- **Riwayat**: hasil disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)) dan tampil di **Load test sebelumnya**, dengan tanda **lulus / tidak lulus** dan alasannya. Isi formulir (tanpa file CSV) diingat di browser.
+
+## Modul Aplikasi Mobile
+
+Menguji aplikasi **Android**. iOS belum didukung (butuh Mac dan Xcode). Halamannya punya dua tab: **Uji APK (tanpa HP)** dan **HP tersambung**.
+
+### Uji APK (tanpa HP)
+
+1. **Unggah APK.** Alat membaca nama paket, versi, Android minimum, dan jenis prosesor dari APK-nya.
+2. **Pilih HP virtual.** Pilih HP (Pixel 8, Galaxy S24, Galaxy A55, HP kelas murah dengan layar HD, atau Galaxy Tab S9; digambar dengan skala yang sama) dan versi Androidnya. Untuk uji otomatis keduanya boleh lebih dari satu: setiap HP diuji dengan setiap versi. Versi yang tidak bisa menjalankan aplikasinya disebut beserta alasannya. Versi lain dari Google (Android 7 ke atas) diunduh sekali di **Unduh atau hapus versi Android** (1–2 GB, di disk beberapa kali lipat) setelah lisensi Android SDK disetujui.
+3. **Coba sendiri:** pilih **Layar HP**, lalu klik **Buka aplikasi**. **Stabil** digambar oleh prosesor: selalu benar, tetapi geserannya patah-patah. **Lancar** digambar oleh kartu grafis: lebih mulus, tetapi layarnya bisa hilang saat laptop tidur atau charger dicolok/dicabut; halaman memberi tahu dan menyediakan tombol **Nyalakan ulang HP**. HP yang dipilih dinyalakan (biasanya 1–5 menit), APK-nya dipasang, lalu aplikasinya terbuka di halaman ini. Ketuk, geser, scroll, dan ketik di layarnya seperti di HP asli; semua fitur di bawah tersedia di sebelahnya. Data dan izin aplikasi dari pemakaian sebelumnya di HP virtual yang sama tetap ada. Setelah uji otomatis semua izin sudah diberikan; untuk mencoba dialog izin, cabut izinnya dulu di tab **Kondisi**. HP yang tidak dipakai mati sendiri setelah 15 menit.
+4. **Atau biar alat yang menguji:** pilih yang diperiksa, lalu **Mulai uji**. Selalu: pasang, buka, cari crash/ANR, screenshot, waktu buka, dan memori. Semua izin aplikasi diberikan saat dipasang, jadi dialog izin dicoba lewat **Buka aplikasi**. Pilihan: mode gelap, teks besar, layar mendatar, offline, jelajahi otomatis, dan satu tes rekaman. HP diuji satu per satu lalu dimatikan; hasilnya tersimpan dan bisa diekspor ke CSV.
+
+- **Jelajahi otomatis** mengetuk maksimal 30 tombol (3 menit). Ia tidak pernah mengetik dan melewati tombol dengan kata seperti hapus, bayar, pesan, kirim, atau keluar. Daftar kata itu tidak mungkin lengkap: pakai build yang terhubung ke staging.
+- **Layar HP terbuka sendiri** begitu aplikasinya mulai diuji, dengan hasil tiap pemeriksaan di sebelahnya. Ketukan ditolak sampai uji selesai. Setelah ditutup, layarnya bisa dibuka lagi dengan **Tonton**.
+- **Syarat komputer:** Windows Hypervisor Platform (Windows), KVM (Linux), atau Mac; RAM bebas sekitar 3 GB per HP. Emulator dan Platform-Tools ikut diunduh ke `tools/` (tidak masuk git). Java dan Android Studio tidak diperlukan.
+
+### HP tersambung: persiapan
+
+1. **adb.** Unduh [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) dari Google (perlu menyetujui lisensi Android SDK), lalu ekstrak sampai ada `tools/platform-tools/adb.exe` di folder project. Folder `tools/` tidak masuk git. adb dari Android Studio, `ANDROID_HOME`, atau `PATH` dikenali otomatis; lokasi lain lewat `ADB_PATH`.
+2. **HP.** Setelan → Tentang ponsel → ketuk "Nomor build" 7 kali, lalu Opsi developer → **Proses debug USB**. Pasang kabel dan setujui di HP. Di Xiaomi/Redmi/POCO aktifkan juga "Debugging USB (Setelan keamanan)" dan "Instal via USB".
+3. **Wi-Fi** (Android 11 ke atas): Opsi developer → Proses debug nirkabel, lalu isi alamat dan kode penyambungan di modul.
+4. **Emulator.** Emulator yang sudah dibuat di Android Studio (Device Manager) tampil di daftar dan bisa dijalankan dari sini.
+
+Belum punya HP? `npm run demo:mobile` membuka alat ini di port 5188 dengan HP tiruan.
+
+### Yang bisa dilakukan di HP yang dibuka
+
+- **Layar HP di browser.** Klik = ketuk, seret = geser, tahan = tekan lama, roda mouse = scroll, keyboard = mengetik. Satu perangkat dipakai satu tester; halaman yang dimuat ulang menemukan perangkatnya seperti semula.
+- **Aplikasi.** Pasang APK, buka, paksa berhenti, hapus data, copot, dan buka deep link.
+- **Bukti bug.** Screenshot, video (maks. 3 menit), logcat, serta deteksi crash Java/Kotlin, crash native, dan ANR. Semuanya dalam satu ZIP bersama versi perangkat dan aplikasi serta urutan yang dilakukan. Teks yang diketik tidak ikut dicatat, hanya jumlah karakternya. Log dan screenshot berisi apa pun yang ditampilkan aplikasi, jadi periksa dulu sebelum dibagikan.
+- **Kondisi.** Mode gelap, ukuran font, rotasi, offline, bahasa per aplikasi (Android 13 ke atas), dan izin aplikasi. Tidak semua aplikasi mengikuti: yang tidak punya mode gelap tampak sama, yang mengunci posisi tegak tidak berputar (halaman memberi tahu), dan ada yang baru berubah setelah **Buka ulang aplikasi**. Saat perangkat dilepas, halaman ditutup lebih dari 5 menit, atau server dihentikan dengan normal, semuanya dikembalikan seperti semula.
+- **Performa.** Waktu cold start (5 kali, nilai tengah, batas 5 detik dari Android vitals), memori (PSS), CPU, dan persentase frame patah-patah tiap 2 detik; ekspor CSV.
+- **Rekam dan putar ulang.** Ketukan disimpan berdasarkan elemennya (id, teks, atau deskripsi), bukan posisi, jadi tetap jalan di ukuran layar lain. Posisi hanya dipakai bila elemennya tidak bisa dikenali (game, peta); langkah seperti itu ditandai di hasilnya. Tambahkan pemeriksaan "teks ini tampil/tidak tampil". Tes berhenti di langkah pertama yang gagal, atau bila aplikasinya crash, dan tiap langkah punya screenshot. Password yang diketik saat merekam tidak disimpan; nilainya diminta setiap kali tes dijalankan.
 
 ## Menjalankan
 
@@ -124,6 +286,8 @@ npm start
 
 Buka <http://localhost:5177>. Untuk pengembangan, `npm run dev` me-restart server otomatis saat file di `server/` berubah. Perangkat yang terbuka menyambung ulang sendiri.
 
+Cukup satu server: bila dashboard sudah berjalan, `npm start` kedua berhenti dengan pesan bahwa port-nya sudah dipakai.
+
 ### Konfigurasi (environment variable)
 
 | Variabel | Default | Keterangan |
@@ -136,13 +300,26 @@ Buka <http://localhost:5177>. Untuk pengembangan, `npm run dev` me-restart serve
 | `POLL_MAX_FPS` | `30` | Frame rate maksimum WebKit/Firefox saat perangkat dipakai atau layarnya bergerak (`POLL_FPS` lama masih dibaca) |
 | `POLL_IDLE_FPS` | `4` | Frame rate WebKit/Firefox saat layar diam |
 | `BATCH_CONCURRENCY` | `2` | Jumlah perangkat yang diproses bersamaan dalam satu batch screenshot |
-| `BATCH_KEEP_MIN` | `60` | Berapa menit hasil batch disimpan di server (folder temp `wqa-batch`) |
-| `BATCH_DIR` | `<temp>/wqa-batch` | Folder hasil batch. Dikosongkan setiap server mulai |
+| `DATA_DIR` | `data/` di folder project | Folder hasil tersimpan semua modul (`batch/`, `sitecheck/`, `perf/`, `loadtest/`, `mobile/`, `apptest/`, tes tersimpan di `mobile-tests/`, dan APK yang diunggah di `mobile-apks/`; APK disimpan sampai dihapus). Di Docker: `/app/data` di volume `qa-data` |
+| `HISTORY_DAYS` | `30` | Berapa hari hasil disimpan (boleh pecahan, mis. `0.5`) |
+| `HISTORY_MAX_GB` | `10` | Batas total ukuran hasil tersimpan; bila lewat, hasil paling lama dihapus lebih dulu |
+| `ADB_PATH` | (dicari otomatis) | Lokasi `adb` untuk modul Aplikasi Mobile |
+| `EMULATOR_PATH` | (dicari otomatis) | Lokasi emulator Android |
+| `ANDROID_TOOLS_DIR` | `tools/` di folder project | Tempat Platform-Tools, emulator, versi Android, dan HP virtual |
+| `MAX_EMULATORS` | `1` | HP virtual yang boleh menyala bersamaan. Tiap HP butuh sekitar 3 GB RAM |
+| `EMULATOR_BOOT_SEC` | `600` | Berapa lama menunggu HP virtual menyala |
+| `EMULATOR_SETTLE_SEC` | `120` | Berapa lama paling banyak menunggu HP virtual tenang setelah menyala, supaya ANR karena komputer sibuk tidak ikut tercatat |
+| `EMULATOR_GPU` | kosong | Kosong: tester memilih **Stabil** atau **Lancar** di dashboard. `swiftshader` (prosesor) atau `host` (kartu grafis) mengunci pilihan itu untuk semua HP virtual |
+| `EMULATOR_VULKAN` | kosong | `1` menyalakan Vulkan di HP virtual, misalnya untuk game yang membutuhkannya. Default mati: di GPU laptop Intel, aplikasi Flutter membuat layarnya kosong setelah beberapa kali dibuka. |
+| `MOBILE_GRACE_SEC` | `300` | Berapa detik perangkat Android tetap dipegang setelah halamannya ditutup, sebelum dilepas dan dikembalikan seperti semula |
 | `LIGHTHOUSE_CONCURRENCY` | `1` | Jumlah run Lighthouse bersamaan. Lebih dari 1 membuat skor performa kurang akurat |
 | `LIGHTHOUSE_TIMEOUT_S` | `150` | Batas waktu satu run Lighthouse |
+| `PERF_MAX_RUNS` | `100` | Batas run Lighthouse per pengukuran modul Performa (halaman × profil × run per halaman) |
 | `STAGING_HOSTS` | (kosong) | Domain staging tambahan untuk cek link, dipisah koma (mis. domain staging agency). Sub-domainnya ikut. Pola umum (`dev.`, `staging.`, `localhost`, IP privat…) sudah dikenali tanpa ini |
-| `LINK_CONCURRENCY` | `6` | Request cek link bersamaan per pengecekan (per perangkat atau per batch) |
+| `LINK_CONCURRENCY` | `6` | Request cek link bersamaan per pengecekan (per perangkat atau per pengecekan Audit Situs) |
 | `LINK_PER_HOST` | `2` | Request cek link bersamaan ke satu host |
+| `SITECHECK_MAX_PAGES` | `500` | Batas halaman per pengecekan Audit Situs (daftar URL dan crawl) |
+| `SITECHECK_CONCURRENCY` | `2` | Halaman yang dibuka bersamaan dalam satu pengecekan Audit Situs |
 
 Contoh menjalankan untuk dipakai bersama di LAN:
 
@@ -164,7 +341,7 @@ Isi `QA_AUTH` di `.env` (wajib; compose menolak jalan tanpa itu), lalu:
 docker compose up -d --build
 ```
 
-Buka `http://<server>:5177`. Compose memberi `shm_size: 2gb` (Chromium crash dengan `/dev/shm` default 64 MB), `init: true` untuk proses browser, healthcheck ke `/api/health`, dan batas memori `QA_MEMORY` (default 6 GB, cukup untuk ±12 perangkat). Server tetap jangan dibuka ke internet publik.
+Buka `http://<server>:5177`. Hasil tersimpan ada di volume Docker `qa-data`, jadi tetap ada setelah `docker compose up -d --build` atau restart. Compose memberi `shm_size: 2gb` (Chromium crash dengan `/dev/shm` default 64 MB), `init: true` untuk proses browser, healthcheck ke `/api/health`, dan batas memori `QA_MEMORY` (default 6 GB, cukup untuk ±12 perangkat). Server tetap jangan dibuka ke internet publik.
 
 ### Test
 
@@ -172,13 +349,18 @@ Buka `http://<server>:5177`. Compose memberi `shm_size: 2gb` (Chromium crash den
 npm test
 ```
 
-- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse, penilaian security header, cookie, deteksi host staging, klasifikasi link) plus pengecek link terhadap server HTTP lokal (redirect, Basic Auth, cookie, batas 2 request per host), tanpa browser, ±3 detik.
-- `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±2 menit:
+- `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse, penilaian security header, cookie, deteksi host staging, klasifikasi link, link yang tidak boleh direquest, cakupan crawl, penggabungan link antar halaman, batas skor Lighthouse, median 3 run, penurunan skor, statistik load test yang disimpan, APDEX dan vonis lulus/gagal, skenario load test (variabel dan fungsi, JSON path, daftar status, CSV, cookie per pengguna, penyamaran password/token, regular expression yang dihentikan setelah 500 ms, validasi langkah dengan nomornya), aturan `robots.txt` seperti Google, cek SEO per halaman di server, judul/description ganda, total axe per aturan) plus pengecek link terhadap server HTTP lokal (redirect, Basic Auth, cookie, batas 2 request per host) dan penyimpanan hasil di folder sementara (simpan tanpa rahasia, baca ulang setelah restart, folder run yang tidak selesai dibersihkan, hapus, batas hari dan ukuran, hasil yang sedang dipakai tidak dihapus), tanpa browser, ±4 detik.
+- `npm run test:mobile`: modul Aplikasi Mobile dari awal sampai akhir dengan adb dan emulator tiruan ([tests/fake-adb.mjs](tests/fake-adb.mjs), [tests/fake-emulator.mjs](tests/fake-emulator.mjs)), tanpa HP, ±4 menit: termasuk unduhan yang terputus atau rusak, versi yang cocok untuk sebuah APK, uji otomatis di dua HP, aplikasi yang crash saat dibuka, dan uji yang dihentikan. Tes ini tidak membuktikan perilaku HP asli.
+- `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±3 menit:
   - perangkat di Chromium, WebKit, dan Firefox: frame, inspect, breakpoint, audit, scroll, kondisi pengunjung;
   - **pemulihan crash** di ketiga engine, dengan mematikan proses sungguhan: proses browser dimatikan (perangkat dibuka ulang di URL yang sama, server tetap hidup), dimatikan lagi dalam 1 menit (dibuka di halaman kosong), dan proses render tab dimatikan (tab crash, perangkat dibuka ulang);
   - Lighthouse pada halaman ber-Basic Auth dengan iPhone, termasuk batal dan laporan HTML;
-  - security header dan cek link di perangkat live (404, redirect berantai, link ke localhost, link dari JavaScript, anchor kosong), dan batch dengan kedua cek beserta `links.csv`, `security.csv`, dan ZIP;
-  - batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap.
+  - modul Performa: batas skor tetap (batas kiriman klien diabaikan, halaman dengan TBT tinggi ditandai), halaman 404 yang gagal diukur, perbandingan dengan pengukuran sebelumnya, `lighthouse.csv`, laporan, dan ZIP;
+  - load test daftar URL: GET dan POST ke situs uji (body dan header terkirim, header rahasia tidak ditampilkan kembali), satu entri per detik, statistik per URL, CSV, dan penjaga: izin, batas pengguna, satu origin, link logout, satu load test sekaligus, Lighthouse ditolak selama load test;
+  - load test skenario: toko uji ala Laravel (token CSRF di halaman, cookie sesi dan `XSRF-TOKEN`, redirect setelah login, API JSON, `PUT` dengan header `X-XSRF-TOKEN`): coba dengan 1 pengguna (password dan cookie tampil sebagai `•••`, password salah menghentikan langkah berikutnya, variabel tak dikenal ditolak dengan nomor langkahnya), lalu 4 pengguna dengan 2 akun CSV: tepat satu login per pengguna, cookie terpisah per pengguna, vonis lulus, contoh request, `aggregate.csv`;
+  - security header dan cek link di perangkat live (404, redirect berantai, link ke localhost, link dari JavaScript, anchor kosong), dan modul Audit Situs dengan crawl (hanya situs yang sama, redirect dicek sekali, halaman rusak tanpa cek, link logout tidak pernah direquest, `robots.txt`, noindex lewat header, halaman yang diblokir robots.txt, judul ganda, canonical ke localhost, tombol tanpa nama dari axe, `pages.csv`, `links.csv`, `security.csv`, `seo.csv`, `a11y.csv`);
+  - batch dengan perbandingan A vs B dan sebelum/sesudah, ZIP, dan sitemap;
+  - hasil tersimpan: tidak ada password staging atau header rahasia di disk, server di-restart lalu hasil keempat modul dibuka lagi (ringkasan, screenshot, laporan, CSV, ZIP), folder run yang tidak selesai dibersihkan, sebelum/sesudah dengan batch dari sebelum restart, dan hapus.
 
 ## Cara pakai singkat
 
@@ -194,7 +376,7 @@ npm test
    - Shift + scroll, atau `Alt + ←/→`.
 5. Pakai ikon di header tiap perangkat untuk audit, inspect, laporan bug, kondisi pengunjung, salin login, putar, screenshot viewport, screenshot halaman penuh, atau tutup.
 6. Buka **Log** di bawah untuk melihat console dan network error. Klik badge merah/kuning di perangkat untuk memfilter log perangkat tersebut.
-7. Untuk situs staging berpassword, isi form login yang muncul di perangkat (sekali saja). Untuk screenshot banyak halaman, pakai **Batch**.
+7. Untuk situs staging berpassword, isi form login yang muncul di perangkat (sekali saja). Untuk screenshot banyak halaman, pakai **Batch**. Untuk security header, broken link, SEO, dan aksesibilitas seluruh situs, buka tab **Audit Situs**.
 
 ## Arsitektur
 
@@ -240,8 +422,14 @@ Browser QA (public/)                 Server Node (server/)
 - **Login.** Password staging dikirim bersama pesan `start` dan dipasang sebagai `httpCredentials` context Playwright untuk origin itu saja. Halaman utama yang menjawab 401 dengan `WWW-Authenticate: Basic` memicu pesan `auth_required` ke client. Login bersama memakai `context.storageState()` dari satu perangkat dan membuka ulang perangkat lain dengan state itu.
 - **Kondisi pengunjung** ada di [server/conditions.js](server/conditions.js). Bahasa dan zona waktu adalah opsi context, jadi menggantinya membuka ulang perangkat (cookie dan storage dibawa). Terang/gelap dan reduced motion memakai `page.emulateMedia`. Chromium memakai CDP `Network.emulateNetworkConditions` dan `Emulation.setCPUThrottlingRate`; WebKit/Firefox memakai `context.setOffline` dan `context.route`.
 - **Sinkron scroll**: init script di halaman melaporkan posisi scroll (maks. tiap 100 ms) lewat `exposeBinding`, berupa path elemen di atas layar + seberapa jauh di dalamnya + rasio scroll. Client meneruskannya sebagai `scroll_to` ke perangkat lain; posisi yang menumpuk di antrean diganti dengan yang terbaru.
-- **Batch** berjalan di context terpisah lewat `openDevicePage()` yang sama dengan pane live. API: `POST /api/batch` (opsional `compare: {mode: 'origin', origin}` atau `{mode: 'batch', id}`, dan `checks: {security: true, links: true}`), `GET /api/batches`, `GET /api/batch/:id`, `GET /api/batch/:id/shot/:i` (`?thumb=1` untuk thumbnail, `?v=b` untuk gambar pembanding, `?v=diff` untuk gambar perbedaan), `GET /api/batch/:id/zip`, `GET /api/batch/:id/links.csv`, `GET /api/batch/:id/security.csv`, `DELETE /api/batch/:id`, `POST /api/sitemap`.
+- **Batch** berjalan di context terpisah lewat `openDevicePage()` yang sama dengan pane live. API: `POST /api/batch` (opsional `compare: {mode: 'origin', origin}` atau `{mode: 'batch', id}`), `GET /api/batches`, `GET /api/batch/:id`, `GET /api/batch/:id/shot/:i` (`?thumb=1` untuk thumbnail, `?v=b` untuk gambar pembanding, `?v=diff` untuk gambar perbedaan), `GET /api/batch/:id/zip`, `DELETE /api/batch/:id`, `POST /api/sitemap`.
 - **Security header dan cek link** memakai `http`/`https` Node langsung ([server/probe.js](server/probe.js)), bukan browser: hanya status dan header yang dibutuhkan, sertifikat TLS bisa dibaca dari koneksinya, dan error sertifikat tidak menghentikan request (dilaporkan sebagai temuan). Redirect diikuti satu per satu supaya tiap lompatan tercatat. Link dikumpulkan dari DOM perangkat lewat `page.evaluate`, lalu dicek di luar antrean input, jadi perangkat tetap bisa dipakai selama pengecekan.
+- **Audit Situs** ([server/sitecheck.js](server/sitecheck.js)) membuka halaman lewat `openDevicePage()` (Chromium, identitas perangkat yang dipilih), mengumpulkan link dengan `collectLinksInPage` yang sama, lalu mengecek security dan link di latar belakang lewat satu pengecek link bersama, jadi tiap URL hanya diminta sekali per pengecekan. SEO dan axe berjalan di halaman yang masih terbuka (`auditForSite` di [server/audit.js](server/audit.js), maksimal 30 detik per halaman); `robots.txt` diambil sekali per origin lewat `context.request` (cookie dan password ikut); cek yang butuh server atau banyak halaman ada di [server/seo.js](server/seo.js). API: `POST /api/sitecheck` (`{mode: 'list', urls}` atau `{mode: 'crawl', start, maxPages}`, plus `deviceId`, `checks`, `auth`, `storageState`), `GET /api/sitechecks`, `GET /api/sitecheck/:id`, `GET /api/sitecheck/:id/page/:u`, `GET /api/sitecheck/:id/{pages,links,security,seo,a11y}.csv`, `DELETE /api/sitecheck/:id` (`?purge=1` untuk menghapus).
+- **Performa** ([server/perf.js](server/perf.js)) memasukkan run satu per satu ke antrean Lighthouse yang sama dengan panel Audit sebagai run latar belakang (`background: true`), jadi run tester selalu didahulukan. Laporan HTML tidak disimpan di memori seperti run Audit (`keepReport: false`) tapi ditulis ke disk. API: `POST /api/perf` (`{urls, profiles: ['mobile', 'desktop'], repeat: 1|3, compareWith, auth, storageState, locale}`), `GET /api/perfs`, `GET /api/perf/:id`, `GET /api/perf/:id/item/:i`, `GET /api/perf/:id/report/:i` (`?download=1`), `GET /api/perf/:id/lighthouse.csv`, `GET /api/perf/:id/zip`, `DELETE /api/perf/:id` (`?purge=1` untuk menghapus). Pengukuran ditolak (`perf_load_running`) selama load test berjalan.
+- **Load test** ([server/loadtest.js](server/loadtest.js)): setiap pengguna simulasi adalah satu loop async yang mengirim request berikutnya dari daftar setelah jawaban sebelumnya selesai diterima. Waktu respons dicatat di histogram dengan jarak 2 % (persentil akurat sampai ±2 %, memori tetap berapa pun jumlah request), per detik dan per URL. Skenario ([server/scenario.js](server/scenario.js)): variabel `${...}` dan fungsi, JSON path, daftar status, CSV, cookie jar per pengguna, penyamaran rahasia, dan regular expression yang dijalankan di worker thread dengan batas 500 ms (worker dihentikan dan dibuat lagi bila lewat). Body respons hanya dibaca (dan didekompresi, maks. 8 MB) bila ada nilai yang diambil, cek teks/JSON, atau contoh request yang perlu disimpan. API: `POST /api/loadtest` (daftar URL: `{requests: [{method: 'GET'|'POST', url, body, headers}], ...}`; skenario: `{origin, steps: [{name, method, url, headers, body, once, follow, extract: [{name, from: 'json'|'regex'|'header'|'cookie', expr, pick: 'first'|'random', fallback}], assert: [{type: 'status'|'text'|'not_text'|'json'|'max_ms', value}]}], data: {name, text, mode: 'user'|'iteration'}, onError: 'next'|'continue', ...}`; keduanya juga `users, loops` (atau `durationSec`), `rampSec, thinkMs, criteria: {p95Ms, errorPct}, consent: true, auth, storageState, locale`), `POST /api/loadtest/try` (skenario yang sama, satu pengguna satu putaran, tanpa `consent`; maks. 3 sekaligus), `GET /api/loadtests` (beserta batasnya), `GET /api/loadtest/:id`, `GET /api/loadtest/:id/sample/:n` (satu contoh request), `GET /api/loadtest/:id/timeline.csv`, `GET /api/loadtest/:id/aggregate.csv`, `GET /api/loadtest/:id/errors.csv`, `DELETE /api/loadtest/:id` (`?purge=1` untuk menghapus).
+- **Aplikasi Mobile** ([server/mobile.js](server/mobile.js)): semua lewat proses `adb` ([server/adb.js](server/adb.js)), tanpa aplikasi tambahan di HP. Layar diambil dengan `screencap` berulang dan hanya dikirim bila berubah. Satu WebSocket `/ws/mobile` = satu perangkat; halaman dari origin lain ditolak, karena browser mengizinkan situs mana pun membuka WebSocket ke localhost. Nilai dari tester selalu dikutip sebelum masuk shell HP, dan hanya perintah yang terdaftar yang bisa dipanggil. Elemen layar dibaca dengan `uiautomator dump` ([server/mobile-ui.js](server/mobile-ui.js)).
+- **Uji APK** ([server/apptest.js](server/apptest.js)): katalog XML Google dibaca langsung dan tiap unduhan dicek SHA-1-nya ([server/android-sdk.js](server/android-sdk.js)), manifest biner APK dibaca tanpa alat tambahan ([server/apk.js](server/apk.js)), dan emulator dijalankan tanpa jendela ([server/virtual.js](server/virtual.js)). Uji otomatis memakai sesi perangkat yang sama dengan layar live. Layar dan sentuhan HP virtual lewat gRPC emulator, hanya di komputer ini dan dengan token ([server/emulator-screen.js](server/emulator-screen.js)); bila gagal, kembali ke screenshot adb. API: `GET /api/mobile/lab`, `POST|DELETE /api/mobile/sdk`, `POST /api/mobile/apks?name=`, `POST /api/mobile/virtual`, `POST /api/mobile/apptest`, `GET|DELETE /api/mobile/apptest/:id` (`?purge=1` untuk menghapus), `GET /api/mobile/apptest/:id/results.csv`.
+- **Hasil tersimpan** ([server/store.js](server/store.js)): satu folder per hasil, `DATA_DIR/<modul>/<id>/`, berisi file-nya sendiri (PNG, laporan HTML), `job.json.gz` (semua yang dibutuhkan halaman hasil, CSV, dan ZIP) dan `meta.json` (baris di daftar riwayat). `meta.json` ditulis terakhir, jadi folder tanpa `meta.json` adalah run yang tidak selesai dan dihapus saat server mulai. Hanya baris riwayat yang disimpan di memori; hasil dibaca dari disk saat dibuka, dan beberapa yang terakhir dibuka di-cache. Job yang sedang berjalan tetap di memori dan baru ditulis saat selesai. Pembersihan (umur dan ukuran) jalan saat server mulai dan tiap 10 menit. `DELETE …?purge=1` di tiap modul menghapus hasil dari disk.
 - **Diff piksel** ([server/png.js](server/png.js)) memakai decoder/encoder PNG sendiri (zlib Node, tanpa library native) dan berjalan di worker thread ([server/diff-worker.js](server/diff-worker.js)), jadi stream perangkat live tidak tersendat. Piksel dianggap berbeda bila selisih RGB-nya > 48 (mengabaikan noise anti-aliasing). Area yang hanya ada di satu gambar dihitung berubah. Halaman di atas 60 juta piksel hanya dibandingkan bagian atasnya.
 - **Inspect dan audit** berjalan di dalam halaman lewat `page.evaluate`, jadi hasilnya sama di ketiga engine dan tidak terhalang CSP situs. Stylesheet lintas domain (yang tidak bisa dibaca halaman) diambil lewat `context.request` dengan cookie dan password perangkat itu. axe-core disuntik sekali per dokumen.
 - **Bar perangkat** ([public/chrome.js](public/chrome.js)) hanya digambar di browser QA, di luar canvas. Halaman dan screenshot tidak berubah. Ukurannya dalam pixel CSS lalu diskalakan dengan zoom pane (CSS `zoom`).
@@ -253,21 +441,43 @@ File utama:
 - [server/devices.js](server/devices.js): daftar preset perangkat (tambah/kurangi di sini)
 - [server/identity.js](server/identity.js): user agent, `navigator.platform`, touch dan Client Hints per perangkat
 - [server/batch.js](server/batch.js): screenshot batch, pembacaan sitemap, ZIP berisi galeri dan CSV
+- [server/sitecheck.js](server/sitecheck.js): modul Audit Situs (daftar URL dan crawl, ringkasan seluruh situs, CSV)
+- [server/seo.js](server/seo.js): SEO dan aksesibilitas seluruh situs: `robots.txt`, header `X-Robots-Tag`, alamat staging di tag meta, judul/description ganda, total axe per aturan
+- [server/perf.js](server/perf.js): modul Performa (antrean Lighthouse latar belakang, batas skor, median, perbandingan, CSV dan ZIP)
+- [server/loadtest.js](server/loadtest.js): load test (pengguna simulasi, langkah skenario, histogram waktu respons, APDEX, vonis, aturan berhenti sendiri, CSV)
+- [server/scenario.js](server/scenario.js): bagian skenario load test (variabel dan fungsi, JSON path, CSV, cookie per pengguna, penyamaran rahasia, regular expression dengan batas waktu)
+- [server/mobile.js](server/mobile.js), [server/adb.js](server/adb.js), [server/mobile-ui.js](server/mobile-ui.js), [server/mobile-report.js](server/mobile-report.js): modul Aplikasi Mobile (sesi perangkat, perintah adb dan pembaca output-nya, elemen layar dan langkah tes, laporan bug)
+- [server/apptest.js](server/apptest.js), [server/virtual.js](server/virtual.js), [server/android-sdk.js](server/android-sdk.js), [server/apk.js](server/apk.js): Uji APK (uji otomatis, HP virtual, unduhan versi Android, pembaca APK)
 - [server/conditions.js](server/conditions.js): kondisi pengunjung, pembatasan jaringan/CPU, skrip sinkron scroll
+- [server/store.js](server/store.js): hasil tersimpan semua modul (simpan, baca, hapus, batas hari dan ukuran)
 - [server/zip.js](server/zip.js): penulis ZIP kecil tanpa dependensi
 - [server/png.js](server/png.js), [server/diff-worker.js](server/diff-worker.js): decode/encode PNG dan diff piksel untuk perbandingan visual
 - [server/inspect.js](server/inspect.js): box model di bawah kursor, elemen yang di-pin, breakpoint CSS
-- [server/audit.js](server/audit.js): axe-core dan cek SEO/responsif, sorot elemen
+- [server/audit.js](server/audit.js): axe-core dan cek SEO/responsif (panel Audit dan Audit Situs), sorot elemen
 - [server/lighthouse.js](server/lighthouse.js): antrean Lighthouse, emulasi perangkat, Basic Auth per origin, laporan HTML
 - [server/security.js](server/security.js), [server/links.js](server/links.js), [server/probe.js](server/probe.js): security header, cek link (pengumpulan, antrean per host, deteksi staging), request HTTP dengan identitas perangkat
 - [public/app.js](public/app.js): UI, pane perangkat, penerusan input, log
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
+- [public/sitecheck.js](public/sitecheck.js): halaman modul Audit Situs
+- [public/perf.js](public/perf.js), [public/loadtest.js](public/loadtest.js), [public/scenario.js](public/scenario.js), [public/jmx.js](public/jmx.js): halaman modul Performa, tab Lighthouse dan Load test, editor skenario load test, import test plan JMeter
+- [public/mobile.js](public/mobile.js), [public/mobile-lab.js](public/mobile-lab.js), [public/mobile-tests.js](public/mobile-tests.js), [public/mobile-strings.js](public/mobile-strings.js): halaman modul Aplikasi Mobile
 - [public/dom.js](public/dom.js): helper DOM, toast dan dialog
 - [tests/](tests/): unit test dan smoke test (`npm test`)
 - [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [.env.example](.env.example): server tim
 
 ## Keterbatasan
+
+- **Aplikasi Mobile belum dicoba di HP fisik.** Yang sudah dicoba: emulator asli Android 14 dan adb tiruan. Merek HP bisa membatasi perintah tertentu; pesannya ditampilkan apa adanya.
+- **HP virtual memakai Android dari Google**, bukan software Samsung, Xiaomi, atau merek lain. Versi Android dan ukuran layarnya sama, tetapi penghemat baterai, kamera, dan keyboard bawaan merek tetap perlu HP asli. Waktu buka dan memorinya hanya untuk perbandingan antar versi aplikasi.
+- **Uji APK menemukan crash, bukan tampilan yang salah.** Layar yang berantakan harus dinilai dari screenshot-nya. Split APK (`.apks`, `.xapk`) dan `.aab` tidak didukung; minta satu APK universal.
+- **Menyalakan HP virtual lama**: beberapa menit di laptop biasa, lebih lama bila komputer sedang sibuk. Saat CPU penuh, layarnya bisa hitam atau putih dulu dan Android bisa melaporkan "tidak merespons"; tutup program berat lain.
+- **Layar HP fisik berupa screenshot beruntun**, jadi geraknya patah-patah (perkiraan 1–3 gambar per detik). HP virtual memakai jalur layar emulator sendiri: di laptop Intel sekitar 25 gambar per detik dengan **Lancar** dan 5–10 dengan **Stabil**, lebih pelan selama beberapa menit pertama dan saat laptop memakai baterai. Untuk menilai kehalusan animasi, lihat langsung di HP atau rekam video.
+- **adb hanya bisa mengetik huruf, angka, dan simbol biasa** (tanpa emoji atau huruf beraksen). Layar yang melarang screenshot (perbankan, password) tampil hitam.
+- **Rekam dan putar ulang membaca elemen Android.** Game, peta, dan sebagian aplikasi Flutter tidak menyediakannya, jadi pemeriksaan teks tidak berlaku di sana dan ketukannya memakai posisi.
+- **Modul Aplikasi Mobile tidak berlaku di Docker.** Container tidak melihat HP di USB; jalankan server langsung di komputer yang tersambung ke HP.
+- **Load test dari satu mesin.** Beban dikirim dari server QA, jadi dibatasi oleh CPU dan jaringan server itu, dan semua request datang dari satu IP: firewall atau CDN bisa membatasi atau memblokirnya (403/429), dan cache CDN bisa membuat hasilnya lebih baik daripada server origin-nya. Request berupa HTTP biasa tanpa browser: JavaScript, gambar, dan panggilan API halaman tidak dijalankan, jadi 200 pengguna load test lebih ringan daripada 200 pengunjung sungguhan. Untuk uji beban besar (ribuan pengguna, dari banyak lokasi), pakai layanan khusus.
+- **Skenario load test bukan JMeter penuh.** Yang ada: langkah berurutan, langkah sekali per pengguna, redirect, cookie per pengguna, variabel dari CSV dan dari respons, fungsi dasar, cek respons, dan laporan ala JMeter. Yang tidak ada: if/loop/controller lain, timer per langkah, upload file (multipart), WebSocket, beban dari banyak mesin, dan impor file `.jmx`. Token CSRF harus diambil sendiri dengan langkah dan nilai dari respons (lihat bantuan **Variabel dan fungsi** di editor).
 
 - **Versi iOS asli tidak bisa diemulasikan lewat user agent.** Safari membekukan versi iOS di user agent sejak Safari 26, jadi header hanya menulis "UA iOS". Yang relevan untuk laporan bug adalah versi engine (mis. WebKit 27.2).
 - **WebKit bukan iOS Safari asli.** Engine-nya sama, jadi sebagian besar bug layout/CSS Safari tertangkap. Perilaku khusus iOS (toolbar Safari, keyboard virtual, `100vh` dinamis, fitur sistem) tidak tersimulasi. Untuk itu tetap perlu perangkat asli atau Xcode Simulator di macOS.
@@ -283,10 +493,13 @@ File utama:
 - **Bar perangkat adalah perkiraan.** Tinggi bar memakai ukuran umum (status bar, Safari, Chrome) dan ukuran layar dari Playwright bila ada. Bar Safari/Chrome yang mengecil saat scroll, keyboard virtual, dan toolbar iOS 26 yang mengambang tidak disimulasikan. Pakai untuk melihat posisi elemen terhadap bar, bukan untuk ukuran pixel yang pasti.
 - **Diff piksel tidak memahami pergeseran.** Bila satu elemen di atas bertambah tinggi, semua yang di bawahnya bergeser dan ikut dihitung berubah, jadi Δ % bisa besar walau perubahannya kecil. Badge ↕ dan daftar area berubah membantu menemukan titik awalnya. Konten dinamis (jam, slider acak, iklan, video) juga terhitung.
 - **Audit otomatis menemukan sebagian masalah saja.** axe-core menangkap kira-kira sepertiga masalah aksesibilitas; navigasi keyboard, urutan fokus, dan screen reader tetap perlu dicek manual. Audit tidak memeriksa iframe.
-- **Lighthouse selalu Chromium.** Skornya menunjukkan halaman di Chromium dengan layar perangkat itu, bukan di Safari atau Firefox. Halaman dimuat ulang dari awal, jadi status yang dibuat dengan klik di perangkat (menu terbuka, isi form, langkah checkout) tidak ikut; login lewat cookie dan Basic Auth ikut. localStorage tidak ikut. Skor performa bisa berbeda beberapa poin antar-run dan tergantung beban server; bandingkan dengan beberapa run.
+- **SEO di Audit Situs dicek dari tampilan desktop**, seperti link. `robots.txt` dibaca dengan aturan Google untuk Googlebot (grup `Googlebot` bila ada, selain itu `*`); mesin pencari lain bisa berbeda. Judul dan description ganda hanya dibandingkan di antara halaman yang ikut dicek. hreflang hanya dicek ada tidaknya dan alamat staging-nya, bukan apakah halaman tujuannya menautkan balik. Di Audit Situs, axe menyimpan 3 contoh elemen per aturan per halaman (panel Audit: 15).
+- **Lighthouse selalu Chromium.** Skornya menunjukkan halaman di Chromium dengan layar perangkat itu (di modul Performa: layar standar Lighthouse), bukan di Safari atau Firefox. Halaman dimuat ulang dari awal, jadi status yang dibuat dengan klik di perangkat (menu terbuka, isi form, langkah checkout) tidak ikut; login lewat cookie dan Basic Auth ikut. localStorage tidak ikut. Skor performa bisa berbeda beberapa poin antar-run dan tergantung beban server; pakai **3× (lebih stabil)** di modul Performa untuk angka yang lebih stabil. Saat server juga melayani banyak perangkat live atau batch, skor performa bisa sedikit lebih rendah dari aslinya; bandingkan sebelum/sesudah di kondisi server yang mirip.
 - **Security header dibaca dari request server, bukan dari browser perangkat.** Header biasanya sama, tapi CDN atau WAF yang membedakan bot bisa memberi header lain. Sertifikat dinilai dengan daftar CA bawaan Node (Mozilla), sama seperti browser umum. Cek ini tidak menggantikan penetration test: tidak ada XSS, SQL injection, atau scan port.
-- **Cek link berjalan dari server.** Situs yang memblokir bot (LinkedIn, sebagian situs ber-Cloudflare) bisa menjawab 403/999 walau link itu normal di browser; karena itu hasilnya "Cek", bukan "Masalah". Link di dalam iframe, `srcset` selain gambar yang dipakai, `background-image` di CSS, dan `#anchor` di halaman lain tidak dicek. Batch hanya mengecek link dari perangkat pertama; menu yang hanya muncul di mobile ikut bila perangkat pertamanya mobile.
+- **Cek link berjalan dari server.** Situs yang memblokir bot (LinkedIn, sebagian situs ber-Cloudflare) bisa menjawab 403/999 walau link itu normal di browser; karena itu hasilnya "Cek", bukan "Masalah". Link di dalam iframe, `srcset` selain gambar yang dipakai, `background-image` di CSS, dan `#anchor` di halaman lain tidak dicek. Modul Audit Situs mengumpulkan link dari tampilan desktop; menu yang hanya muncul di mobile tidak ikut (cek link di perangkat mobile lewat panel Audit). Crawl hanya mengikuti link `<a>` yang ada di halaman; halaman yang hanya bisa dicapai lewat form, pencarian, atau login lain tidak ditemukan. Pola link yang tidak direquest (logout, hapus, keranjang) bisa sesekali mengenai halaman biasa, misalnya `/cara-hapus-akun`; halaman itu tampil sebagai Info, bukan dilewati diam-diam.
 - **Inspect membaca elemen teratas di titik kursor** (`elementFromPoint`). Elemen di dalam iframe dan shadow DOM tertutup tidak bisa dipilih.
 - **Password staging terikat ke satu context per situs.** Pindah ke situs lain yang juga berpassword membuat perangkat dibuka ulang (±1 detik); cookie dan localStorage ikut dibawa.
+- **Hasil yang sedang berjalan saat server berhenti tidak tersimpan.** Batch, pengecekan, pengukuran, atau load test yang belum selesai saat server restart hilang (foldernya dibersihkan saat server mulai); jalankan ulang setelahnya. Hasil yang sudah selesai tetap ada.
+- **Hasil tersimpan terlihat oleh semua tester di server itu**, dan siapa pun bisa menghapusnya. URL, judul halaman, screenshot, body request load test (500 karakter pertama), dan contoh request/respons load test ikut tersimpan; password staging, cookie, header rahasia, dan data CSV tidak, dan password, token, serta cookie sesi di body dan contoh disimpan sebagai `•••`.
 - **Password staging disimpan apa adanya di localStorage browser QA.** Jangan simpan password produksi atau akun pribadi di sini.
 - **Server bisa membuka semua alamat yang terjangkau dari mesinnya**, termasuk staging dan jaringan internal. Itu memang tujuannya, jadi jangan buka server ini ke internet publik.

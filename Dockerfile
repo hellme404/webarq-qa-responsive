@@ -15,6 +15,11 @@ RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
 COPY public ./public
 
+# Saved results (screenshots, reports, history): a volume in docker-compose.yml, so they survive
+# rebuilding and restarting the container. Owned by the user the server runs as.
+RUN mkdir -p /app/data && chown pwuser:pwuser /app/data
+ENV DATA_DIR=/app/data
+
 # Non-root user that ships with the image.
 USER pwuser
 EXPOSE 5177

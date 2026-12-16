@@ -1,7 +1,9 @@
 node_modules
+data
 .git
 .claude
 .env
 *.log
 Dockerfile
 docker-compose.yml
+tools

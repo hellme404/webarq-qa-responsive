@@ -98,10 +98,16 @@ export function createProbe({ userAgent, cookies = [], authList = [], locale } =
     let url = new URL(start);
     for (let hop = 0; ; hop++) {
       const sent = [...cookies.filter((c) => cookieMatches(c, url)).map((c) => [c.name, c.value]), ...[...jar.values()].filter((c) => cookieMatches(c, url)).map((c) => [c.name, c.value])];
+      const page = accept === ACCEPT_HTML;
+      // What every current browser (Chrome, Safari, Firefox) sends with a request. Bot protection
+      // (Akamai, Cloudflare) holds a request without them until it times out. Only the headers of
+      // the response are read, so the encoding of the body does not matter.
       const headers = {
         'user-agent': userAgent || 'Mozilla/5.0 (WEBARQ QA)',
         accept,
         'accept-language': locale ? `${locale},${locale.split('-')[0]};q=0.9,en;q=0.5` : 'en;q=0.9',
+        'accept-encoding': 'gzip, deflate, br',
+        ...(page ? { 'upgrade-insecure-requests': '1', 'sec-fetch-dest': 'document', 'sec-fetch-mode': 'navigate', 'sec-fetch-site': 'none', 'sec-fetch-user': '?1' } : { 'sec-fetch-dest': 'empty', 'sec-fetch-mode': 'no-cors', 'sec-fetch-site': 'cross-site' }),
         ...(sent.length && { cookie: sent.map(([n, v]) => `${n}=${v}`).join('; ') }),
         ...(auth.has(url.origin) && { authorization: auth.get(url.origin) }),
       };

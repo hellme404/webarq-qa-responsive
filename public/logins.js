@@ -159,6 +159,12 @@ export function startExtras() {
   return { auth: loadAuth(), ...(shared && { storageState: shared.state }) };
 }
 
+/** Whether a saved password or a login shared from a device goes along with these pages. */
+export function usesLogins(urls) {
+  const { auth, storageState } = startExtras();
+  return Boolean(urls.length && (storageState || urls.some((u) => auth.some((a) => a.origin === originOf(u)))));
+}
+
 /* ---------------- Messages from a device ---------------- */
 
 /** @returns {boolean} true if the message was for this module */

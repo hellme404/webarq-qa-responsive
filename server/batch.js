@@ -1,10 +1,8 @@
 /* Batch screenshots: a list of URLs × a set of devices, captured in the background with the same
- * device identity as the live panes (openDevicePage). Images are kept on disk for an hour, shown as
- * a gallery in the client and downloadable as one ZIP. */
+ * device identity as the live panes (openDevicePage). Images are saved with the batch (server/store.js,
+ * kept for HISTORY_DAYS), shown as a gallery in the client and downloadable as one ZIP. */
 
 import fs from 'node:fs/promises';
-import { rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
@@ -14,12 +12,8 @@ import { resolveDevice } from './devices.js';
 import { openDevicePage, credentialsFor, sanitizeAuthList, sanitizeStorageState, normalizeUrl, CodedError } from './session.js';
 import { writeZip } from './zip.js';
 import { sanitizeConditions } from './conditions.js';
-import { createProbe } from './probe.js';
-import { checkSecurity } from './security.js';
-import { collectLinksInPage, createLinkChecker, checkCollectedLinks, MAX_LINKS_PER_PAGE } from './links.js';
+import { createStore, keepMs } from './store.js';
 
-const ROOT = process.env.BATCH_DIR || path.join(os.tmpdir(), 'wqa-batch');
-const KEEP_MS = Number(process.env.BATCH_KEEP_MIN || 60) * 60_000;
 const CONCURRENCY = Math.max(1, Number(process.env.BATCH_CONCURRENCY || 2)); // devices captured at once
 const MAX_URLS = 200;
 const MAX_DEVICES = 24;
@@ -28,25 +22,34 @@ const MAX_RUNNING = 2;
 const ENGINES = new Set(['chromium', 'webkit', 'firefox']);
 const WAIT_CHOICES = [0, 500, 1000, 2000, 3000, 5000, 10000];
 
-/** @type {Map<string, object>} */
-const batches = new Map();
-
-// Images of an earlier run of the server are of no use any more.
-rmSync(ROOT, { recursive: true, force: true });
-setInterval(() => {
-  const now = Date.now();
-  // Keep a batch that a running before / after comparison still reads from.
-  const inUse = new Set([...batches.values()].filter((x) => x.status === 'running').flatMap((x) => [...x.refs.values()].map((r) => r.dir)));
-  for (const b of batches.values()) if (b.finishedAt && now - b.finishedAt > KEEP_MS && !inUse.has(b.dir)) removeBatch(b.id);
-}, 5 * 60_000).unref();
+// Running batches in memory, finished ones on disk. Staging passwords and cookies are not saved.
+const store = createStore('batch', {
+  entry: (b) => ({
+    id: b.id,
+    status: b.status,
+    createdAt: b.createdAt,
+    label: zipName(b),
+    start: b.urls[0],
+    urls: b.urls.length,
+    devices: b.devices.length,
+    ok: b.items.filter((it) => it.status === 'ok').length,
+    compare: b.compare?.mode || null,
+  }),
+  toDisk: ({ dir, refs, auth, storageState, cancelled, removed, ...rest }) => rest,
+  fromDisk: (data, dir) => ({ ...data, dir, refs: new Map(), auth: [], storageState: undefined, cancelled: false }),
+  // A running before / after batch copies the images of its "before" batch when it starts.
+  inUse: () => store.running().filter((b) => b.status === 'running' && b.compare?.mode === 'batch').map((b) => b.compare.baseline.id),
+});
+const runningCount = () => store.running().filter((b) => b.status === 'running').length;
 
 const httpError = (status, code, params, message) => Object.assign(new CodedError(code, params, message), { status });
 
 /* ---------------- Create ---------------- */
 
+const busyError = () => httpError(429, 'batch_busy', { max: MAX_RUNNING }, `${MAX_RUNNING} batches are already running. Wait for one to finish.`);
+
 export async function createBatch(body = {}) {
-  const running = [...batches.values()].filter((b) => b.status === 'running').length;
-  if (running >= MAX_RUNNING) throw httpError(429, 'batch_busy', { max: MAX_RUNNING }, `${MAX_RUNNING} batches are already running. Wait for one to finish.`);
+  if (runningCount() >= MAX_RUNNING) throw busyError();
 
   const urls = [];
   for (const raw of Array.isArray(body.urls) ? body.urls : []) {
@@ -75,12 +78,12 @@ export async function createBatch(body = {}) {
   if (!devices.length) throw httpError(400, 'batch_no_devices', {}, 'Pick at least one device.');
 
   // Visual comparison: the same paths on another site (A vs B), or an earlier batch (before / after).
-  const compare = parseCompare(body.compare, urls);
+  const compare = await parseCompare(body.compare, urls);
   const shots = urls.length * devices.length * (compare?.mode === 'origin' ? 2 : 1);
   if (shots > MAX_ITEMS) throw httpError(400, 'batch_too_many_items', { max: MAX_ITEMS, n: shots }, `${shots} screenshots is too many (max ${MAX_ITEMS}).`);
 
   const id = crypto.randomUUID();
-  const dir = path.join(ROOT, id);
+  const dir = store.dir(id);
   await fs.mkdir(dir, { recursive: true });
   const batch = {
     id,
@@ -111,14 +114,8 @@ export async function createBatch(body = {}) {
     items: [],
     cancelled: false,
     compare: compare && { mode: compare.mode, origin: compare.origin, baseline: compare.baseline && { id: compare.baseline.id, createdAt: compare.baseline.createdAt } },
-    refs: new Map(), // before/after: item i → the earlier batch's image (not sent to the client)
-    // Security headers and broken links: once per URL, on the first device (see pageChecks).
-    checks: { security: Boolean(body.checks?.security), links: Boolean(body.checks?.links) },
-    pages: null,
-    work: [],
-    abort: new AbortController(),
+    refs: new Map(), // before/after: item i → the earlier batch's image, copied in when the run starts
   };
-  if (batch.checks.security || batch.checks.links) batch.pages = urls.map((url, u) => ({ u, url }));
   // Item i = url u on device k, row by row: the gallery shows one row per URL.
   urls.forEach((url, u) => devices.forEach((_, k) => batch.items.push({ i: batch.items.length, u, k, url, status: 'pending' })));
   if (compare?.mode === 'origin') {
@@ -142,7 +139,11 @@ export async function createBatch(body = {}) {
       batch.refs.set(it.i, { dir: prev.dir, i: old.i });
     }
   }
-  batches.set(id, batch);
+  if (runningCount() >= MAX_RUNNING) {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+    throw busyError();
+  }
+  store.start(batch);
 
   run(batch, devices).catch((err) => console.error('[batch]', err));
   return summary(batch);
@@ -151,14 +152,29 @@ export async function createBatch(body = {}) {
 /* ---------------- Run ---------------- */
 
 async function run(batch, devices) {
+  await copyRefs(batch);
   const queue = devices.map((d, k) => ({ ...d, k }));
   const worker = async () => {
     for (let job = queue.shift(); job; job = queue.shift()) await runDevice(batch, job);
   };
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
-  await Promise.allSettled(batch.work); // link checks still going after the last screenshot
   batch.status = batch.cancelled ? 'cancelled' : 'done';
   batch.finishedAt = Date.now();
+  await store.finish(batch);
+}
+
+/**
+ * Before / after: the "before" images go into this batch's own folder (a hard link, so no extra room
+ * on most disks), so the comparison stays complete when the earlier batch is deleted or expires.
+ */
+async function copyRefs(batch) {
+  for (const [i, ref] of batch.refs) {
+    for (const ext of ['png', 'jpg']) {
+      const from = path.join(ref.dir, `${ref.i}.${ext}`);
+      const to = path.join(batch.dir, `${i}.b.${ext}`);
+      await fs.link(from, to).catch(() => fs.copyFile(from, to)).catch(() => {});
+    }
+  }
 }
 
 async function runDevice(batch, job) {
@@ -192,7 +208,6 @@ async function runDevice(batch, job) {
       page.on('response', (r) => r.status() >= 400 && counts.failed++);
       page.on('dialog', (d) => d.accept().catch(() => {}));
       info.engineVersion = opened.engineVersion;
-      if (job.k === 0) batch.userAgent = opened.identity?.userAgent;
     }
   };
   const firstLine = (err) => String(err?.message || err).split('\n')[0].slice(0, 300);
@@ -215,11 +230,9 @@ async function runDevice(batch, job) {
       // The page may be unusable now (crash, closed target): start the next URL on a fresh one.
       await close();
     }
-    if (job.k === 0 && batch.pages) await pageChecks(batch, item, item.status === 'ok' ? opened : null);
     item.ms = Date.now() - started;
     if (batch.compare?.mode === 'batch' && item.cmp === 'pending') {
-      const ref = batch.refs.get(item.i);
-      if (item.status === 'ok') await diffItem(batch, item, path.join(ref.dir, `${ref.i}.png`));
+      if (item.status === 'ok') await diffItem(batch, item, path.join(batch.dir, `${item.i}.b.png`));
       else item.cmp = 'none';
     }
   }
@@ -247,99 +260,6 @@ async function runDevice(batch, job) {
     }
   }
   await close();
-}
-
-/* ---------------- Security headers + broken links ---------------- */
-
-const isAbort = (err) => err?.name === 'AbortError' || /cancelled|aborted/i.test(String(err?.message));
-
-function requesters(batch) {
-  if (!batch.probe) {
-    const identity = { userAgent: batch.userAgent, cookies: batch.storageState?.cookies || [], authList: batch.auth, locale: batch.conditions.locale };
-    batch.probe = createProbe(identity);
-    batch.checker = createLinkChecker({ ...identity, signal: batch.abort.signal });
-  }
-  return batch;
-}
-
-/**
- * Per URL, on the first device, after its screenshot: collect the links from the rendered page
- * now (the next URL replaces it), then check them and the security headers in the background
- * while the screenshots go on. One checker for the whole batch: a menu link on every page is
- * requested once.
- */
-async function pageChecks(batch, item, opened) {
-  const page = batch.pages[item.u];
-  const { probe, checker } = requesters(batch);
-  if (batch.cancelled) return;
-  if (batch.checks.security) {
-    page.security = { state: 'running' };
-    batch.work.push(
-      checkSecurity(probe, item.url, { signal: batch.abort.signal }).then(
-        (result) => (page.security = { state: 'done', result }),
-        (err) => (page.security = { state: isAbort(err) ? 'cancelled' : 'error', error: String(err?.message || err).slice(0, 200) }),
-      ),
-    );
-  }
-  if (!batch.checks.links) return;
-  if (!opened) {
-    page.links = { status: 'error', error: item.error || 'no page' };
-    return;
-  }
-  const collected = await opened.page.evaluate(collectLinksInPage, { max: MAX_LINKS_PER_PAGE }).catch((err) => ({ error: String(err?.message || err).split('\n')[0] }));
-  if (collected.error) {
-    page.links = { status: 'error', error: collected.error.slice(0, 200) };
-    return;
-  }
-  page.links = { status: 'running', done: 0, total: collected.links.length };
-  batch.work.push(
-    checkCollectedLinks({ collected, checker, onProgress: (done) => (page.links.done = done) }).then(
-      (r) => (page.links = { status: 'done', done: r.total, ...r }),
-      (err) => (page.links = { ...page.links, status: isAbort(err) ? 'cancelled' : 'error', error: String(err?.message || err).slice(0, 200) }),
-    ),
-  );
-}
-
-const LEVEL_RANK = { ok: 0, info: 1, warn: 2, fail: 3 };
-
-/** Every checked link of the batch, once, with the pages it is on (problems first). */
-export function batchLinks(b) {
-  const all = new Map();
-  for (const p of b.pages || []) {
-    if (p.links?.status !== 'done') continue;
-    for (const l of p.links.links) {
-      const hit = all.get(l.url);
-      if (hit) {
-        hit.pages.push(p.u);
-        hit.count += l.count;
-      } else all.set(l.url, { ...l, pages: [p.u] });
-    }
-  }
-  return [...all.values()].sort((x, y) => LEVEL_RANK[y.level] - LEVEL_RANK[x.level] || y.pages.length - x.pages.length || x.url.localeCompare(y.url));
-}
-
-/** What the client needs of the checks: per page a short summary, plus the problem links of the batch. */
-function checksSummary(b) {
-  if (!b.pages) return null;
-  const pages = b.pages.map((p) => ({
-    u: p.u,
-    security: p.security && (p.security.result ? { state: 'done', ...pick(p.security.result, ['finalUrl', 'status', 'redirects', 'error', 'detail', 'checks']) } : p.security),
-    links: p.links && { status: p.links.status, done: p.links.done || 0, total: p.links.total || 0, counts: p.links.counts, staging: p.links.staging, anchors: p.links.anchors, truncated: p.links.truncated, error: p.links.error },
-  }));
-  const links = batchLinks(b);
-  const problems = links.filter((l) => l.level === 'fail' || l.level === 'warn');
-  return {
-    ...b.checks,
-    pages,
-    links: {
-      total: links.length,
-      done: pages.reduce((n, p) => n + (p.links?.done || 0), 0),
-      todo: pages.reduce((n, p) => n + (p.links?.total || 0), 0),
-      counts: { fail: links.filter((l) => l.level === 'fail').length, warn: problems.length - links.filter((l) => l.level === 'fail').length, info: links.filter((l) => l.level === 'info').length },
-      staging: links.filter((l) => l.reasons.includes('staging')).length,
-      problems: problems.slice(0, 500).map((l) => ({ url: l.url, kind: l.kind, tag: l.tag, text: l.text, status: l.status, finalUrl: l.finalUrl, redirects: l.redirects, chain: l.chain, error: l.error, level: l.level, reasons: l.reasons, pages: l.pages.slice(0, 50), pageCount: l.pages.length })),
-    },
-  };
 }
 
 /** Load one URL and save `<base>.png` (+ `<base>.jpg` thumbnail). Returns what the gallery shows. */
@@ -385,7 +305,7 @@ async function capture(batch, opened, url, base) {
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 
-function parseCompare(input, urls) {
+async function parseCompare(input, urls) {
   if (!input || typeof input !== 'object' || !input.mode || input.mode === 'off') return null;
   if (input.mode === 'origin') {
     let origin;
@@ -398,7 +318,7 @@ function parseCompare(input, urls) {
     return { mode: 'origin', origin };
   }
   if (input.mode === 'batch') {
-    const baseline = batches.get(String(input.id || ''));
+    const baseline = await store.find(String(input.id || ''));
     if (!baseline || baseline.status === 'running') throw httpError(400, 'compare_no_baseline', {}, 'The earlier batch is no longer on the server.');
     return { mode: 'batch', baseline };
   }
@@ -436,12 +356,9 @@ async function diffItem(batch, item, refPng) {
   }
 }
 
-/** Finished batches still on the server, newest first: the "before" side of a before / after check. */
+/** Finished batches with screenshots, newest first: to open again, or as the "before" of a before / after check. */
 export function listBatches() {
-  return [...batches.values()]
-    .filter((b) => b.status !== 'running' && b.items.some((it) => it.status === 'ok'))
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map((b) => ({ id: b.id, createdAt: b.createdAt, label: zipName(b), urls: b.urls.length, devices: b.devices.length, ok: b.items.filter((it) => it.status === 'ok').length }));
+  return store.lines().filter((b) => b.status !== 'running' && b.ok > 0);
 }
 
 /** Scroll to the bottom in steps so lazy images and scroll animations load, then back to the top. */
@@ -465,9 +382,9 @@ function autoScroll(page) {
 
 /* ---------------- Read / cancel ---------------- */
 
-export function getBatch(id) {
-  const b = batches.get(id);
-  if (!b) throw httpError(404, 'batch_gone', {}, 'This batch no longer exists (results are kept for an hour).');
+export async function getBatch(id) {
+  const b = await store.find(id);
+  if (!b) throw httpError(404, 'batch_gone', {}, 'This batch is no longer on the server: it was deleted or is past its keeping time.');
   return b;
 }
 
@@ -479,7 +396,7 @@ export function summary(b) {
     status: b.status,
     createdAt: b.createdAt,
     finishedAt: b.finishedAt,
-    expiresAt: b.finishedAt ? b.finishedAt + KEEP_MS : null,
+    expiresAt: b.finishedAt ? b.finishedAt + keepMs() : null,
     fullPage: b.fullPage,
     autoScroll: b.autoScroll,
     waitMs: b.waitMs,
@@ -492,24 +409,20 @@ export function summary(b) {
     ok: b.items.filter((it) => it.status === 'ok').length,
     failed: b.items.filter((it) => it.status === 'error').length,
     items: b.items,
-    checks: checksSummary(b),
   };
 }
 
-export function cancelBatch(id) {
-  const b = getBatch(id);
-  b.cancelled = true;
-  b.abort.abort();
+export async function cancelBatch(id) {
+  const b = await getBatch(id);
+  if (b.status === 'running') b.cancelled = true;
   return summary(b);
 }
 
-export function removeBatch(id) {
-  const b = batches.get(id);
-  if (!b) return;
-  b.cancelled = true;
-  b.abort.abort();
-  batches.delete(id);
-  fs.rm(b.dir, { recursive: true, force: true }).catch(() => {});
+/** Delete a batch for good (a running one stops). */
+export async function removeBatch(id) {
+  const b = store.live.get(String(id));
+  if (b) b.cancelled = true;
+  await store.discard(id);
 }
 
 /** variant: '' = A, 'b' = the compared page (B or "before"), 'diff' = the difference image. */
@@ -523,8 +436,7 @@ export function shotPath(b, i, thumb, variant = '') {
   }
   if (variant === 'b') {
     if (!item.ref) throw none();
-    const ref = b.refs.get(item.i);
-    return ref ? path.join(ref.dir, `${ref.i}.${thumb ? 'jpg' : 'png'}`) : path.join(b.dir, `${item.i}.b.${thumb ? 'jpg' : 'png'}`);
+    return path.join(b.dir, `${item.i}.b.${thumb ? 'jpg' : 'png'}`);
   }
   if (item.status !== 'ok') throw none();
   return path.join(b.dir, `${item.i}.${thumb ? 'jpg' : 'png'}`);
@@ -639,42 +551,6 @@ function summaryCsv(b) {
   return lines.join('\r\n');
 }
 
-/** Every checked link (problems first) and every #anchor with no target, with the pages they are on. */
-export function linksCsv(b) {
-  const head = ['level', 'problem', 'url', 'type', 'element', 'http_status', 'final_url', 'redirects', 'error', 'pages', 'found_on', 'link_text'];
-  const lines = [head.join(',')];
-  const pageList = (us) => us.slice(0, 10).map((u) => b.urls[u]).join(' | ') + (us.length > 10 ? ` | +${us.length - 10}` : '');
-  for (const l of batchLinks(b)) {
-    lines.push([l.level, l.reasons.join(' '), l.url, l.kind, l.tag, l.status ?? '', l.finalUrl !== l.url ? l.finalUrl : '', l.redirects || '', l.error || '', l.pages.length, pageList(l.pages), l.text].map(csv).join(','));
-  }
-  for (const p of b.pages || []) {
-    for (const a of p.links?.anchors || []) lines.push(['warn', 'missing_anchor', new URL(a.href, p.url).href, 'anchor', 'a', '', '', '', '', 1, p.url, a.text].map(csv).join(','));
-  }
-  return lines.join('\r\n');
-}
-
-export function checkValueText(c) {
-  const v = c.value;
-  if (v && typeof v === 'object') return [v.protocol, v.issuer, v.validTo && `valid until ${v.validTo.slice(0, 10)} (${v.daysLeft} days)`, v.error].filter(Boolean).join(' · ');
-  return v ?? '';
-}
-
-/** One row per page and check. */
-export function securityCsv(b) {
-  const head = ['page', 'final_url', 'http_status', 'check', 'level', 'value', 'details'];
-  const lines = [head.join(',')];
-  for (const p of b.pages || []) {
-    const r = p.security?.result;
-    if (!r) {
-      if (p.security) lines.push([p.url, '', '', 'request', 'error', '', p.security.error || p.security.state].map(csv).join(','));
-      continue;
-    }
-    if (r.error) lines.push([p.url, r.finalUrl, '', 'request', 'fail', r.error, r.detail || ''].map(csv).join(','));
-    for (const c of r.checks) lines.push([p.url, r.finalUrl, r.status ?? '', c.id, c.level, checkValueText(c), (c.examples || []).join(' | ')].map(csv).join(','));
-  }
-  return lines.join('\r\n');
-}
-
 export async function streamZip(b, res) {
   const folder = zipName(b);
   res.setHeader('Content-Type', 'application/zip');
@@ -682,8 +558,6 @@ export async function streamZip(b, res) {
   async function* entries() {
     yield { name: `${folder}/index.html`, data: Buffer.from(indexHtml(b)) };
     yield { name: `${folder}/summary.csv`, data: Buffer.from(`﻿${summaryCsv(b)}`) };
-    if (b.checks.links) yield { name: `${folder}/links.csv`, data: Buffer.from(`﻿${linksCsv(b)}`) };
-    if (b.checks.security) yield { name: `${folder}/security.csv`, data: Buffer.from(`﻿${securityCsv(b)}`) };
     for (const it of b.items) {
       if (it.status !== 'ok') continue;
       const data = await fs.readFile(path.join(b.dir, `${it.i}.png`)).catch(() => null);

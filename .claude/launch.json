@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["server/index.js"],
       "port": 5177
+    },
+    {
+      "name": "mobile-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["tests/mobile-demo.mjs"],
+      "port": 5188
     }
   ]
 }

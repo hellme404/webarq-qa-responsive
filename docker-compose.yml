@@ -13,9 +13,19 @@ services:
       MAX_SESSIONS: ${MAX_SESSIONS:-12}
       IDLE_MINUTES: ${IDLE_MINUTES:-15}
       BATCH_CONCURRENCY: ${BATCH_CONCURRENCY:-2}
-      BATCH_KEEP_MIN: ${BATCH_KEEP_MIN:-60}
+      HISTORY_DAYS: ${HISTORY_DAYS:-30}
+      HISTORY_MAX_GB: ${HISTORY_MAX_GB:-10}
       STAGING_HOSTS: ${STAGING_HOSTS:-}
+      SITECHECK_MAX_PAGES: ${SITECHECK_MAX_PAGES:-500}
+      SITECHECK_CONCURRENCY: ${SITECHECK_CONCURRENCY:-2}
+      PERF_MAX_RUNS: ${PERF_MAX_RUNS:-100}
+    # Saved results (batches, Security & Link, Lighthouse, load tests) outlive the container.
+    volumes:
+      - qa-data:/app/data
     # Chromium uses /dev/shm for rendering; Docker's default 64 MB makes tabs crash.
     shm_size: "2gb"
     # Roughly 250 MB per open device plus batches: 12 devices ≈ 4 GB.
     mem_limit: ${QA_MEMORY:-6g}
+
+volumes:
+  qa-data:
