@@ -335,7 +335,7 @@ test('use an app: screen, install, evidence, conditions, performance, record and
     await p.call('condition', { key: 'locale', value: 'id-ID' });
     await p.call('condition', { key: 'permission', value: { name: 'android.permission.CAMERA', granted: true } });
     const { conditions: c, app } = await p.call('condition', { key: 'offline', value: true });
-    assert.deepEqual([c.dark, c.font, c.rotation, c.locale, c.offline], [true, 1.3, 'landscape', 'id-ID', true]);
+    assert.deepEqual([c.dark, c.font, c.rotation, c.held, c.locale, c.offline], [true, 1.3, 'landscape', false, 'id-ID', true]);
     assert.equal(app.permissions.find((x) => /CAMERA/.test(x.name)).granted, true);
     await assert.rejects(p.call('condition', { key: 'locale', value: 'x; reboot' }), code('mb_bad_locale'));
     await assert.rejects(p.call('condition', { key: 'font', value: 9 }), code('mb_condition_failed'));

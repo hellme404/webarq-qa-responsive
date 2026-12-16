@@ -1,4 +1,5 @@
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -10,7 +11,7 @@ import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
 import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadSample, loadTestRunning, tryLoadPlan, timelineCsv, aggregateCsv, errorsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
 import { CodedError } from './session.js';
-import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem, LIMITS as PERF_LIMITS } from './perf.js';
+import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem } from './perf.js';
 import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, seoCsv, a11yCsv, pagesCsv, fileStem } from './sitecheck.js';
 import * as mobile from './mobile.js';
 import { streamReport } from './mobile-report.js';
@@ -121,7 +122,7 @@ app.post(
     return createPerfCheck(req.body);
   }),
 );
-app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), limits: PERF_LIMITS, history: historyInfo() })));
+app.get('/api/perfs', api(() => ({ checks: listPerfChecks(), history: historyInfo() })));
 app.get('/api/perf/:id', api(async (req) => perfSummary(await getPerfCheck(req.params.id))));
 app.delete('/api/perf/:id', api((req) => (req.query.purge ? purge(removePerfCheck)(req.params.id) : cancelPerfCheck(req.params.id))));
 app.get('/api/perf/:id/item/:i', api(async (req) => itemDetail(await getPerfCheck(req.params.id), req.params.i)));
@@ -199,7 +200,13 @@ app.post(
   '/api/mobile/virtual',
   api(async (req) => {
     if (apptest.appTestRunning()) throw Object.assign(new CodedError('mb_apptest_busy', {}, 'A test is running already: wait for it or stop it.'), { status: 409 });
-    const p = await virtual.startPhone(req.body);
+    const { model, api: version, apk, fast, again } = req.body || {};
+    const app = apk ? await apptest.appFor(apk, version) : null;
+    // How the screen is drawn is fixed when a phone starts: for the other way, or when it was lost, it has to start again.
+    const on = virtual.virtualPhones().find((p) => p.model === model && p.api === String(version) && p.state !== 'stopping');
+    const other = !virtual.FIXED_GPU && typeof fast === 'boolean' && on?.fast !== fast;
+    if (on && (again === true || on.broken || other)) await mobile.stopVirtual(on.name);
+    const p = await virtual.startPhone({ model, api: version, app, fast });
     return { name: p.name, serial: p.serial };
   }),
 );
@@ -250,7 +257,7 @@ app.use('/fonts/plus-jakarta-sans', express.static(path.join(root, '..', 'node_m
 server.on('upgrade', (req, socket, head) => {
   const { pathname, searchParams } = new URL(req.url, 'http://localhost');
   if (pathname === '/ws/mobile' && authorized(req.headers.authorization) && sameOrigin(req)) {
-    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || ''));
+    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || '', /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '')));
     return;
   }
   if (pathname !== '/ws' || !authorized(req.headers.authorization)) {
@@ -272,11 +279,12 @@ function sameOrigin(req) {
 }
 
 /** One socket = one phone or emulator in use (see mobile.js). Commands: { id, cmd, args } → { t: 'reply', id, … }. */
-async function mobileSocket(ws, serial) {
+async function mobileSocket(ws, serial, local) {
   const json = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
   const problem = (err) => ({ error: String(err?.message || err).split('\n')[0], code: err?.code, params: err?.params });
   const client = {
     json,
+    local, // a page on this computer: size of the pictures does not matter
     frame: (buf) => new Promise((resolve) => (ws.readyState === ws.OPEN ? ws.send(buf, { binary: true }, () => resolve()) : resolve())),
   };
   let session = null;
@@ -345,6 +353,18 @@ wss.on('connection', (ws) => {
     sessions.delete(session);
     session.dispose();
   });
+});
+
+// Started twice: stop here. Reading the saved results removes the folders of unfinished runs, and for a
+// second server those are the ones the first is working on.
+await new Promise((resolve) => {
+  const probe = net.createServer();
+  probe.once('error', (err) => {
+    if (err.code !== 'EADDRINUSE') console.error(err.message);
+    else console.error(`Port ${PORT} is in use: the dashboard is probably running already. Open http://localhost:${PORT}, or stop that one first (or set another PORT).`);
+    process.exit(1);
+  });
+  probe.listen(PORT, HOST, () => probe.close(resolve));
 });
 
 // Saved results (server/store.js): read before the first request can ask for one.

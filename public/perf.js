@@ -6,7 +6,7 @@
 
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
-import { loadAuth, startExtras } from './logins.js';
+import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
 import { initLoad, renderLoad } from './loadtest.js';
 
@@ -19,26 +19,23 @@ const MAX_RUNS = 100;
 const SECONDS_PER_RUN = 25;
 const CATS = ['performance', 'accessibility', 'best-practices', 'seo'];
 const METRIC_KEYS = ['lcp', 'cls', 'tbt'];
-const DEFAULT_DEVICE = { mobile: 'pixel-8', desktop: 'desktop-1366' };
 
 addStrings({
   en: {
     'mod.perf': 'Performance',
     'pf.title': 'Performance',
-    'pf.lead': 'Lighthouse for one page, a list of pages or a sitemap, as a phone and / or a desktop, with Lighthouse\'s standard throttling (as PageSpeed Insights). Pages below your limits are flagged; compare with an earlier measurement to see what a deploy changed.',
+    'pf.lead': 'Scores for performance, accessibility, best practices and SEO, measured with Lighthouse\'s standard screens and network, as PageSpeed Insights does.',
     'pf.profile': 'Measure as',
     'pf.profile.mobile': 'Mobile',
     'pf.profile.desktop': 'Desktop',
-    'pf.profile.both': 'Mobile + desktop',
-    'pf.mobileDevice': 'Phone',
-    'pf.desktopDevice': 'Desktop',
+    'pf.profile.both': 'Both',
     'pf.repeat': 'Runs per page',
     'pf.repeat1': 'Once',
-    'pf.repeat3': '3×, keep the median',
-    'pf.repeatTitle': 'The performance score moves by a few points between runs. 3 runs give a steadier number and take 3 times as long.',
+    'pf.repeat3': '3× (steadier)',
+    'pf.repeatTitle': 'The performance score moves by a few points between runs. With 3 runs the median is kept: a steadier number that takes 3 times as long.',
     'pf.compare': 'Compare with',
     'pf.compareNone': 'Nothing',
-    'pf.compareItem': ({ host, time, n }) => `${host} · ${time} (${n} page${n === 1 ? '' : 's'})`,
+    'pf.compareItem': ({ time, n }) => `${time} (${n} page${n === 1 ? '' : 's'})`,
     'pf.compareTitle': 'An earlier measurement of the same pages, for example before a deploy. A score that falls by 10 points or more is flagged.',
     'pf.estimate': ({ n, min }) => `${n} Lighthouse run${n === 1 ? '' : 's'} · about ${min} min`,
     'pf.tooMany': ({ n, max }) => `${n} runs: at most ${max} per measurement. Fewer pages, one profile or one run per page.`,
@@ -101,20 +98,18 @@ addStrings({
   id: {
     'mod.perf': 'Performa',
     'pf.title': 'Performa',
-    'pf.lead': 'Lighthouse untuk satu halaman, daftar halaman, atau sitemap, sebagai ponsel dan/atau desktop, dengan throttling standar Lighthouse (sama seperti PageSpeed Insights). Halaman di bawah batas ditandai; bandingkan dengan pengukuran sebelumnya untuk melihat apa yang berubah setelah deploy.',
+    'pf.lead': 'Skor performa, aksesibilitas, praktik terbaik, dan SEO, diukur dengan layar dan jaringan standar Lighthouse, sama seperti PageSpeed Insights.',
     'pf.profile': 'Ukur sebagai',
     'pf.profile.mobile': 'Mobile',
     'pf.profile.desktop': 'Desktop',
-    'pf.profile.both': 'Mobile + desktop',
-    'pf.mobileDevice': 'Ponsel',
-    'pf.desktopDevice': 'Desktop',
+    'pf.profile.both': 'Keduanya',
     'pf.repeat': 'Run per halaman',
     'pf.repeat1': 'Sekali',
-    'pf.repeat3': '3×, ambil median',
-    'pf.repeatTitle': 'Skor performa bisa naik-turun beberapa poin antar-run. 3 run memberi angka yang lebih stabil, tapi waktunya 3× lipat.',
+    'pf.repeat3': '3× (lebih stabil)',
+    'pf.repeatTitle': 'Skor performa bisa naik-turun beberapa poin antar-run. Dengan 3 run, yang dipakai adalah median: angkanya lebih stabil, tapi waktunya 3× lipat.',
     'pf.compare': 'Bandingkan dengan',
     'pf.compareNone': 'Tidak',
-    'pf.compareItem': ({ host, time, n }) => `${host} · ${time} (${n} halaman)`,
+    'pf.compareItem': ({ time, n }) => `${time} (${n} halaman)`,
     'pf.compareTitle': 'Pengukuran sebelumnya untuk halaman yang sama, misalnya sebelum deploy. Skor yang turun 10 poin atau lebih ditandai.',
     'pf.estimate': ({ n, min }) => `${n} run Lighthouse · sekitar ${min} menit`,
     'pf.tooMany': ({ n, max }) => `${n} run: maksimal ${max} per pengukuran. Kurangi halaman, pilih satu profil, atau satu run per halaman.`,
@@ -176,11 +171,10 @@ addStrings({
   },
 });
 
-let ctx = { root: null, devices: () => [], visible: () => false, badge: () => {}, show: () => {} };
+let ctx = { root: null, visible: () => false, badge: () => {}, show: () => {} };
 let current = null; // latest summary from the server
 let history = [];
 let historyInfo = null; // how long the server keeps results
-let limits = null; // the fixed limits, from the server
 let pollTimer = null;
 let ticker = null;
 let view = null; // the results skeleton, built once per measurement
@@ -192,10 +186,11 @@ const pushBadge = () => ctx.badge(badges.lighthouse || badges.load);
 const form = loadForm();
 
 function loadForm() {
-  const base = { mode: 'single', url: '', urls: '', sitemap: '', profile: 'both', devices: { ...DEFAULT_DEVICE }, repeat: 1, compareWith: '' };
+  const base = { mode: 'single', url: '', urls: '', sitemap: '', profile: 'both', repeat: 1, compareWith: '' };
   try {
     const saved = JSON.parse(localStorage.getItem(FORM_KEY) || '{}');
-    return { ...base, ...saved, devices: { ...base.devices, ...saved.devices }, compareWith: '' };
+    delete saved.devices; // forms saved before 16 Dec 2026
+    return { ...base, ...saved, compareWith: '' };
   } catch {
     return base;
   }
@@ -252,7 +247,7 @@ const limitsText = (l) =>
 
 /* ---------------- Module life ---------------- */
 
-/** Same shape as initSiteCheck: root, devices, visible, badge, show. */
+/** Same shape as initSiteCheck, without the devices: root, visible, badge, show. */
 export function initPerf(c) {
   ctx = { ...ctx, ...c };
   initLoad({
@@ -353,7 +348,6 @@ function refreshHistory() {
     .then((res) => {
       history = res.checks;
       historyInfo = res.history || null;
-      limits = res.limits;
       if (ctx.visible() && !current) draw();
       else if (view?.history) fillHistory(view.history);
     })
@@ -412,7 +406,7 @@ function drawSetup() {
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
     fields.push(el('div', { className: 'sc-row' }, [input]));
-    setTimeout(() => input.focus(), 0);
+    if (!form.url) setTimeout(() => input.focus(), 0);
   } else if (form.mode === 'sitemap') {
     const sm = el('input', { type: 'text', className: 'sc-input', value: form.sitemap, placeholder: t('sc.sitemapPh'), spellcheck: false });
     const read = el('button', { type: 'button', className: 'btn', textContent: t('sc.readSitemap') });
@@ -451,55 +445,45 @@ function drawSetup() {
     fields.push(area);
   }
 
-  /* Profiles, devices, runs, comparison */
-  const profile = segmented(
+  /* As what, how often, and (once this site has been measured before) compared with what. */
+  const field = (label, control, title = '') => el('div', { className: 'pf-field', title }, [el('span', { textContent: label }), control]);
+  const pick = (label, options, value, onPick) => {
+    const group = segmented(options, value, onPick);
+    group.ariaLabel = label;
+    return group;
+  };
+  const profile = pick(
+    t('pf.profile'),
     ['mobile', 'desktop', 'both'].map((p) => [p, t(`pf.profile.${p}`)]),
     form.profile,
     (p) => ((form.profile = p), redraw()),
   );
-  const devices = ctx.devices();
-  const deviceSelect = (kind) => {
-    const cats = kind === 'mobile' ? ['mobile', 'tablet'] : ['desktop'];
-    const sel = el(
-      'select',
-      {},
-      cats.map((cat) =>
-        el(
-          'optgroup',
-          { label: { desktop: 'Desktop', tablet: 'Tablet', mobile: 'Mobile' }[cat] },
-          devices.filter((d) => d.category === cat).map((d) => el('option', { value: d.id, textContent: `${d.name} · ${d.viewport.width}×${d.viewport.height}`, selected: d.id === form.devices[kind] })),
-        ),
-      ),
-    );
-    sel.addEventListener('change', () => {
-      form.devices[kind] = sel.value;
-      saveForm();
-    });
-    return el('label', {}, [el('span', { textContent: t(kind === 'mobile' ? 'pf.mobileDevice' : 'pf.desktopDevice') }), sel]);
-  };
-  const repeat = el('select', { title: t('pf.repeatTitle') }, [el('option', { value: 1, textContent: t('pf.repeat1'), selected: form.repeat !== 3 }), el('option', { value: 3, textContent: t('pf.repeat3'), selected: form.repeat === 3 })]);
-  repeat.addEventListener('change', () => {
-    form.repeat = Number(repeat.value);
-    saveForm();
-    update();
-  });
-  const typed = (form.mode === 'single' ? form.url : form.mode === 'list' ? form.urls.split('\n')[0] : form.sitemap).trim();
-  const site = hostOf(/^https?:\/\//i.test(typed) ? typed : `https://${typed}`, '');
-  const earlier = history.filter((h) => h.status === 'done').sort((a, b) => (hostOf(b.start) === site) - (hostOf(a.start) === site) || b.createdAt - a.createdAt);
-  const compare = el('select', { title: t('pf.compareTitle') }, [
-    el('option', { value: '', textContent: t('pf.compareNone') }),
-    ...earlier.map((h) => el('option', { value: h.id, textContent: t('pf.compareItem', { host: hostOf(h.start), time: timeLabel(h.createdAt), n: h.pages }), selected: h.id === form.compareWith })),
-  ]);
+  const repeat = pick(
+    t('pf.repeat'),
+    [
+      [1, t('pf.repeat1')],
+      [3, t('pf.repeat3')],
+    ],
+    form.repeat === 3 ? 3 : 1,
+    (n) => ((form.repeat = n), redraw()),
+  );
+  const compare = el('select', { ariaLabel: t('pf.compare') });
   compare.addEventListener('change', () => (form.compareWith = compare.value));
-  const options = el('div', { className: 'sc-row pf-options' }, [
-    el('label', {}, [el('span', { textContent: t('pf.profile') }), profile]),
-    ...profilesOf(form.profile).map(deviceSelect),
-    el('label', { title: t('pf.repeatTitle') }, [el('span', { textContent: t('pf.repeat') }), repeat]),
-    earlier.length ? el('label', { title: t('pf.compareTitle') }, [el('span', { textContent: t('pf.compare') }), compare]) : null,
-  ].filter(Boolean));
-
-  /* The fixed limits (server/perf.js LIMITS), shown so testers know what "below the limits" means. */
-  const limitsNote = el('p', { className: 'sc-note pf-limits-line', textContent: limits ? limitsText(limits) : '' });
+  const compareField = field(t('pf.compare'), compare, t('pf.compareTitle'));
+  /** The earlier measurements of the site typed above; nothing to choose from, no field. */
+  function fillCompare() {
+    const site = hostOf(originOf(urls()[0]) || '', '');
+    const earlier = site ? history.filter((h) => h.status === 'done' && hostOf(h.start) === site).sort((a, b) => b.createdAt - a.createdAt) : [];
+    if (!earlier.some((h) => h.id === form.compareWith)) form.compareWith = '';
+    compare.replaceChildren(
+      el('option', { value: '', textContent: t('pf.compareNone') }),
+      ...earlier.map((h) => el('option', { value: h.id, textContent: t('pf.compareItem', { time: timeLabel(h.createdAt), n: h.pages }) })),
+    );
+    compare.value = form.compareWith;
+    compareField.hidden = !earlier.length;
+  }
+  const options = el('div', { className: 'sc-row pf-options' }, [field(t('pf.profile'), profile), field(t('pf.repeat'), repeat, t('pf.repeatTitle')), compareField]);
+  const loginsNote = el('p', { className: 'sc-note', textContent: t('sc.loginsNote') });
 
   const urls = () => (form.mode === 'single' ? [form.url.trim()].filter(Boolean) : form.mode === 'list' ? parseUrls(form.urls) : []);
 
@@ -513,7 +497,6 @@ function drawSetup() {
         body: {
           urls: urls(),
           profiles: profilesOf(form.profile),
-          devices: form.devices,
           repeat: form.repeat,
           compareWith: form.compareWith || undefined,
           auth: extras.auth,
@@ -540,6 +523,8 @@ function drawSetup() {
     estimate.textContent = !n ? '' : over ? t('pf.tooMany', { n, max: MAX_RUNS }) : t('pf.estimate', { n, min: Math.max(1, Math.round((n * SECONDS_PER_RUN) / 60)) });
     estimate.classList.toggle('over', over);
     start.disabled = !n || over;
+    fillCompare();
+    loginsNote.hidden = !usesLogins(urls());
   }
 
   const historyBox = el('div', { className: 'sc-history' });
@@ -551,8 +536,7 @@ function drawSetup() {
         modes,
         ...fields,
         options,
-        limitsNote,
-        el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [estimate, el('p', { className: 'sc-note', textContent: t('sc.loginsNote') })]), start]),
+        el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [estimate, loginsNote]), start]),
       ]),
       el('section', { className: 'sc-card' }, [el('h3', { textContent: t('pf.history') }), historyBox]),
     ]),
@@ -691,7 +675,7 @@ function drawResults() {
   v.bar.style.width = `${s.total ? (s.done / s.total) * 100 : 0}%`;
   v.bar.parentElement.classList.toggle('done', s.status !== 'running');
   v.status.textContent = statusText(s);
-  const profiles = s.profiles.map((p) => `${t(`pf.profile.${p}`)} (${s.devices[p].name})`).join(' + ');
+  const profiles = s.profiles.map((p) => t(`pf.profile.${p}`)).join(' + ');
   v.meta.textContent = [t('pf.meta', { pages: s.pages, profiles, repeat: s.repeat, time: timeLabel(s.createdAt) }), s.compare ? t('pf.comparedWith', { time: timeLabel(s.compare.createdAt) }) : ''].filter(Boolean).join(' · ');
   v.now.textContent = nowText(s);
   v.now.hidden = s.status !== 'running';

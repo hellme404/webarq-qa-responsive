@@ -7,7 +7,7 @@ import './mobile-strings.js';
 import { t } from './i18n.js';
 import { el, toast, serverFetch, confirmDialog, downloadBlob, download } from './dom.js';
 import { initTests, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
-import { initLab, labPanel, refreshLab, pauseLab, labBadge, labApks } from './mobile-lab.js';
+import { initLab, labPanel, refreshLab, pauseLab, labBadge, labApks, startAgain, testedPanel, unfollow } from './mobile-lab.js';
 
 export const MOBILE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
@@ -80,7 +80,7 @@ export function initMobile(c) {
     api,
     errorText,
     redraw,
-    visible: () => ctx.visible() && !dev && start === 'lab',
+    visible: () => ctx.visible() && (dev ? !!dev.state?.auto : start === 'lab'),
     open,
     upload: uploadFile,
     dropBox,
@@ -318,6 +318,8 @@ function open(serial, { quiet = false, tries = 0 } = {}) {
     if (typeof e.data !== 'string') return paint(e.data);
     const msg = JSON.parse(e.data);
     if (msg.t === 'closed') {
+      // The automatic test is done with this phone: back to its result.
+      if (msg.code === 'mb_auto_done' && d.state?.auto) return void (dev === d && leave());
       d.closing = msg;
       return ws.close();
     }
@@ -366,9 +368,17 @@ function onMessage(d, msg) {
     case 'pid':
       for (const l of d.log) if (l.pid === msg.pid) l.app = true;
       return drawLog();
+    case 'live':
+      s.live = msg.on;
+      return undefined;
+    case 'starting':
+      if (s.starting?.step === 'open' && !msg.starting) waitForApp(s.starting.name);
+      s.starting = msg.starting;
+      return drawStarting();
     case 'crash':
       s.crashes.push(msg.crash);
-      toast(t('mb.bug.crashToast', { app: msg.crash.app || '?', title: msg.crash.title.slice(0, 120) }));
+      // Parts of Android that are too busy on a slow computer say little about the app under test.
+      if (!s.pkg || s.pkg === msg.crash.app) toast(t('mb.bug.crashToast', { app: msg.crash.app || '?', title: msg.crash.title.slice(0, 120) }));
       return redraw();
     case 'video':
       s.video = null;
@@ -390,6 +400,7 @@ function onMessage(d, msg) {
       return redraw();
     case 'screen':
       d.screenProblem = msg.ok ? null : errorText(msg);
+      d.screenLost = msg.code === 'mb_screen_lost';
       return drawScreenProblem();
     default:
       return undefined;
@@ -409,16 +420,66 @@ async function loadApps() {
 
 let canvas = null; // kept between redraws, so the picture does not blink
 
+/** Pictures arrive faster than a slow browser draws them: only the newest one waits. */
+let painting = false;
+let nextPicture = null;
 async function paint(blob) {
+  nextPicture = blob;
+  if (painting) return;
+  painting = true;
+  while (nextPicture) {
+    const now = nextPicture;
+    nextPicture = null;
+    await paintOne(now).catch(() => {});
+  }
+  painting = false;
+}
+
+const upright = document.createElement('canvas'); // the screen as the phone is held
+/**
+ * A picture of the live screen: kind (1 RGBA pixels, 2 PNG), quarter turns, width and height in 8 bytes,
+ * then the picture. A screenshot over adb is a PNG without those.
+ */
+async function paintOne(blob) {
+  const d = dev;
+  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
+  if (head[0] > 2) return paintShot(blob);
+  const [kind, turned] = head;
+  const w = (head[2] << 8) | head[3];
+  const h = (head[4] << 8) | head[5];
+  const body = blob.slice(8);
+  const picture = kind === 1 ? new ImageData(new Uint8ClampedArray(await body.arrayBuffer()), w, h) : await createImageBitmap(body);
+  if (dev !== d || !canvas) return;
+  const draw = (to) => (kind === 1 ? to.putImageData(picture, 0, 0) : to.drawImage(picture, 0, 0));
+  fitCanvas(turned % 2 ? h : w, turned % 2 ? w : h);
+  if (turned % 2 && d.cond?.held) {
+    d.cond.held = false; // another app is in front now, and that one does turn
+    if (tab === 'cond') redraw();
+  }
+  const c = canvas.getContext('2d');
+  if (!turned) return draw(c);
+  if (upright.width !== w || upright.height !== h) Object.assign(upright, { width: w, height: h });
+  draw(upright.getContext('2d'));
+  c.save();
+  c.translate(canvas.width / 2, canvas.height / 2);
+  c.rotate((-turned * Math.PI) / 2);
+  c.drawImage(upright, -w / 2, -h / 2);
+  c.restore();
+}
+
+function fitCanvas(w, h) {
+  if (canvas.width === w && canvas.height === h) return;
+  canvas.width = w;
+  canvas.height = h;
+  canvas.style.aspectRatio = `${w} / ${h}`;
+  canvas.classList.toggle('wide', w > h);
+}
+
+async function paintShot(blob) {
   const d = dev;
   const bmp = await createImageBitmap(blob).catch(() => null);
   if (!bmp || dev !== d || !canvas) return bmp?.close();
-  if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-    canvas.width = bmp.width;
-    canvas.height = bmp.height;
-    canvas.style.aspectRatio = `${bmp.width} / ${bmp.height}`;
-    canvas.classList.toggle('wide', bmp.width > bmp.height);
-  }
+  fitCanvas(bmp.width, bmp.height);
   canvas.getContext('2d').drawImage(bmp, 0, 0);
   bmp.close();
 }
@@ -430,14 +491,44 @@ function makeCanvas() {
     return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, w: r.width, h: r.height };
   };
   const act = (a) => tell('act', a);
+  // A phone with a live screen follows the finger. While a test is recorded, taps are sent as a whole:
+  // the element under them has to be looked up first.
+  const live = () => dev?.state?.live && !dev.state.recording && !dev.state.auto;
+  const finger = (s, p) => {
+    const sent = call('touch', { s, x: Math.min(1, Math.max(0, p.x)), y: Math.min(1, Math.max(0, p.y)) });
+    sent.catch((err) => s === 'down' && toast(err.message));
+  };
+  let touching = false;
+  let moved = null; // newest place of the finger, sent once per picture of the browser
+  const follow = () => {
+    if (touching && moved) finger('move', moved);
+    moved = null;
+  };
+  c.addEventListener('pointermove', (e) => {
+    if (!touching || wheel) return;
+    if (!moved) requestAnimationFrame(follow);
+    moved = at(e);
+  });
+  const lift = (p) => {
+    touching = false;
+    moved = null;
+    finger('up', p);
+  };
   let down = null;
   c.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     flush();
+    if (live()) {
+      if (wheel) endWheel();
+      touching = true;
+      c.setPointerCapture?.(e.pointerId);
+      return finger('down', at(e));
+    }
     down = { ...at(e), t: performance.now() };
     c.setPointerCapture?.(e.pointerId);
   });
   c.addEventListener('pointerup', (e) => {
+    if (touching && !wheel) return lift(at(e));
     if (!down) return;
     const from = down;
     down = null;
@@ -448,16 +539,40 @@ function makeCanvas() {
     else act({ type: ms > 550 ? 'long' : 'tap', x: from.x, y: from.y });
     ripple(to);
   });
-  c.addEventListener('pointercancel', () => (down = null));
+  c.addEventListener('pointercancel', (e) => {
+    down = null;
+    if (touching && !wheel) lift(at(e));
+  });
   c.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // The wheel: one swipe for the turns made within a moment.
   let wheel = null;
+  const endWheel = () => {
+    clearTimeout(wheel.timer);
+    const { p } = wheel;
+    wheel = null;
+    lift(p);
+  };
   c.addEventListener(
     'wheel',
     (e) => {
       e.preventDefault();
       const p = at(e);
+      if (live() && (!touching || wheel)) {
+        // On a live screen: a finger that drags along with the wheel, and starts again at the edge.
+        const dy = (e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY) / p.h;
+        if (wheel && (wheel.p.y - dy < 0.1 || wheel.p.y - dy > 0.9)) endWheel();
+        if (!wheel) {
+          wheel = { p: { x: p.x, y: Math.min(0.8, Math.max(0.2, p.y)) } };
+          touching = true;
+          finger('down', wheel.p);
+        }
+        wheel.p = { x: wheel.p.x, y: Math.min(0.92, Math.max(0.08, wheel.p.y - dy)) };
+        finger('move', wheel.p);
+        clearTimeout(wheel.timer);
+        wheel.timer = setTimeout(endWheel, 160);
+        return;
+      }
       if (!wheel) {
         wheel = { p, dy: 0 };
         setTimeout(() => {
@@ -491,7 +606,7 @@ function makeCanvas() {
     } else if (e.key.length === 1) {
       typed += e.key;
       clearTimeout(timer);
-      timer = setTimeout(flush, 300);
+      timer = setTimeout(flush, live() ? 40 : 300); // a phone over adb takes a moment for every text
     } else return;
     e.preventDefault();
   });
@@ -543,6 +658,7 @@ function drawDevice() {
   });
   view = {
     screen: el('div', { className: 'mb-phone' }, [canvas]),
+    starting: el('p', { className: 'mb-starting', hidden: true, role: 'status' }),
     problem: el('p', { className: 'mb-problem', hidden: true }),
     bar: el('div', { className: 'mb-bar' }),
     tabs: el('div', { className: 'sc-tabs', role: 'tablist' }),
@@ -552,24 +668,90 @@ function drawDevice() {
     el('div', { className: 'sc mb' }, [
       el('div', { className: 'mb-head' }, [
         el('div', {}, [el('h2', { textContent: device.name }), el('p', { className: 'sc-note', textContent: [`Android ${device.android}`, device.emulator && t('mb.emulator'), device.abi, d.serial].filter(Boolean).join(' · ') })]),
-        d.state.auto ? btn(t('mb.auto.close'), leave) : Object.assign(btn(t('mb.release'), release, 'danger'), { title: t('mb.releaseTitle') }),
+        d.state.auto ? btn(t('mb.auto.close'), () => (unfollow(), leave())) : Object.assign(btn(t('mb.release'), release, 'danger'), { title: t('mb.releaseTitle') }),
       ]),
       d.state.auto && el('p', { className: 'sc-skip', textContent: t('mb.auto.note') }),
       el('div', { className: 'mb-cols' }, [
-        el('div', { className: 'mb-left' }, [view.screen, view.problem, el('div', { className: 'mb-keys' }, ['back', 'home', 'recent', 'wake', 'power'].map(key)), view.bar, typing, el('p', { className: 'sc-hist-note', textContent: t('mb.screenHint') })]),
+        el('div', { className: 'mb-left' }, d.state.auto ? [view.screen, view.problem] : [view.starting, view.screen, view.problem, el('div', { className: 'mb-keys' }, ['back', 'home', 'recent', 'wake', 'power'].map(key)), view.bar, typing, el('p', { className: 'sc-hist-note', textContent: t('mb.screenHint') })]),
         el('div', { className: 'mb-right' }, [view.tabs, view.panel]),
       ]),
     ]),
   );
+  drawStarting();
   drawScreenProblem();
   drawBar();
   drawPanel();
+  if (d.state.auto) refreshLab();
+}
+
+/** The app this phone was started for is being installed and opened. */
+function drawStarting() {
+  if (!view?.starting) return;
+  const x = dev.state.starting || (dev.loading && { step: 'load', name: dev.loading });
+  view.starting.hidden = !x;
+  if (!x) return;
+  view.starting.classList.toggle('bad', x.step === 'bad');
+  view.starting.textContent = x.step === 'bad' ? `${x.name}: ${errorText(x)}` : t(`mb.starting.${x.step}`, { name: x.name });
+}
+
+/** An app that was opened shows an empty screen at first, half a minute on a virtual phone: say so until there is something to see. */
+function waitForApp(name) {
+  const d = dev;
+  const from = Date.now();
+  let seen = 0;
+  d.loading = name;
+  drawStarting();
+  const look = () => {
+    if (dev !== d || d.loading !== name) return;
+    seen = blankScreen() ? 0 : seen + 1;
+    if (seen < 2 && Date.now() - from < 90_000) return void setTimeout(look, 700);
+    d.loading = null;
+    drawStarting();
+  };
+  setTimeout(look, 1000);
+}
+
+const small = Object.assign(document.createElement('canvas'), { width: 30, height: 60 });
+/** One colour between the status bar and the buttons at the bottom. */
+function blankScreen() {
+  if (!canvas?.width) return true;
+  const c = small.getContext('2d', { willReadFrequently: true });
+  c.drawImage(canvas, 0, canvas.height * 0.07, canvas.width, canvas.height * 0.85, 0, 0, 30, 60);
+  const px = c.getImageData(0, 0, 30, 60).data;
+  for (let i = 4; i < px.length; i += 4) if (Math.abs(px[i] - px[0]) + Math.abs(px[i + 1] - px[1]) + Math.abs(px[i + 2] - px[2]) > 24) return false;
+  return true;
+}
+
+async function openApp(name) {
+  const r = await call('app', { action: 'open' });
+  waitForApp(name);
+  return r;
+}
+/** After an APK was installed here: open it, as somebody who installs it wants to see it. */
+async function installed(r, name) {
+  took(r);
+  if (!r.pkg || dev.state.recording) return;
+  took(await openApp(name));
 }
 
 function drawScreenProblem() {
   if (!view?.problem) return;
   view.problem.hidden = !dev.screenProblem;
-  view.problem.textContent = dev.screenProblem || '';
+  view.problem.replaceChildren(
+    dev.screenProblem || '',
+    dev.screenLost
+      ? action(
+          t('mb.lab.again'),
+          async () => {
+            const { serial } = dev;
+            await call('release').catch(() => {});
+            leave();
+            await startAgain(serial);
+          },
+          'small primary',
+        )
+      : '',
+  );
 }
 
 /** Screenshot and video buttons. */
@@ -628,6 +810,9 @@ async function release() {
 function drawPanel() {
   if (!view?.panel || !dev?.ready) return;
   const s = dev.state;
+  // Nothing can be changed during an automatic test: how far it is instead of the tools.
+  view.tabs.hidden = !!s.auto;
+  if (s.auto) return view.panel.replaceChildren(...testedPanel());
   const count = { bug: s.crashes.length };
   view.tabs.replaceChildren(
     ...TABS.map((id) =>
@@ -694,7 +879,7 @@ function appPanel() {
       const sure = await confirmDialog({ title: t(`mb.app.${what}`), text: t(`mb.app.${what}Ask`, { pkg }), ok: t(`mb.app.${what}`) });
       if (!sure) return;
     }
-    const r = await call('app', { action: what });
+    const r = what === 'open' ? await openApp(pkg) : await call('app', { action: what });
     if (what === 'uninstall') await loadApps();
     took(r);
   };
@@ -789,7 +974,7 @@ function install(file) {
       }
       toast(t('mb.install.done', { name: file.name }), 'info');
       d.cond = null;
-      took(body);
+      installed(body, file.name).catch((e) => toast(e.message));
     },
   });
 }
@@ -810,7 +995,7 @@ function uploadedApks() {
             const r = await call('installApk', { apk: x.id });
             toast(t('mb.install.done', { name: x.name }), 'info');
             dev.cond = null;
-            took(r);
+            await installed(r, x.name);
           },
           'small',
         ),
@@ -889,46 +1074,62 @@ async function loadConditions() {
 
 const LOCALES = [['', 'mb.cond.localeDefault'], ['id-ID', 'Bahasa Indonesia'], ['en-US', 'English (US)'], ['en-GB', 'English (UK)'], ['ar', 'العربية (RTL)'], ['zh-CN', '简体中文'], ['ja-JP', '日本語'], ['de-DE', 'Deutsch']];
 
+/** One after the other: a change takes a virtual phone seconds, and what is clicked meanwhile must not get lost. */
+async function setCondition(key, value) {
+  const d = dev;
+  const wait = (d.condWait ||= new Map());
+  wait.set(key === 'permission' ? value.name : key, { key, value }); // the last choice counts
+  redraw();
+  if (d.condBusy) return;
+  d.condBusy = true;
+  while (wait.size && dev === d) {
+    const [id, next] = wait.entries().next().value;
+    const answer = await call('condition', next).catch((err) => err);
+    if (wait.get(id) === next) wait.delete(id);
+    if (dev !== d) break;
+    if (answer instanceof Error) {
+      toast(answer.message);
+      redraw();
+    } else took(answer);
+  }
+  d.condBusy = false;
+}
+
 function condPanel() {
   const c = dev.cond;
   const { app, pkg, device, fontScales } = dev.state;
   if (!c) return [card('', [lead(t('mb.loading'))])];
-  const set = async (key, value) => {
-    if (dev.condBusy) return;
-    dev.condBusy = true;
-    view.panel.classList.add('busy');
-    try {
-      took(await call('condition', { key, value }));
-    } catch (err) {
-      toast(err.message);
-      redraw();
-    }
-    if (dev) dev.condBusy = false;
-    view?.panel?.classList.remove('busy');
-  };
+  const wait = dev.condWait || new Map();
+  const shown = (key) => (wait.has(key) ? wait.get(key).value : c[key]);
+  const info = (key, text) => (wait.has(key) ? t('mb.cond.changing') : text);
   const seg = (options, value, pick, disabled) => el('div', { className: 'seg', role: 'group' }, options.map(([v, label]) => el('button', { type: 'button', className: v === value ? 'on' : '', ariaPressed: String(v === value), textContent: label, disabled: !!disabled, onclick: () => v !== value && pick(v) })));
   const row = (label, control, info) => el('div', { className: 'mb-cond' }, [el('span', { textContent: label }), el('div', {}, [control, info && el('small', { textContent: info })])]);
   const locales = LOCALES.some(([v]) => v === c.locale) || !c.locale ? LOCALES : [...LOCALES, [c.locale, c.locale]];
-  const locale = el('select', { disabled: c.locale === null, onchange: () => set('locale', locale.value) }, locales.map(([v, label]) => el('option', { value: v, textContent: v ? label : t(label), selected: v === (c.locale || '') })));
+  const locale = el('select', { disabled: c.locale === null, onchange: () => setCondition('locale', locale.value) }, locales.map(([v, label]) => el('option', { value: v, textContent: v ? label : t(label), selected: v === (shown('locale') || '') })));
   const perms = (app?.permissions || []).map((p) => {
-    const box = el('input', { type: 'checkbox', checked: p.granted, onchange: () => set('permission', { name: p.name, granted: box.checked }) });
+    const box = el('input', { type: 'checkbox', checked: wait.has(p.name) ? wait.get(p.name).value.granted : p.granted, onchange: () => setCondition('permission', { name: p.name, granted: box.checked }) });
     return el('label', { className: 'toggle', title: p.name }, [box, p.name.replace(/^.*\./, '').replace(/_/g, ' ').toLowerCase()]);
   });
   return [
     card('', [
       lead(t('mb.cond.lead')),
-      row(t('mb.cond.dark'), seg([[false, t('mb.cond.off')], [true, t('mb.cond.on')]], c.dark, (v) => set('dark', v))),
-      row(t('mb.cond.font'), seg(fontScales.map((v) => [v, `${Math.round(v * 100)}%`]), c.font, (v) => set('font', v))),
-      row(t('mb.cond.rotation'), seg(['auto', 'portrait', 'landscape'].map((v) => [v, t(`mb.cond.${v}`)]), c.rotation, (v) => set('rotation', v))),
-      row(t('mb.cond.net'), seg([[false, t('mb.cond.online')], [true, t('mb.cond.offline')]], c.offline, (v) => set('offline', v), c.network), c.network && t('mb.cond.netNote')),
-      row(t('mb.cond.locale'), locale, device.sdk < 33 ? t('mb.cond.localeOld') : !pkg && t('mb.needApp')),
+      row(t('mb.cond.dark'), seg([[false, t('mb.cond.off')], [true, t('mb.cond.on')]], shown('dark'), (v) => setCondition('dark', v)), info('dark')),
+      row(t('mb.cond.font'), seg(fontScales.map((v) => [v, `${Math.round(v * 100)}%`]), shown('font'), (v) => setCondition('font', v)), info('font')),
+      row(t('mb.cond.rotation'), seg(['auto', 'portrait', 'landscape'].map((v) => [v, t(`mb.cond.${v}`)]), shown('rotation'), (v) => setCondition('rotation', v)), info('rotation', c.held && t('mb.cond.held'))),
+      row(t('mb.cond.net'), seg([[false, t('mb.cond.online')], [true, t('mb.cond.offline')]], shown('offline'), (v) => setCondition('offline', v), c.network), info('offline', c.network && t('mb.cond.netNote'))),
+      row(t('mb.cond.locale'), locale, info('locale', device.sdk < 33 ? t('mb.cond.localeOld') : !pkg && t('mb.needApp'))),
       el('div', { className: 'sc-actions mb-end' }, [
+        pkg &&
+          action(t('mb.cond.reopen'), async () => {
+            await call('app', { action: 'stop' });
+            took(await openApp(pkg));
+          }),
         Object.assign(
           action(t('mb.cond.restore'), async () => {
             took(await call('restore'));
             toast(t('mb.cond.restored'), 'info');
           }),
-          { disabled: !c.changed?.length },
+          { disabled: !c.changed?.length || wait.size > 0 },
         ),
       ]),
     ]),

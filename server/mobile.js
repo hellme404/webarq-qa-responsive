@@ -15,8 +15,9 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createStore, keepMs } from './store.js';
-import { APK_MB, findApk, receiveApk } from './apk.js';
+import { APK_MB, findApk, readApk, receiveApk } from './apk.js';
 import { stopAllPhones, stopPhone, virtualBySerial, virtualPhones, whenBusy } from './virtual.js';
+import { openScreen } from './emulator-screen.js';
 import { stopAppTests } from './apptest.js';
 import {
   adb,
@@ -248,6 +249,27 @@ const noApp = () => mobileError(400, 'mb_no_app', {}, 'Pick the app to test firs
 const autoBusy = () => mobileError(409, 'mb_auto_busy', {}, 'An automatic test is using this phone: you can watch, not touch.');
 const runBusy = () => mobileError(409, 'mb_run_busy', {}, 'A test is running on this device: wait for it or stop it.');
 
+const LIVE_SIDE = 1200; // longest side of a picture of the live screen: sharp enough to read, and quick
+const ASKED = { dark: ['dark'], font: ['font'], rotation: ['auto', 'rotation', 'turned'], offline: ['wifi', 'data'], locale: ['locale'] };
+/** A screen is never transparent: RGBA pixels that are, all over, mean that nothing is drawn any more. */
+function seeThrough(pixels) {
+  for (let i = 3; i < pixels.length; i += 4 * 1009) if (pixels[i]) return false;
+  return true;
+}
+const TURN_MS = 2500; // how often to ask which way up the screen is
+const LETTER_MS = 20; // without a pause between them letters get lost
+const LIVE_TRIES = 3; // in a row, before screenshots over adb take over
+const LIVE_KEYS = { back: 'GoBack', home: 'GoHome', recent: 'AppSwitch', enter: 'Enter', delete: 'Backspace', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
+
+const ROTATION = "dumpsys window displays | grep -m1 -oE 'mCurrentRotation=[A-Z_0-9]+|mRotation=[0-9]'";
+/** "mCurrentRotation=ROTATION_90" or "mRotation=1" → 1; null when Android said something else. */
+function quarterTurns(out) {
+  const n = Number(/mCurrentRotation=ROTATION_(\d+)/.exec(out)?.[1] ?? NaN) / 90;
+  const m = Number(/mRotation=(\d)/.exec(out)?.[1] ?? NaN);
+  const v = Number.isInteger(n) ? n : m;
+  return v >= 0 && v <= 3 ? v : null;
+}
+
 class DeviceSession {
   constructor(serial, info) {
     this.id = crypto.randomUUID();
@@ -260,6 +282,11 @@ class DeviceSession {
     this.viewing = false;
     this.queue = Promise.resolve();
     this.size = { w: 0, h: 0 };
+    this.screen = null; // live screen of a virtual phone (emulator-screen.js)
+    this.turned = 0; // how Android draws on the screen, in quarter turns
+    this.fingers = []; // what the finger still has to do
+    this.touching = null;
+    this.starting = null; // the app this phone was started for: { name, step: 'install'|'open'|'bad', code, params }
     this.lastInput = 0;
     this.pkg = null;
     this.app = null;
@@ -311,6 +338,8 @@ class DeviceSession {
       recording: this.recording,
       run: this.run && runView(this.run),
       auto: this.auto,
+      live: !!this.screen,
+      starting: this.starting,
       fontScales: FONT_SCALES,
     };
   }
@@ -370,12 +399,89 @@ class DeviceSession {
     return png;
   }
 
+  /**
+   * The screen of a virtual phone, pushed by the emulator at every change. Returns when nobody looks
+   * any more (true) or when it does not work (false: then screenshots over adb take over).
+   */
+  async live(phone) {
+    const client = this.client;
+    const { w, h } = phone.model;
+    const scale = Math.min(1, LIVE_SIDE / Math.max(w, h));
+    const size = { width: Math.round(w * scale), height: Math.round(h * scale), raw: !!client.local };
+    let next = null; // only the newest picture waits, so a slow connection never runs behind
+    let last = null;
+    let sending = false;
+    let moved = true;
+    let asked = 0;
+    let lost = 0; // since when the pictures are empty
+    let told = false;
+    let end = null;
+    const push = async (image) => {
+      next = last = image;
+      if (sending) return;
+      sending = true;
+      while (next) {
+        const head = Buffer.from([size.raw ? 1 : 2, this.turned, size.width >> 8, size.width & 255, size.height >> 8, size.height & 255, 0, 0]);
+        const now = Buffer.concat([head, next]);
+        next = null;
+        await client.frame(now);
+      }
+      sending = false;
+    };
+    const screen = await openScreen(phone.grpc, { onFrame: (image) => ((moved = true), (lost = size.raw && seeThrough(image) ? lost || Date.now() : 0), push(image)), onEnd: (err) => (end = err || true) }, size).catch((err) => ((end = err), null));
+    const from = Date.now();
+    const on = () => !end && !this.closed && this.client === client && this.viewing;
+    while (on()) {
+      // The question costs the phone time it needs for drawing: not while a finger moves, and not all the time.
+      const quiet = !this.finger && Date.now() - this.lastInput > 700 && Date.now() - asked > TURN_MS;
+      if (moved && (quiet || !asked || this.turning)) {
+        moved = this.turning = false;
+        asked = Date.now();
+        const { out } = await this.sh(ROTATION, { timeoutMs: 8000 }).catch(() => ({ out: '' }));
+        const turned = quarterTurns(out);
+        if (turned !== null && turned !== this.turned) {
+          this.turned = turned;
+          if (last) push(last);
+        }
+        this.size = this.turned % 2 ? { w: h, h: w } : { w, h };
+      }
+      if (last && !this.screen && on()) {
+        this.screen = screen;
+        this.send({ t: 'live', on: true });
+      }
+      // The graphics card let go of the phone (a laptop that slept, or went on or off its charger).
+      if (lost && Date.now() - lost > 3000) phone.broken = true;
+      if (phone.broken && !told) this.send({ t: 'screen', ok: false, code: 'mb_screen_lost', message: 'The graphics card lost the screen of this phone: start the phone again.' });
+      told = !!phone.broken;
+      // No picture at all: this emulator cannot do it.
+      if (!last && Date.now() - from > 8000) end = new Error('no picture');
+      for (let i = 0; i < 8 && on(); i++) await sleep(100);
+    }
+    const broken = end; // closing it here, because nobody looks any more, is not a failure
+    screen?.close();
+    if (this.screen) {
+      this.screen = null;
+      if (this.client) this.send({ t: 'live', on: false });
+    }
+    if (broken && !this.closed) console.error('[mobile] live screen:', broken.message || 'ended');
+    return !broken;
+  }
+
   async stream() {
     let same = 0;
     let failed = 0;
+    let liveTries = LIVE_TRIES;
     while (!this.closed) {
       if (!this.client || !this.viewing) {
         await sleep(200);
+        continue;
+      }
+      const phone = virtualBySerial(this.serial);
+      if (phone && liveTries > 0) {
+        const from = Date.now();
+        // One that broke after working for a while says nothing about the next one.
+        if (!(await this.live(phone))) liveTries = Date.now() - from > 20_000 ? LIVE_TRIES : liveTries - 1;
+        this.lastHash = null;
         continue;
       }
       const client = this.client;
@@ -433,12 +539,81 @@ class DeviceSession {
     return this.input(long ? `input swipe ${x} ${y} ${x} ${y} 800` : `input tap ${x} ${y}`);
   }
 
+  /** A finger that is down, moves or is lifted, as it happens (virtual phones with a live screen). */
+  touch({ x, y, s }) {
+    this.free();
+    const down = s !== 'up';
+    // What was typed or pressed just before comes first: it belongs to the screen of that moment.
+    const step = { x, y, s, before: s === 'down' ? this.queue : null };
+    if (s === 'down') {
+      this.finger = { x, y, at: Date.now() };
+    }
+    const from = this.finger;
+    if (!down && from) {
+      this.finger = null;
+      const far = Math.hypot((x - from.x) * this.size.w, (y - from.y) * this.size.h) > 24;
+      this.note(far ? { type: 'swipe' } : { type: Date.now() - from.at > 500 ? 'long' : 'tap', label: '' });
+    }
+    // Only the newest place counts: a finger that has to pass all of them runs further and further behind the mouse.
+    if (s === 'move' && this.fingers.at(-1)?.s === 'move') this.fingers.pop();
+    this.fingers.push(step);
+    this.touching ||= this.followFinger().finally(() => (this.touching = null));
+    return this.touching.then(() => ({}));
+  }
+
+  async followFinger() {
+    while (this.fingers.length) {
+      const { x, y, s, before } = this.fingers.shift();
+      await before?.catch(() => {});
+      await this.moveFinger(...this.px(x, y), s);
+    }
+  }
+
+  async moveFinger(x, y, s) {
+    const put = (a, b, down) => {
+      if (!this.screen) return;
+      this.lastInput = Date.now();
+      const { w, h } = this.size;
+      // The emulator counts from the screen held upright, whichever way Android draws on it.
+      const at = [[a, b], [h - 1 - b, a], [w - 1 - a, h - 1 - b], [b, w - 1 - a]][this.turned];
+      this.screen.touch(...at, down);
+    };
+    const last = this.fingerAt;
+    if (s === 'down' || !last) {
+      this.fingerAt = { x, y, at: Date.now() };
+      if (s !== 'up') put(x, y, true);
+      return;
+    }
+    // A finger slides, also when the mouse or its wheel jumps: apps take one big step for no swipe at all.
+    const steps = Math.min(this.fingers.length ? 3 : 10, Math.ceil(Math.hypot(x - last.x, y - last.y) / (Math.max(this.size.w, this.size.h) * 0.02)));
+    for (let i = 1; i <= steps; i++) {
+      put(Math.round(last.x + ((x - last.x) * i) / steps), Math.round(last.y + ((y - last.y) * i) / steps), true);
+      if (i < steps) await sleep(8);
+    }
+    Object.assign(last, { x, y });
+    if (s !== 'up') return;
+    await sleep(Math.max(0, 50 - (Date.now() - last.at))); // the shortest tap a finger makes
+    put(x, y, false);
+    this.fingerAt = null;
+  }
+
   swipe({ x, y, x2, y2, ms }) {
     return this.input(`input swipe ${this.px(x, y).join(' ')} ${this.px(x2, y2).join(' ')} ${ms}`);
   }
 
   async typeText(text) {
-    for (const [i, line] of typedLines(text).entries()) {
+    const lines = typedLines(text);
+    // The keyboard of the emulator: `input text` starts a program on the phone each time, which takes seconds there.
+    if (this.screen) {
+      this.lastInput = Date.now();
+      for (const c of String(text).replace(/\r\n?/g, '\n').slice(0, 1000)) {
+        if (c === '\n') this.screen?.key('Enter');
+        else this.screen?.letter(c);
+        await sleep(LETTER_MS);
+      }
+      return;
+    }
+    for (const [i, line] of lines.entries()) {
       if (i) await this.input(`input keyevent ${KEYCODES.enter}`);
       if (line) await this.input(`input text ${q(line)}`);
     }
@@ -487,7 +662,10 @@ class DeviceSession {
         this.note({ type: 'text', n: text.length }); // never the text itself: this list ends up in the report
         if (rec) this.record(password ? { type: 'text', secret: this.secretName() } : { type: 'text', text });
       } else if (a.type === 'key' && Object.hasOwn(KEYCODES, a.key)) {
-        await this.input(`input keyevent ${KEYCODES[a.key]}`);
+        if (this.screen && LIVE_KEYS[a.key]) {
+          this.screen.key(LIVE_KEYS[a.key]); // at once; over adb it takes half a second
+          await sleep(LETTER_MS);
+        } else await this.input(`input keyevent ${KEYCODES[a.key]}`);
         this.note({ type: 'key', key: a.key });
         if (rec) this.record({ type: 'key', key: a.key });
       } else throw mobileError(400, 'mb_command_failed', { message: String(a.type).slice(0, 40) }, 'Unknown input.');
@@ -583,6 +761,27 @@ class DeviceSession {
     }
   }
 
+  /** The app this virtual phone was started for: install it and open it. Its permissions are asked for, as on a new phone. */
+  async startApp({ id, name, pkg }) {
+    const tell = (x) => {
+      this.starting = x;
+      this.send({ t: 'starting', starting: x });
+    };
+    tell({ name, step: 'install' });
+    try {
+      const { file } = await findApk(id);
+      await this.installFile(file, name);
+      await this.turn(() => this.select(pkg));
+      if (this.info.sdk >= 33) await this.sh(`cmd locale set-app-locales ${q(pkg)} --user 0`).catch(() => {}); // a language left from last time
+      tell({ name, step: 'open' });
+      await this.appAction({ action: 'open' });
+      tell(null);
+      this.send(this.state());
+    } catch (err) {
+      if (!this.closed) tell({ name, step: 'bad', code: err.code || 'mb_command_failed', params: err.params || { message: oneLine(err.message) } });
+    }
+  }
+
   /** One of the APKs uploaded for automatic tests. */
   async installUploaded({ apk }) {
     this.free();
@@ -598,7 +797,9 @@ class DeviceSession {
       if (failure) throw mobileError(422, 'mb_install_failed', { reason: failure }, `Android refused the app: ${failure}`);
       const { apps } = await this.apps();
       const added = apps.find((p) => !before.includes(p)) || null;
-      if (added || this.pkg) await this.select(added || this.pkg);
+      // An app that was there already: its name is in the APK.
+      const { pkg } = added ? { pkg: added } : await readApk(file).catch(() => ({}));
+      if (apps.includes(pkg) || this.pkg) await this.select(apps.includes(pkg) ? pkg : this.pkg);
       this.note({ type: 'install', name: String(name).slice(0, 120) });
       return { apps, added, pkg: this.pkg, app: this.app };
     });
@@ -606,23 +807,29 @@ class DeviceSession {
 
   /* ---- Conditions ---- */
 
-  async conditions() {
-    const ask = [
+  /** All of them, or only what belongs to one: every question takes a virtual phone about a third of a second. */
+  async conditions(only = null) {
+    const known = this.asked?.pkg === this.pkg ? this.asked.part : null;
+    let ask = [
       ['dark', 'cmd uimode night'],
       ['font', 'settings get system font_scale'],
       ['auto', 'settings get system accelerometer_rotation'],
       ['rotation', 'settings get system user_rotation'],
       ['wifi', 'settings get global wifi_on'],
       ['data', 'settings get global mobile_data'],
+      ['turned', ROTATION],
     ];
     if (this.pkg && this.info.sdk >= 33) ask.push(['locale', `cmd locale get-app-locales ${q(this.pkg)} --user 0`]);
-    const { out } = await this.sh(ask.map(([k, line]) => `echo "@@${k}"; ${line}`).join('; '));
-    const part = Object.fromEntries(
+    if (only && known) ask = ask.filter(([k]) => ASKED[only]?.includes(k));
+    const out = ask.length ? (await this.sh(ask.map(([k, line]) => `echo "@@${k}"; ${line}`).join('; '))).out : '';
+    const answers = Object.fromEntries(
       out
         .split('@@')
         .slice(1)
         .map((s) => [s.split('\n')[0].trim(), s.slice(s.indexOf('\n') + 1).trim()]),
     );
+    const part = { ...known, ...answers };
+    this.asked = { pkg: this.pkg, part };
     const night = part.dark?.match(/Night mode: (yes|no|auto|custom_schedule|custom_bedtime)\b/)?.[1] || null;
     const on = (v) => /^[12]$/.test(v || ''); // wifi_on is 2 when it stays on in airplane mode
     return {
@@ -630,6 +837,7 @@ class DeviceSession {
       dark: night === 'yes' ? true : night === 'no' ? false : null,
       font: Number(part.font) || 1,
       rotation: part.auto === '1' ? 'auto' : Number(part.rotation) % 2 ? 'landscape' : 'portrait',
+      held: part.auto !== '1' && Number(part.rotation) % 2 === 1 && quarterTurns(part.turned) === 0, // the app in front stays upright
       wifi: on(part.wifi),
       data: on(part.data),
       offline: !on(part.wifi) && !on(part.data),
@@ -643,7 +851,7 @@ class DeviceSession {
   setCondition({ key, value }, auto = false) {
     if (!auto) this.free();
     return this.turn(async () => {
-      const now = await this.conditions();
+      const now = await this.conditions(key);
       const keep = (k, undo) => this.before.has(k) || this.before.set(k, undo);
       const run = async (line) => {
         const { code, out, err } = await this.sh(line);
@@ -660,6 +868,7 @@ class DeviceSession {
         keep('font', `settings put system font_scale ${now.font}`);
       } else if (key === 'rotation' && ['auto', 'portrait', 'landscape'].includes(value)) {
         await run(rotate(value));
+        this.turning = true;
         keep('rotation', rotate(now.rotation));
       } else if (key === 'offline') {
         // Over Wi-Fi this would cut the connection to the phone itself, and only the phone could undo it.
@@ -691,13 +900,20 @@ class DeviceSession {
       } else throw mobileError(400, 'mb_condition_failed', { message: String(key).slice(0, 40) }, 'Unknown condition.');
       this.note({ type: 'condition', key: key === 'permission' ? value.name.replace(/^.*\./, '') : key, value: shown });
       await sleep(400);
-      return { conditions: await this.conditions(), app: this.app };
+      let after = await this.conditions(key);
+      // A slow phone needs a moment to turn; an app that only runs upright never does.
+      for (let i = 0; i < 3 && key === 'rotation' && after.held; i++) {
+        await sleep(500);
+        after = await this.conditions(key);
+      }
+      return { conditions: after, app: this.app };
     });
   }
 
   async restoreConditions() {
     for (const line of this.before.values()) await this.sh(line).catch(() => {});
     this.before.clear();
+    this.turning = true;
     if (this.closed) return {};
     if (this.pkg) await this.select(this.pkg).catch(() => {});
     return { conditions: await this.conditions(), app: this.app };
@@ -1141,6 +1357,15 @@ class DeviceSession {
   }
 }
 
+/** The app a virtual phone was started for (startPhone), once. */
+function startWanted(s) {
+  const phone = virtualBySerial(s.serial);
+  if (!phone?.app || s.auto) return;
+  const { app } = phone;
+  phone.app = null;
+  s.startApp(app);
+}
+
 /** Use a device. A tester who reloads the page finds the session as it was left. */
 export async function openSession(serial, client) {
   const inUse = () => mobileError(409, 'mb_in_use', {}, 'Another tester (or another tab) is using this device.');
@@ -1148,6 +1373,7 @@ export async function openSession(serial, client) {
   if (held) {
     if (held.client || held.closed) throw inUse();
     held.attach(client);
+    startWanted(held);
     return held;
   }
   if (opening.has(serial)) throw inUse();
@@ -1166,6 +1392,7 @@ export async function openSession(serial, client) {
   try {
     const s = await start;
     s.attach(client);
+    startWanted(s);
     return s;
   } finally {
     opening.delete(serial);
@@ -1204,6 +1431,7 @@ export function getSession(id) {
 /** Commands of the page, by name. What is not listed here cannot be called. */
 const COMMANDS = {
   act: (s, a) => s.act(a),
+  touch: (s, a) => s.touch(a),
   view: (s, a) => ((s.viewing = a.on === true), {}),
   apps: (s) => s.apps(),
   select: (s, a) => (s.free(), s.turn(() => s.select(a.pkg))),

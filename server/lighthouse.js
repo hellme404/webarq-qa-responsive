@@ -14,6 +14,7 @@
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import lighthouse, { desktopConfig } from 'lighthouse';
+import { screenEmulationMetrics, userAgents } from 'lighthouse/core/config/constants.js';
 import puppeteer from 'puppeteer-core';
 import { chromium } from 'playwright';
 
@@ -26,6 +27,13 @@ const REPORT_TTL_MS = 60 * 60_000;
 const MAX_REPORTS = 30;
 const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo'];
 const METRICS = ['first-contentful-paint', 'largest-contentful-paint', 'total-blocking-time', 'cumulative-layout-shift', 'speed-index'];
+
+/** The phone and the desktop Lighthouse itself measures as, and PageSpeed Insights with it. */
+const standard = (id, name) => {
+  const { width, height, deviceScaleFactor } = screenEmulationMetrics[id];
+  return Object.freeze({ id: `lighthouse-${id}`, name, viewport: { width, height }, deviceScaleFactor, userAgent: userAgents[id] });
+};
+export const STANDARD_DEVICES = Object.freeze({ mobile: standard('mobile', 'Moto G Power'), desktop: standard('desktop', 'Desktop') });
 
 const queue = []; // jobs waiting for a slot
 let running = 0;

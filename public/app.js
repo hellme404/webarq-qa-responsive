@@ -130,7 +130,7 @@ class Pane {
     this.hasFrame = false;
     this.heldKeys = new Set();
     this.build();
-    this.connect();
+    if (moduleId === 'live') this.connect(); // else when Responsive Live is opened (showModule)
   }
 
   /* ---------- DOM ---------- */
@@ -427,6 +427,7 @@ class Pane {
 
   sendStart() {
     this.sentDisplay = null; // a new server session knows nothing yet: report again after 'ready'
+    this.send({ t: 'pause', on: !liveSeen() });
     this.send({
       t: 'start',
       deviceId: this.deviceId,
@@ -1507,7 +1508,7 @@ addStrings({
 
 const LIVE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg>';
-// The live devices keep running (and streaming) while another module is open.
+// The live devices stay open while another module is, but send no frames: those take processor time.
 const MODULES = [
   { id: 'live', key: 'mod.live', icon: LIVE_ICON },
   { id: 'sitecheck', key: 'mod.sitecheck', icon: SITECHECK_ICON },
@@ -1549,6 +1550,10 @@ function setModuleBadge(id, text) {
   }
 }
 
+/** Does anybody see the live devices: their module is open, in a browser tab that is in front. */
+const liveSeen = () => moduleId === 'live' && document.visibilityState === 'visible';
+document.addEventListener('visibilitychange', () => state.panes.forEach((p) => p.ws && p.send({ t: 'pause', on: !liveSeen() })));
+
 function showModule(id) {
   const was = moduleId;
   moduleId = id;
@@ -1571,6 +1576,11 @@ function showModule(id) {
   else if (was === 'mobile') hideMobile();
   // Sizes were measured while hidden: fit the devices again.
   if (live && was !== 'live') requestAnimationFrame(relayout);
+  if (live !== (was === 'live'))
+    for (const p of state.panes) {
+      if (p.ws) p.send({ t: 'pause', on: !liveSeen() });
+      else if (live) p.connect();
+    }
 }
 
 function initModules() {
@@ -1583,7 +1593,6 @@ function initModules() {
   });
   initPerf({
     root: $('#mod-perf'),
-    devices: () => state.devices,
     visible: () => moduleId === 'perf',
     badge: (text) => setModuleBadge('perf', text),
     show: () => (location.hash === '#/perf' ? showModule('perf') : (location.hash = '#/perf')),

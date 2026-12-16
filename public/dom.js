@@ -48,7 +48,9 @@ export const $ = (sel, root = document) => root.querySelector(sel);
 export const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 export const el = (tag, props = {}, children = []) => {
-  const node = Object.assign(document.createElement(tag), props);
+  const node = document.createElement(tag);
+  // A property left out (title: undefined) stays unset: the browser would show the word "undefined".
+  for (const [k, v] of Object.entries(props)) if (v != null) node[k] = v;
   for (const c of [].concat(children)) if (c != null && c !== false) node.append(c);
   return node;
 };

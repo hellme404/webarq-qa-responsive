@@ -9,7 +9,7 @@ import { writeZip } from '../server/zip.js';
 import { decodePng, encodePng, diffImages, thumbnail } from '../server/png.js';
 import { sanitizeConditions, sanitizeScroll, DEFAULT_CONDITIONS } from '../server/conditions.js';
 import { normalizeUrl, sanitizeAuthList, credentialsFor, sanitizeStorageState, engineOfError } from '../server/session.js';
-import { lighthouseConfig, summarize } from '../server/lighthouse.js';
+import { lighthouseConfig, summarize, STANDARD_DEVICES } from '../server/lighthouse.js';
 import { parseBreakpoints, sanitizeInspect } from '../server/inspect.js';
 import { DEVICES, resolveDevice } from '../server/devices.js';
 import { parseSetCookie, cookieMatches, createProbe } from '../server/probe.js';
@@ -18,7 +18,9 @@ import { isStagingHost, classifyLink, createLinkChecker, isUnsafeLink } from '..
 import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitecheck.js';
 import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
 import { newStats, record, mergeStats, percentile, statsView, stopReason, planFrom, encodeStats, decodeStats, verdictOf, contentTypeFor, LOAD_LIMITS } from '../server/loadtest.js';
-import { fill, refsOf, isVarName, parseJsonPath, jsonPathValues, parseJsonCheck, valueText, parseStatusList, statusIn, parseCsv, newJar, storeCookies, cookieHeader, cookieValue, maskText, maskHeaders, maskResponseHeaders, shownValue, runRegex, MASK } from '../server/scenario.js';
+import { explainVerdict, errorKind } from '../public/load-verdict.js';
+import { readJmx, parseXml, csvWithHeader, JMX_FUNCTIONS } from '../public/jmx.js';
+import { fill, refsOf, isVarName, parseJsonPath, jsonPathValues, parseJsonCheck, valueText, parseStatusList, statusIn, parseCsv, newJar, storeCookies, cookieHeader, cookieValue, maskText, maskHeaders, maskResponseHeaders, shownValue, runRegex, MASK, FUNCTIONS } from '../server/scenario.js';
 import { createStore, openStores, historySettings } from '../server/store.js';
 import { parseRobots, rulesFor, robotsRule, robotsAllows, robotsReport, pageSeo, duplicateGroups, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from '../server/seo.js';
 import http from 'node:http';
@@ -230,6 +232,14 @@ test('engineOfError tells which engine an uncaught Playwright error came from', 
 });
 
 /* ---------- Lighthouse ---------- */
+
+test("the Performa module measures as Lighthouse's own phone and desktop", () => {
+  const size = ({ viewport, deviceScaleFactor }) => [viewport.width, viewport.height, deviceScaleFactor];
+  assert.deepEqual(size(STANDARD_DEVICES.mobile), [412, 823, 1.75]);
+  assert.deepEqual(size(STANDARD_DEVICES.desktop), [1350, 940, 1]);
+  assert.match(STANDARD_DEVICES.mobile.userAgent, /Android.*Mobile/);
+  assert.doesNotMatch(STANDARD_DEVICES.desktop.userAgent, /Mobile/);
+});
 
 test('lighthouseConfig emulates the device screen and user agent', () => {
   const phone = lighthouseConfig({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 3, userAgent: 'UA-iPhone', mobile: true });
@@ -557,6 +567,17 @@ test('load test stop rules: error rate, slow, stalled, only after 5 seconds', ()
   assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 0 }), null);
 });
 
+test('load test plan: loops per user (JMeter Loop Count) instead of a duration', () => {
+  const plan = (over) => planFrom({ consent: true, requests: [{ url: 'https://staging.example.test/' }], ...over });
+  const one = plan({ users: 5, rampSec: 1, loops: 1, thinkMs: 0 });
+  assert.deepEqual([one.users, one.rampSec, one.loops, one.thinkMs], [5, 1, 1, 0]);
+  assert.equal(one.durationSec, LOAD_LIMITS.durationSec, 'the longest test is still the limit');
+  assert.equal(plan({ loops: 3, rampSec: 100 }).rampSec, 100);
+  assert.equal(plan({ durationSec: 60 }).loops, null);
+  assert.equal(plan({ durationSec: 60, rampSec: 100 }).rampSec, 30, 'with a duration, everyone is in halfway');
+  for (const loops of [0, -1, LOAD_LIMITS.loops + 1, 'x']) assert.throws(() => plan({ loops }), { code: 'load_bad_loops' });
+});
+
 test('load test plan (URL list): consent, limits, one site, safe links, POST bodies', () => {
   const code = (body) => {
     try {
@@ -584,7 +605,7 @@ test('load test plan (URL list): consent, limits, one site, safe links, POST bod
   assert.equal(p.steps[1].headers['content-type'], 'application/json');
   assert.equal(p.steps[1].headers.host, undefined, 'Host cannot be set');
   assert.equal(p.steps[1].headers['x-key'], 'k  Injected: 1', 'no header injection');
-  assert.deepEqual(p.criteria, { p95Ms: null, errorPct: null, apdex: null });
+  assert.deepEqual(p.criteria, { p95Ms: 1000, errorPct: 1 }, 'the usual pass criteria');
   assert.deepEqual(p.apdex, { t: 500, f: 1500 }, 'JMeter defaults');
 });
 
@@ -699,6 +720,92 @@ test('regular expressions of testers run with a time limit; the server keeps wor
   assert.deepEqual((await runRegex({ source: 'b(.)', text: 'abc' })).matches, ['c'], 'a new worker after the timeout');
 });
 
+const jmxOf = (group, inner) => `<jmeterTestPlan><hashTree><TestPlan testclass="TestPlan"/><hashTree><ThreadGroup testclass="ThreadGroup" testname="A">${group || '<stringProp name="ThreadGroup.num_threads">1</stringProp>'}</ThreadGroup><hashTree>${inner}</hashTree></hashTree></hashTree></jmeterTestPlan>`;
+const jmxHttp = (path, more = '', kids = '') => `<HTTPSamplerProxy testclass="HTTPSamplerProxy" testname="R"><stringProp name="HTTPSampler.path">${path}</stringProp>${more}</HTTPSamplerProxy><hashTree>${kids}</hashTree>`;
+
+test('JMeter import: thread group, requests with what applies to them, and notes for the rest', () => {
+  const { form, csv, notes } = readJmx(fs.readFileSync(new URL('./fixtures/shop.jmx', import.meta.url), 'utf8'));
+  assert.deepEqual([form.users, form.rampSec, form.loops, form.infinite, form.pauseSec], [25, 120, 3, false, 1.5], 'the disabled group is not read');
+  const [page, login, search, ...rest] = form.scenario.steps;
+  assert.equal(rest.length, 0, 'the request to another site is left out');
+  assert.equal(form.scenario.onError, 'next');
+  assert.deepEqual([page.url, page.name, page.once, page.headers], ['https://staging.example.test/login', 'Login page', true, 'Accept: text/html\nX-Env: qa']);
+  assert.deepEqual(page.extract, [{ name: 'csrf', pick: 'first', fallback: 'none', from: 'regex', expr: 'name="_token" value="([^"]+)"' }]);
+  assert.deepEqual(login.params, [{ name: '_token', value: '${csrf}' }, { name: 'email', value: '${email}' }, { name: 'next', value: '/cart now' }], 'an encoded value is not encoded twice');
+  assert.deepEqual(login.assert, [{ type: 'text', value: 'Rp 10.000' }]);
+  assert.deepEqual([search.method, search.name, search.once, search.follow, search.params, search.body], ['PUT', '', false, false, [], '{"q": "a & b", "id": "${__UUID()}"}']);
+  assert.equal(search.headers, 'accept: application/json\nX-Env: qa', 'the header closest to the request wins');
+  assert.deepEqual(search.extract, [{ name: 'id', from: 'json', expr: '$.data[*].id', pick: 'random', fallback: '7' }]);
+  assert.deepEqual(search.assert, [{ type: 'json', value: '$.status = ok' }], '20\\d is not a list of codes this tool knows');
+  const about = Object.fromEntries(notes.map((n) => [n.id, n.names || [n.key, n.from, n.to]]));
+  assert.deepEqual(about, { clamped: ['rampSec', 500, 120], property: ['users'], controller: ['Only members'], unsupported: ['ids (JSONPostProcessor)', 'Code (ResponseAssertion)', 'Groovy script (JSR223PostProcessor)'], otherSite: ['fonts.example.org'] });
+  assert.deepEqual(csv, { file: 'accounts.csv', names: ['email', 'password'], delimiter: ',', skipFirst: false });
+
+  // What was read is a plan the server takes.
+  const text = csvWithHeader('a@x.test,p1\nb@x.test,p2', csv);
+  assert.equal(text, 'email,password\na@x.test,p1\nb@x.test,p2');
+  assert.equal(csvWithHeader('E-mail;Pass\r\na;1', { names: ['u', 'p'], delimiter: ';', skipFirst: true }), 'u;p\na;1');
+  const steps = form.scenario.steps.map((s) => ({ ...s, headers: Object.fromEntries(s.headers.split('\n').map((h) => h.split(': '))) }));
+  const plan = planFrom({ consent: true, users: form.users, loops: form.loops, data: { name: csv.file, text, mode: 'iteration' }, steps });
+  assert.equal(plan.origin, 'https://staging.example.test');
+  assert.equal(plan.steps.length, 3);
+});
+
+test('JMeter import: full URL in the path, defaults, forever, and files that are not a plan', () => {
+  const one = readJmx(jmxOf('', jmxHttp('https://staging.example.test/a?x=1&amp;y=2')));
+  assert.equal(one.form.scenario.steps[0].url, 'https://staging.example.test/a?x=1&y=2');
+  assert.deepEqual([one.form.scenario.steps[0].method, one.form.scenario.steps[0].follow, one.form.pauseSec], ['GET', true, 0]);
+  const group = (loops, more = '') => `<stringProp name="ThreadGroup.num_threads">2</stringProp><elementProp name="ThreadGroup.main_controller"><intProp name="LoopController.loops">${loops}</intProp></elementProp>${more}`;
+  const timed = '<boolProp name="ThreadGroup.scheduler">true</boolProp><stringProp name="ThreadGroup.duration">90</stringProp>';
+  const at = (g) => readJmx(jmxOf(g, jmxHttp('https://a.test/')));
+  assert.deepEqual([at(group(-1, timed)).form.infinite, at(group(-1, timed)).form.durationSec, at(group(-1, timed)).notes], [true, 90, []]);
+  assert.deepEqual(at(group(-1)).notes, [{ id: 'forever' }]);
+  assert.deepEqual(at(group(5, timed)).notes, [{ id: 'lifetime', s: 90 }]);
+  const site = (props) => readJmx(jmxOf('', jmxHttp('p', Object.entries(props).map(([k, v]) => `<stringProp name="HTTPSampler.${k}">${v}</stringProp>`).join('')))).form.scenario.steps[0].url;
+  assert.equal(site({ domain: 'a.test' }), 'http://a.test/p', 'JMeter: http when no protocol is given');
+  assert.equal(site({ domain: 'a.test', port: '443' }), 'https://a.test/p');
+  assert.equal(site({ domain: 'a.test', port: '8443', protocol: 'https' }), 'https://a.test:8443/p');
+  const ids = (xml) => readJmx(xml).notes.map((n) => n.id);
+  assert.deepEqual(ids(jmxOf('', jmxHttp('/x'))), ['noSite']);
+  assert.deepEqual(ids(jmxOf('', jmxHttp('https://a.test/${who}/${__groovy(1)}'))), ['unknownVar', 'unknownFunction']);
+  const many = readJmx(jmxOf('', Array.from({ length: 25 }, (_, i) => jmxHttp(`https://a.test/${i}`)).join('')));
+  assert.equal(many.form.scenario.steps.length, LOAD_LIMITS.steps);
+  assert.deepEqual(many.notes, [{ id: 'tooManySteps', n: 25, max: LOAD_LIMITS.steps }]);
+
+  assert.deepEqual(readJmx('hello'), { error: 'notXml' });
+  assert.deepEqual(readJmx('<a><b></a>'), { error: 'notXml' });
+  assert.deepEqual(readJmx('<html><body/></html>'), { error: 'notJmx' });
+  assert.deepEqual(readJmx(jmxOf('', '')), { error: 'noRequests' });
+  assert.deepEqual(readJmx('<!DOCTYPE a [<!ENTITY x SYSTEM "file:///etc/passwd">]><a>&x;</a>'), { error: 'notXml' }, 'no outside files');
+  assert.equal(parseXml('<a b="1 &amp; 2">x&#65;<![CDATA[<y>]]><!-- c --></a>').text, 'xA<y>');
+  assert.deepEqual(JMX_FUNCTIONS, FUNCTIONS, 'the functions the server fills in');
+});
+
+test('load test result in words: why it did not pass, and what to do', () => {
+  const ep = (name, p95, minMs) => ({ name, p95, minMs, requests: 5 });
+  const summary = (total, over = {}) => {
+    const plan = { criteria: { p95Ms: 1000, errorPct: 1 } };
+    const tot = { errors: 0, errorRate: 0, ...total };
+    const status = over.status || 'done';
+    return { status, total: tot, verdict: verdictOf(tot, { status, plan }), endpoints: [], errors: [], ...over };
+  };
+  const ids = (x) => [x.title, x.facts.map((f) => f.id), x.advice.map((a) => a.id)];
+  // Every request answered, none in time: slow, not broken. Few requests: less certain.
+  const slow = explainVerdict(summary({ requests: 10, p95: 2633 }, { endpoints: [ep('GET /about', 1680, 391), ep('GET /', 2633, 1752)] }));
+  assert.deepEqual(ids(slow), ['slowOnly', ['allAnswered', 'over', 'always'], ['slow', 'few']]);
+  assert.deepEqual(slow.facts[1].list.map((e) => e.name), ['GET /', 'GET /about'], 'slowest first');
+  assert.equal(slow.facts[2].name, 'GET /', 'only the one whose fastest answer is over the limit too');
+  const errors = explainVerdict(summary({ requests: 100, errors: 30, errorRate: 0.3, p95: 300 }, { errors: [{ step: 0, key: '500', count: 30 }] }));
+  assert.deepEqual(ids(errors), ['errors', ['topError'], ['server']]);
+  assert.equal(explainVerdict(summary({ requests: 100, errors: 5, errorRate: 0.05, p95: 3000 })).title, 'both');
+  assert.deepEqual(ids(explainVerdict(summary({ requests: 4, errors: 4, errorRate: 1, p95: null }, { errors: [{ step: 0, key: 'refused', count: 4 }] }))), ['none', ['topError'], ['network']]);
+  assert.equal(explainVerdict(summary({ requests: 100, p95: 12_000 }, { status: 'stopped' })).title, 'stopped');
+  assert.deepEqual(ids(explainVerdict(summary({ requests: 100, p95: 300 }))), ['pass', [], []]);
+  assert.deepEqual(ids(explainVerdict(summary({ requests: 10, p95: 3000 }, { status: 'running' }))), ['slowOnly', [], []], 'no advice before the end');
+  assert.equal(explainVerdict({ verdict: null }), null);
+  assert.deepEqual(['404', '401', '429', '503', '422', 'assert:0', 'timeout', 'dns'].map(errorKind), ['notFound', 'login', 'blocked', 'server', 'refused', 'check', 'timeout', 'network']);
+});
+
 test('load test plan (scenario): steps, variables, checks, CSV data, criteria; errors name the step', () => {
   const origin = 'https://staging.example.test';
   const data = { name: 'users.csv', text: 'email,password\na@x.test,p1\nb@x.test,p2', mode: 'user' };
@@ -708,7 +815,7 @@ test('load test plan (scenario): steps, variables, checks, CSV data, criteria; e
     { method: 'get', url: `${origin}/api/search?q=\${__urlencode(\${email})}`, extract: [{ name: 'id', from: 'json', expr: '$.data.items[*].id', pick: 'random' }], assert: [{ type: 'json', value: '$.status = ok' }, { type: 'max_ms', value: '800' }] },
     { method: 'put', url: '/api/profile/${id}', body: '{"name":"${__RandomString(8)}"}', headers: { 'X-XSRF-TOKEN': '${csrf}' } },
   ];
-  const p = planFrom({ consent: true, origin, data, steps, onError: 'continue', criteria: { p95Ms: 1000, errorPct: '1', apdex: '' }, apdexMs: 300 });
+  const p = planFrom({ consent: true, origin, data, steps, onError: 'continue', criteria: { p95Ms: 2500, errorPct: '0' }, apdexMs: 300 });
   assert.equal(p.mode, 'scenario');
   assert.equal(p.origin, origin);
   assert.equal(p.onError, 'continue');
@@ -721,8 +828,8 @@ test('load test plan (scenario): steps, variables, checks, CSV data, criteria; e
   assert.equal(p.steps[3].headers['x-xsrf-token'], '${csrf}');
   assert.deepEqual(p.data.columns, ['email', 'password']);
   assert.equal(p.data.rowCount, 2);
-  assert.deepEqual(p.criteria, { p95Ms: 1000, errorPct: 1, apdex: null });
-  assert.deepEqual(p.apdex, { t: 300, f: 900 });
+  assert.deepEqual(p.criteria, { p95Ms: 2500, errorPct: 0 }, 'pass criteria set by the tester');
+  assert.deepEqual(p.apdex, { t: 500, f: 1500 });
   assert.equal(planFrom({ steps: [{ url: '/' }], origin }, { trial: true }).users, 1, 'a trial run needs no consent: one user');
 
   const err = (body) => {
@@ -761,8 +868,7 @@ test('load test plan (scenario): steps, variables, checks, CSV data, criteria; e
   assert.equal(err({ steps: Array.from({ length: LOAD_LIMITS.writes + 1 }, () => ({ method: 'DELETE', url: '/api/x' })) }).code, 'load_too_many_writes');
   assert.equal(err({ data: { text: 'a,a\n1,2' }, steps: [{ url: '/' }] }).code, 'load_csv_bad_column');
   assert.equal(err({ data: { text: 'x'.repeat(LOAD_LIMITS.csvKb * 1024 + 1) }, steps: [{ url: '/' }] }).code, 'load_csv_too_big');
-  assert.equal(err({ steps: [{ url: '/' }], criteria: { p95Ms: -1 } }).code, 'load_bad_criteria');
-  assert.equal(err({ steps: [{ url: '/' }], criteria: { apdex: 2 } }).code, 'load_bad_criteria');
+  for (const criteria of [{ p95Ms: 0 }, { p95Ms: LOAD_LIMITS.stopP95Ms + 1 }, { errorPct: -1 }, { errorPct: 51 }, { errorPct: 'x' }]) assert.equal(err({ steps: [{ url: '/' }], criteria }).code, 'load_bad_criteria');
   assert.equal(contentTypeFor('hello'), 'text/plain');
 });
 

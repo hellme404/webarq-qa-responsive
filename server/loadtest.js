@@ -8,6 +8,8 @@
  *    its own cookies, steps done once per user (log in), ${variables} from CSV test data and from
  *    earlier responses (a CSRF token, an id), and checks on every response (assertions). See
  *    server/scenario.js.
+ * How long: until the time is up, or a number of loops per user (JMeter's Loop Count: one pass over the
+ * steps, or over the whole list), after which the test ends by itself.
  * Plain HTTP from this server (node:http with keep-alive), not browsers: a page is one request, its
  * images, scripts and API calls are not fetched unless they are steps. Redirects are followed only by
  * the steps that ask for it, and never to another site.
@@ -59,6 +61,7 @@ export const LOAD_LIMITS = Object.freeze({
   users: 200, // simulated users at the same time
   durationSec: 300, // length of one test
   rampSec: 120, // the longest ramp-up
+  loops: 1000, // per user; durationSec still ends the test
   requests: 100, // URLs in a list
   steps: 20, // steps in a scenario
   writes: 10, // of which POST, PUT, PATCH or DELETE
@@ -68,6 +71,8 @@ export const LOAD_LIMITS = Object.freeze({
   stopErrorRate: 0.5, // stop when more than half of the requests of the last 5 s failed
   stopP95Ms: 10_000, // or when p95 of the last 5 s is over 10 s
   timeoutMs: 30_000, // one request
+  passP95Ms: 1000, // a test passes when p95 over the whole test is at most this, unless the tester sets another limit
+  passErrorPct: 1, // and at most this share of the requests failed
 });
 export const LOAD_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const LIST_METHODS = ['GET', 'POST'];
@@ -108,10 +113,12 @@ const store = createStore('loadtest', {
       mode: j.plan.mode,
       users: j.plan.users,
       durationSec: j.plan.durationSec,
+      loops: j.plan.loops || null,
       requests: j.plan.steps.length,
       p95: percentile(total, 0.95),
       errorRate: total.count ? total.errors / total.count : 0,
       verdict: v ? (v.pass ? 'pass' : 'fail') : null,
+      failed: v ? v.checks.filter((c) => !c.pass).map((c) => c.id) : [], // criteria not met
     };
   },
   toDisk: (j) => ({
@@ -128,6 +135,8 @@ const store = createStore('loadtest', {
     iterations: j.iterations ? encodeStats(j.iterations) : null,
     samples: j.samples,
     gaveUp: j.gaveUp,
+    loopsDone: j.loopsDone,
+    timeUp: j.timeUp,
   }),
   fromDisk: (data) => {
     const plan = data.plan;
@@ -273,8 +282,8 @@ export function stopReason(window, { limits = LOAD_LIMITS, elapsedSec, inFlight 
   return null;
 }
 
-/** Pass or fail against the tester's criteria (p95, error %, APDEX); null without criteria. A test
- * that stopped by itself fails. */
+/** Pass or fail against the criteria saved with the test (p95 and error %; older tests can also have
+ * an APDEX, or none at all: null). A test that stopped by itself fails. */
 export function verdictOf(total, { status, plan }) {
   const c = plan.criteria || {};
   const checks = [];
@@ -466,15 +475,17 @@ function scenarioPlan(body) {
   return { mode: 'scenario', origin, steps, onError: body.onError === 'continue' ? 'continue' : 'next', data };
 }
 
+/** The pass criteria the tester set, or the usual ones. Above the limits at which a test stops by
+ * itself (p95, error rate) a criterion would mean nothing. */
 function criteriaFrom(raw) {
-  const num = (v, lo, hi, key) => {
-    if (v === null || v === undefined || v === '') return null;
+  const num = (key, usual, lo, hi) => {
+    const v = raw?.[key];
+    if (v === null || v === undefined || v === '') return usual;
     const n = Number(v);
-    if (!Number.isFinite(n) || n < lo || n > hi) throw httpError(400, 'load_bad_criteria', { key }, `The pass criterion ${key} is out of range.`);
+    if (!Number.isFinite(n) || n < lo || n > hi) throw httpError(400, 'load_bad_criteria', { p95: LOAD_LIMITS.stopP95Ms / 1000, errors: 100 * LOAD_LIMITS.stopErrorRate }, `The pass criterion ${key} must be between ${lo} and ${hi}.`);
     return n;
   };
-  const c = raw && typeof raw === 'object' ? raw : {};
-  return { p95Ms: num(c.p95Ms, 1, 120_000, 'p95'), errorPct: num(c.errorPct, 0, 100, 'errors'), apdex: num(c.apdex, 0, 1, 'apdex') };
+  return { p95Ms: num('p95Ms', LOAD_LIMITS.passP95Ms, 100, LOAD_LIMITS.stopP95Ms), errorPct: num('errorPct', LOAD_LIMITS.passErrorPct, 0, 100 * LOAD_LIMITS.stopErrorRate) };
 }
 
 /** The body of a POST /api/loadtest as a plan to run, or a CodedError a tester can act on. A trial
@@ -487,19 +498,22 @@ export function planFrom(body = {}, { trial = false } = {}) {
 
   const users = trial ? 1 : int(body.users, 10);
   if (users < 1 || users > LOAD_LIMITS.users) throw httpError(400, 'load_too_many_users', { max: LOAD_LIMITS.users }, `Between 1 and ${LOAD_LIMITS.users} users.`);
-  const durationSec = trial ? 10 : int(body.durationSec, 60);
+  const loops = trial || body.loops == null || body.loops === '' ? null : int(body.loops, 0);
+  if (loops !== null && (loops < 1 || loops > LOAD_LIMITS.loops)) throw httpError(400, 'load_bad_loops', { max: LOAD_LIMITS.loops }, `Between 1 and ${LOAD_LIMITS.loops} loops.`);
+  // With loops the test ends when every user has done them; the longest test stays the limit.
+  const durationSec = trial ? 10 : loops ? LOAD_LIMITS.durationSec : int(body.durationSec, 60);
   if (durationSec < 10 || durationSec > LOAD_LIMITS.durationSec) throw httpError(400, 'load_bad_duration', { max: LOAD_LIMITS.durationSec }, `Between 10 and ${LOAD_LIMITS.durationSec} seconds.`);
   const rampSec = Math.max(0, Math.min(int(body.rampSec, 0), LOAD_LIMITS.rampSec, Math.floor(durationSec / 2)));
   const thinkMs = Math.max(0, Math.min(int(body.thinkMs, 1000), 10_000));
-  const t = Math.max(50, Math.min(int(body.apdexMs, DEFAULT_APDEX.t), 10_000));
   return {
     ...plan,
     users,
+    loops,
     durationSec,
     rampSec,
     thinkMs,
     criteria: criteriaFrom(body.criteria),
-    apdex: { t, f: 3 * t },
+    apdex: DEFAULT_APDEX,
     auth: sanitizeAuthList(body.auth),
     cookies: sanitizeStorageState(body.storageState)?.cookies || [],
     locale: body.locale === 'id' ? 'id' : 'en',
@@ -513,6 +527,7 @@ function planView(plan) {
     mode: plan.mode,
     origin: plan.origin,
     users: plan.users,
+    loops: plan.loops || null,
     durationSec: plan.durationSec,
     rampSec: plan.rampSec,
     thinkMs: plan.thinkMs,
@@ -561,6 +576,8 @@ export function createLoadTest(body = {}, { busy } = {}) {
     sampleSlots: 0,
     dataCursor: 0,
     gaveUp: [], // numbers of the users that stopped: their steps "once" (log in) kept failing
+    loopsDone: 0, // by all users together
+    timeUp: false, // the longest test ended before every user had done its loops
     active: 0,
     inFlight: 0,
     cancelled: false,
@@ -893,12 +910,15 @@ async function run(job) {
   const endAt = startedAt + plan.durationSec * 1000;
   const onceCount = plan.steps.filter((s) => s.once).length;
   let second = newStats();
+  let peak = 0; // most users at work in this second: with few loops they come and go within one
   let stopping = false;
   let stopped;
   const whenStopped = new Promise((r) => (stopped = r));
   const nap = (ms) => Promise.race([sleep(ms), whenStopped]); // a wait that the end of the test cuts short
   const think = () => (plan.thinkMs ? nap(plan.thinkMs * (0.5 + Math.random())) : null); // ± 50 %, so users do not move in step
   const live = () => !stopping && performance.now() < endAt;
+  const loops = plan.loops || Infinity;
+  const last = plan.steps.length - 1;
 
   /** One request of a user, counted; null when the end of the test cut it off (not a real answer). */
   const request = async (vu, k) => {
@@ -915,22 +935,23 @@ async function run(job) {
   const user = async (i) => {
     await nap(plan.users > 1 ? (i * plan.rampSec * 1000) / plan.users : 0);
     if (stopping) return;
-    job.active++;
+    peak = Math.max(peak, ++job.active);
     const vu = newUser(plan, i);
     if (plan.mode === 'list') {
-      let k = i % plan.steps.length; // users start on different URLs, so every URL gets load at once
-      while (live()) {
+      // Users start on different URLs, so every URL gets load at once. A loop is the whole list.
+      for (let n = 0; n < loops * plan.steps.length && live(); n++) {
+        if (n) await think();
+        if (!live()) break;
         nextIteration(plan, vu, job);
-        if (!(await request(vu, k))) break;
-        k = (k + 1) % plan.steps.length;
-        await think();
+        if (!(await request(vu, (i + n) % plan.steps.length))) break;
+        if (n % plan.steps.length === last) job.loopsDone++;
       }
     } else {
       // An iteration: every step in order (steps "once" only until they all passed), as in JMeter.
       // A user whose steps "once" fail again and again stops: a wrong password sent for minutes
       // would lock the test account or get this server's address blocked.
       let tries = 0;
-      while (live()) {
+      while (live() && vu.iteration < loops) {
         nextIteration(plan, vu, job);
         let ms = 0;
         let failed = false;
@@ -947,12 +968,14 @@ async function run(job) {
           ms += r.ms;
           if (r.fail) failed = true;
           else if (step.once) onceOk++;
-          await think();
-          if (r.fail && plan.onError === 'next') break;
+          const over = k === last || (r.fail && plan.onError === 'next');
+          if (!over || vu.iteration < loops) await think(); // no pause after the very last request
+          if (over) break;
         }
         if (cut || stopping) break;
         if (onceOk === onceCount) vu.setupDone = true;
         record(job.iterations, { ms, status: 200, fail: failed ? 'fail' : null });
+        job.loopsDone++;
         if (!vu.setupDone && ++tries >= LOAD_LIMITS.onceTries) {
           job.gaveUp.push(vu.num);
           break;
@@ -964,8 +987,9 @@ async function run(job) {
 
   const tick = setInterval(() => {
     const t = job.timeline.length + 1;
-    job.timeline.push({ t, users: job.active, stats: second });
+    job.timeline.push({ t, users: peak, stats: second });
     second = newStats();
+    peak = job.active;
     const reason = job.cancelled
       ? { code: 'cancelled', params: {} }
       : job.gaveUp.length === plan.users
@@ -974,11 +998,21 @@ async function run(job) {
     if (reason || performance.now() >= endAt) {
       stopping = true;
       if (reason) job.stop = reason;
+      else if (plan.loops) job.timeUp = true;
       stopped();
     }
   }, 1000);
 
   const users = Array.from({ length: plan.users }, (_, i) => user(i));
+  if (plan.loops) {
+    Promise.all(users).then(() => {
+      if (stopping) return;
+      stopping = true;
+      if (second.count) job.timeline.push({ t: job.timeline.length + 1, users: peak, stats: second }); // the last, unfinished second
+      if (job.gaveUp.length === plan.users) job.stop = { code: 'gave_up', params: { n: plan.users, tries: LOAD_LIMITS.onceTries } };
+      stopped();
+    }, stopped);
+  }
   // Requests still open when the test ends are not waited for: closing the sockets ends them.
   await whenStopped;
   clearInterval(tick);
@@ -1074,6 +1108,7 @@ export function loadSummary(j) {
     mode: j.plan.mode,
     config: planView(j.plan),
     active: j.active,
+    loops: j.plan.loops ? { done: j.loopsDone || 0, total: j.plan.loops * j.plan.users, timeUp: !!j.timeUp } : null,
     limits: LOAD_LIMITS,
     total: tot,
     verdict: verdictOf(tot, j),

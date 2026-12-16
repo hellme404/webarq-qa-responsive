@@ -28,6 +28,7 @@ let dataDir; // saved results (server/store.js), kept across the restart test
 const saved = {}; // ids of results made by the tests, opened again after the restart
 const PRIVATE_AUTH = { username: 'qa', password: 'smoke-secret' };
 let privateHits = 0; // authorized requests for /private
+let movingTicks = 0; // requests /moving makes while its animation runs
 let logoutHits = 0; // nothing may ever request /logout
 const echoed = []; // bodies and content types of POST /api/echo (load test)
 const shop = { sessions: new Map(), logins: 0, searches: [], saves: 0 }; // load test scenario: /shop/*
@@ -56,6 +57,15 @@ function startSite() {
     const urls = ['/', '/about', '/contact'];
     site = http.createServer((req, res) => {
       const host = `http://${req.headers.host}`;
+      if (req.url === '/moving/tick') {
+        movingTicks++;
+        return res.end();
+      }
+      if (req.url === '/moving') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        return res.end(`<!doctype html><title>Moving</title><style>div{width:150px;height:150px;background:red;animation:m 1s infinite alternate linear}@keyframes m{to{transform:translate(150px,300px)}}</style><div></div>
+<script>let last = 0; (function draw(now) { if (now - last > 200) { last = now; fetch('/moving/tick'); } requestAnimationFrame(draw); })(0);</script>`);
+      }
       if (req.url === '/robots.txt') return res.end(`User-agent: *\nDisallow: /from-script\nSitemap: ${host}/sitemap_index.xml\n`);
       if (req.url === '/sitemap_index.xml') {
         res.setHeader('content-type', 'application/xml');
@@ -292,6 +302,49 @@ for (const c of CASES) {
   });
 }
 
+for (const [deviceId, engine] of [['galaxy-a55', 'chromium'], ['iphone-16', 'webkit'], ['desktop-1280', 'firefox']]) {
+  test(`a device nobody looks at sends no frames and holds its animations: ${engine}`, { timeout: 120_000 }, async () => {
+    const dev = await openDevice({ deviceId, engine, url: `http://127.0.0.1:${SITE_PORT}/moving` });
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    const framesIn = async (ms) => {
+      const from = dev.frames;
+      await pause(ms);
+      return dev.frames - from;
+    };
+    try {
+      await dev.waitFor((m) => m.t === 'loaded' && m.url?.endsWith('/moving'), 60_000, 'loaded');
+      for (let i = 0; i < 50 && dev.frames < 5; i++) await pause(200);
+      assert.ok((await framesIn(2000)) > 1, 'moves while shown');
+      dev.send({ t: 'pause', on: true });
+      await pause(3000);
+      const ticks = movingTicks;
+      assert.equal(await framesIn(2000), 0, 'nothing while another module is open');
+      assert.equal(movingTicks, ticks, 'the page draws nothing either');
+      dev.send({ t: 'pause', on: false });
+      await pause(1500);
+      assert.ok((await framesIn(2500)) > 1, 'goes on afterwards');
+      assert.ok(movingTicks > ticks);
+    } finally {
+      dev.close();
+    }
+  });
+}
+
+test('starting the server twice leaves the running work of the first alone', { timeout: 30_000 }, async () => {
+  // The folder of a run that is not finished yet: a server removes those when it starts.
+  const run = path.join(dataDir, 'apptest', '11111111-2222-4333-8444-555555555555');
+  fs.mkdirSync(run, { recursive: true });
+  fs.writeFileSync(path.join(run, 'p1-open.png'), 'x');
+  const second = spawn(process.execPath, ['server/index.js'], { cwd: ROOT, env: { ...process.env, PORT: String(PORT), HOST: '127.0.0.1', QA_AUTH: '', DATA_DIR: dataDir }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  second.stderr.on('data', (d) => (out += d));
+  const code = await new Promise((r) => second.once('exit', r));
+  assert.equal(code, 1);
+  assert.match(out, /Port \d+ is in use: the dashboard is probably running already/);
+  assert.ok(fs.existsSync(path.join(run, 'p1-open.png')), 'the unfinished run is still there');
+  fs.rmSync(run, { recursive: true, force: true });
+});
+
 /* ---------- Crash recovery ---------- */
 
 /** Every process on the machine: { pid, ppid, cmd }. */
@@ -460,7 +513,7 @@ test('performance module: fixed limits, before / after, CSV, report and ZIP', { 
     }
     return j;
   };
-  // The limits are fixed: limits sent by a client are ignored.
+  // The limits and the screen are fixed: what a client sends for them is ignored.
   const a = await finish(await json('/perf', { urls: [url, `http://127.0.0.1:${SITE_PORT}/slow`, `http://127.0.0.1:${SITE_PORT}/gone`], profiles: ['desktop'], devices: { desktop: 'desktop-1280' }, budget: { lcp: 0 }, limits: { lcp: 0 } }));
   assert.equal(a.status, 'done');
   const [ok, slow, gone] = a.items;
@@ -474,7 +527,7 @@ test('performance module: fixed limits, before / after, CSV, report and ZIP', { 
   assert.ok(slow.over.some((o) => o.id === 'tbt' && o.value > 200 && o.limit === 200), JSON.stringify([slow.over, slow.metrics]));
   assert.equal(gone.status, 'error', 'a 404 page is not measured');
   assert.match(gone.error, /404/);
-  assert.equal(a.devices.desktop.name, 'Small Laptop');
+  assert.deepEqual(a.devices.desktop.viewport, { width: 1350, height: 940 }, "Lighthouse's own desktop screen");
 
   saved.perf = a.id;
   const b = await finish(await json('/perf', { urls: [url], profiles: ['desktop'], compareWith: a.id, auth: [{ origin: new URL(url).origin, ...PRIVATE_AUTH }] }));
@@ -521,7 +574,14 @@ test('load test (URL list): GET and POST, per URL and per second, CSV, guards', 
   assert.ok(j.endpoints.every((e) => e.requests > 20 && e.p95 >= e.p50), JSON.stringify(j.endpoints));
   assert.ok(echoed.length > 20 && echoed.every((e) => e.body === '{"q":"test"}' && e.type === 'application/json' && e.key === 'secret-1'));
   assert.equal(j.mode, 'list');
-  assert.equal(j.verdict, null, 'no pass criteria, no verdict');
+  assert.deepEqual(
+    j.verdict.checks.map((c) => [c.id, c.limit]),
+    [
+      ['p95', 1000],
+      ['errors', 1],
+    ],
+    'the usual pass criteria',
+  );
   assert.equal(j.config.steps[1].headers['x-api-key'], '•••', 'secret headers are not shown back');
   assert.equal(logoutHits, 0);
   const ep = await (await fetch(`${API}/api/loadtest/${j.id}/aggregate.csv`)).text();
@@ -533,6 +593,39 @@ test('load test (URL list): GET and POST, per URL and per second, CSV, guards', 
   assert.equal((await json('/loadtests')).tests[0].id, j.id);
   saved.loadtest = j.id;
   saved.loadRequests = j.total.requests;
+});
+
+test('load test (loops): ends once every user has done its loops, with the exact number of requests', { timeout: 60_000 }, async () => {
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  const finish = async (body) => {
+    let j = await json('/loadtest', { consent: true, thinkMs: 0, ...body });
+    for (let i = 0; i < 40 && j.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 250));
+      j = await json(`/loadtest/${j.id}`);
+    }
+    return j;
+  };
+  // JMeter's 5 threads, ramp-up 1, loop count 1. No site needed next to a full URL.
+  const a = await finish({ users: 5, rampSec: 1, loops: 1, steps: [{ url: `${origin}/about`, follow: true }] });
+  assert.equal(a.status, 'done', JSON.stringify(a.stop));
+  assert.equal(a.total.requests, 5);
+  assert.deepEqual(a.loops, { done: 5, total: 5, timeUp: false });
+  assert.ok(a.elapsedSec <= 5, `over as soon as the users are: ${a.elapsedSec} s`);
+  assert.equal(a.timeline.reduce((n, w) => n + w.requests, 0), 5, 'the last, unfinished second counts too');
+  assert.ok(a.timeline.filter((w) => w.requests).every((w) => w.users >= 1), JSON.stringify(a.timeline));
+  // Two requests in order, the first one only once per user; then a list, all of it in every loop.
+  const b = await finish({ users: 3, rampSec: 0, loops: 4, criteria: { p95Ms: 100, errorPct: 0 }, origin, steps: [{ url: '/about', once: true }, { url: '/about?x=1' }] });
+  assert.deepEqual(b.endpoints.map((e) => e.requests), [3, 12]);
+  assert.equal(b.iterations.requests, 12);
+  assert.deepEqual(b.verdict.checks.map((c) => [c.id, c.limit]), [['p95', 100], ['errors', 0]], 'criteria set by the tester');
+  const c = await finish({ users: 2, rampSec: 0, loops: 3, requests: [{ url: `${origin}/about` }, { url: `${origin}/about?x=1` }] });
+  assert.deepEqual(c.endpoints.map((e) => e.requests), [6, 6]);
+  assert.deepEqual(c.loops, { done: 6, total: 6, timeUp: false });
+  // Nothing listens there: every request fails, and the history says which criteria were not met.
+  const d = await finish({ users: 1, loops: 1, steps: [{ url: 'http://127.0.0.1:9/' }] });
+  const [last, previous] = (await json('/loadtests')).tests;
+  assert.deepEqual([last.id, last.verdict, last.failed], [d.id, 'fail', ['p95', 'errors']]);
+  assert.equal(previous.loops, 3);
 });
 
 test('load test (scenario): login with CSRF and cookies per user, CSV accounts, checks, trial run, report', { timeout: 120_000 }, async () => {
@@ -579,7 +672,7 @@ test('load test (scenario): login with CSRF and cookies per user, CSV accounts, 
   // The load test: 4 users, two accounts of the CSV file, a login each, then search and save again and again.
   shop.logins = 0;
   shop.searches.length = 0;
-  let j = await json('/loadtest', { consent: true, users: 4, durationSec: 10, rampSec: 0, thinkMs: 100, origin, steps, data: data(accounts), criteria: { p95Ms: 2000, errorPct: 0 }, apdexMs: 500 });
+  let j = await json('/loadtest', { consent: true, users: 4, durationSec: 10, rampSec: 0, thinkMs: 100, origin, steps, data: data(accounts) });
   for (let i = 0; i < 30 && j.status === 'running'; i++) {
     await new Promise((r) => setTimeout(r, 1000));
     j = await json(`/loadtest/${j.id}`);

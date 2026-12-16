@@ -126,6 +126,7 @@ before(async () => {
       ADB_PATH: path.join(ROOT, 'tests', 'fake-adb.mjs'),
       EMULATOR_PATH: path.join(ROOT, 'tests', 'fake-emulator.mjs'),
       ANDROID_TOOLS_DIR: path.join(dir, 'tools'),
+      ANDROID_EMULATOR_HOME: path.join(dir, 'home'),
       ANDROID_REPO_URL: `http://127.0.0.1:${google.address().port}`,
       EMULATOR_SETTLE_SEC: '0',
     },
@@ -252,6 +253,84 @@ test('an app that crashes when it opens, and a test that is stopped', async () =
   assert.equal((await json('/apptests')).tests.length, 3);
   await json(`/apptest/${long.id}?purge=1`, { method: 'DELETE' });
   assert.equal((await json('/apptests')).tests.length, 2);
+});
+
+test('an app opened by itself on a virtual phone, with a live screen that follows the finger', async () => {
+  await assert.rejects(post('/virtual', { model: 'pixel-8', api: '34', apk: crypto.randomUUID() }), code('mb_apk_gone'));
+  const settings = { 'system/font_scale': '2', 'system/accelerometer_rotation': '0', 'system/user_rotation': '1', 'global/wifi_on': '0', 'global/mobile_data': '0' };
+  fs.writeFileSync(path.join(dir, 'adb', 'left.json'), JSON.stringify({ night: 'yes', locale: 'ar', settings }));
+  const { name, serial } = await post('/virtual', { model: 'pixel-8', api: '34', apk: shop.id });
+  assert.equal((await json('/lab')).phones[0].app, 'toko ánd.apk');
+  await until(async () => (await json('/lab')).phones[0]?.state === 'ready', 'the phone');
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/mobile?serial=${serial}`);
+  const messages = [];
+  let picture = null;
+  let pictures = 0;
+  ws.on('message', (data, isBinary) => (isBinary ? (pictures++, (picture = data)) : messages.push(JSON.parse(data))));
+  const last = (t) => messages.findLast((x) => x.t === t);
+  try {
+    // Installed and opened without anybody asking for it.
+    await until(() => messages.some((x) => x.t === 'starting' && x.starting === null), 'the app');
+    assert.deepEqual(messages.filter((x) => x.t === 'starting').map((x) => x.starting?.step ?? null), ['install', 'open', null]);
+    assert.equal(last('state').pkg, SHOP);
+    const phone = JSON.parse(fs.readFileSync(path.join(dir, 'adb', serial, 'state.json'), 'utf8'));
+    assert.deepEqual([phone.night, phone.locale, ...Object.keys(settings).map((k) => phone.settings[k])], ['no', '', '1.0', '1', '0', '1', '1'], 'nothing left of the conditions of last time');
+    assert.equal((await json('/lab')).phones[0].app, null, 'once, not again at the next visit');
+    // Pixels, with their size in front.
+    await until(() => last('live')?.on && picture?.[0] === 1, 'the live screen');
+    assert.deepEqual([picture.readUInt16BE(2), picture.readUInt16BE(4), picture.length], [540, 1200, 8 + 540 * 1200 * 4]);
+    // Looking away and back is not a failure: the live screen is there every time.
+    let id = 0;
+    const send = (cmd, args) => ws.send(JSON.stringify({ id: ++id, cmd, args }));
+    for (let i = 0; i < 4; i++) {
+      send('view', { on: false });
+      await until(() => last('live').on === false, 'the live screen to stop');
+      picture = null;
+      send('view', { on: true });
+      await until(() => last('live').on && picture?.[0] === 1, `the live screen again, time ${i + 1}`);
+    }
+    // One jump of the mouse becomes a finger that slides; then a key.
+    const before = pictures;
+    send('touch', { s: 'down', x: 0.5, y: 0.8 });
+    send('touch', { s: 'up', x: 0.5, y: 0.2 });
+    send('act', { type: 'text', text: 'a@B %s' });
+    send('act', { type: 'key', key: 'back' });
+    const file = path.join(dir, 'adb', serial, 'touches');
+    const seen = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n') : []);
+    await until(() => seen().includes('key GoBack') && seen().some((x) => x.endsWith(',0')), 'the touches');
+    const finger = seen().filter((x) => !/^(key|letter)/.test(x)).map((x) => x.split(',').map(Number));
+    assert.deepEqual([finger[0], finger.at(-1)], [[540, 1920, 1], [540, 480, 0]]);
+    assert.deepEqual(seen().filter((x) => /^(key|letter)/.test(x)), ['letter a', 'letter @', 'letter B', 'letter  ', 'letter %', 'letter s', 'key GoBack'], 'typed on the keyboard of the emulator, in order');
+    assert.ok(finger.length > 8, 'in small steps');
+    assert.ok(finger.every((x, i) => !i || x[1] <= finger[i - 1][1]), 'all the way up');
+    await until(() => pictures > before, 'a new picture');
+    // A finger that keeps moving stays with the mouse, however many places it was told.
+    const lifts = () => seen().filter((x) => x.endsWith(',0')).length;
+    const lifted = lifts();
+    send('touch', { s: 'down', x: 0.5, y: 0.5 });
+    for (let i = 0; i < 90; i++) {
+      send('touch', { s: 'move', x: 0.5, y: i % 2 ? 0.5 : 0.6 });
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    send('touch', { s: 'up', x: 0.5, y: 0.5 });
+    const sent = Date.now();
+    await until(() => lifts() > lifted, 'the finger to lift');
+    assert.ok(Date.now() - sent < 1000, `the finger is ${Date.now() - sent} ms behind`);
+    // The graphics card lets go of the phone: every pixel transparent.
+    fs.writeFileSync(path.join(dir, 'adb', serial, 'lost'), '');
+    send('touch', { s: 'down', x: 0.5, y: 0.5 });
+    send('touch', { s: 'up', x: 0.5, y: 0.5 });
+    assert.equal((await until(() => last('screen'), 'the lost screen')).code, 'mb_screen_lost');
+    assert.equal((await json('/lab')).phones[0].broken, true);
+    fs.rmSync(path.join(dir, 'adb', serial, 'lost'));
+  } finally {
+    ws.close();
+  }
+  await until(async () => !(await json('')).devices.find((d) => d.serial === serial)?.inUse, 'the phone to be free');
+  // Opened again: a fresh start instead of the phone without a picture.
+  assert.equal((await post('/virtual', { model: 'pixel-8', api: '34' })).name, name);
+  assert.deepEqual((await json('/lab')).phones.map((p) => [p.state, p.broken, p.fast]), [['starting', false, false]]);
+  await json(`/virtual/${name}`, { method: 'DELETE' });
 });
 
 test('a virtual phone to use by hand, and making room again', async () => {

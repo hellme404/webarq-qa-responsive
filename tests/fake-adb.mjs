@@ -39,7 +39,7 @@ const FRESH = {
 function load() {
   for (let i = 0; i < 20; i++) {
     try {
-      return JSON.parse(fs.readFileSync(file('state.json'), 'utf8'));
+      return { ...structuredClone(FRESH), ...JSON.parse(fs.readFileSync(file('state.json'), 'utf8')) };
     } catch (err) {
       if (err.code === 'ENOENT') return structuredClone(FRESH);
       pause(20); // being replaced by another call right now
@@ -185,6 +185,7 @@ function run(s, w) {
   if (w[0] === 'echo') return `${w.slice(1).join(' ')}\n`;
   if (cmd === 'getprop sys.boot_completed') return '1\n';
   if (w[0] === 'getprop') return `[ro.build.version.release]: [14]\n[ro.build.version.sdk]: [34]\n[ro.product.cpu.abi]: [arm64-v8a]\n[ro.product.manufacturer]: [Webarq]\n[ro.product.model]: [Fake Phone]\n`;
+  if (cmd.startsWith('dumpsys window displays')) return `mCurrentRotation=ROTATION_${s.settings['system/accelerometer_rotation'] === '0' && s.settings['system/user_rotation'] === '1' ? 90 : 0}\n`;
   if (w[0] === 'dumpsys' && w[1] === 'meminfo') return s.pid ? meminfo(s) : 'No process found\n';
   if (cmd === 'pm path android') return 'package:/system/framework/framework-res.apk\n';
   if (w[0] === 'pidof') return s.pid && w[1] === SHOP ? `${s.pid}\n` : '';

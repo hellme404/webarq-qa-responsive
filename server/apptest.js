@@ -14,7 +14,7 @@ import { adb, q, mobileError, installFailure, parseMemory } from './adb.js';
 import { centre, selectorAt, secretsOf } from './mobile-ui.js';
 import { cannotRun, expectedAbis, findApk, listApks } from './apk.js';
 import { androidName, findImage, hostAbi, installedAbis, sdkState } from './android-sdk.js';
-import { MODELS, acceleration, findModel, startPhone, stopPhone, virtualPhones } from './virtual.js';
+import { FIXED_GPU, MODELS, acceleration, findModel, startPhone, stopPhone, virtualPhones } from './virtual.js';
 
 export const APPTEST_LIMITS = Object.freeze({ phones: 12, taps: 30, exploreSec: 180, screens: 12 });
 export const CHECKS = Object.freeze(['dark', 'font', 'landscape', 'offline', 'explore']);
@@ -73,6 +73,7 @@ export async function labState() {
     ...sdk,
     accel: emulator ? await acceleration() : null,
     phones: virtualPhones(),
+    chooseGpu: !FIXED_GPU,
     apks: apks.map((a) => ({ ...a, fit: Object.fromEntries(sdk.images.map((x) => [x.api, cannotRun(a, x.api, x.abis || expectedAbis(x.api, host))])) })),
     running: appTestRunning(),
     limits: APPTEST_LIMITS,
@@ -84,6 +85,16 @@ export async function labState() {
 /** @type {object|null} */
 let current = null;
 export const appTestRunning = () => current?.id || null;
+
+/** The uploaded app, when this Android version can run it: { id, name, pkg }. */
+export async function appFor(apkId, api) {
+  const apk = await findApk(apkId);
+  const image = await findImage(api);
+  if (!image.installed) throw mobileError(409, 'mb_image_missing', { name: image.name }, `Android ${image.name} is not downloaded yet.`);
+  const no = cannotRun(apk, image.api, installedAbis(image.path) || expectedAbis(image.api, hostAbi()));
+  if (no) throw mobileError(409, no.code, no.params, `This app cannot run on Android ${image.name}.`);
+  return { id: apk.id, name: apk.name, pkg: apk.pkg };
+}
 
 /** Which checks to run on which phones. `deps` are given by mobile.js: openAuto(serial, info), getTest(id). */
 export async function startAppTest({ apk: apkId, phones, checks, testId, secrets } = {}, deps) {

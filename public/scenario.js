@@ -1,5 +1,5 @@
-/* Performa module, Load test tab: the scenario editor (JMeter-like). Steps in order with ${variables},
- * values taken from responses (extractors), checks on responses (assertions), steps done once per
+/* Performa module, Load test tab: the HTTP requests, as in JMeter. One line each (method, URL); what most
+ * tests do not need sits behind "More": parameters, body, headers, values taken from responses (extractors), checks on responses (assertions), steps done once per
  * user (log in), CSV test data, a trial run with one user, and the viewer of a request and its
  * response (like JMeter's View Results Tree). The server side is server/loadtest.js and
  * server/scenario.js; the tab itself is public/loadtest.js. */
@@ -9,29 +9,42 @@ import { el, toast, openModal } from './dom.js';
 
 addStrings({
   en: {
-    'ls.site': 'Site',
-    'ls.sitePh': 'https://staging.example.com',
-    'ls.steps': 'Steps',
-    'ls.stepsLead': () => 'Each user runs the steps in order, then starts again (an iteration). A URL can be a path on the site (/login) or a full URL, with ${variables}.',
-    'ls.stepN': ({ n }) => `Step ${n}`,
+    'ls.urlPhNext': () => '/login, or https://…/search?q=${q}',
+    'ls.url': 'URL',
+    'ls.method': 'Method',
+    'ls.name': 'Name',
+    'ls.more': 'More: parameters, body, headers, checks',
+    'ls.tab.params': 'Parameters',
+    'ls.tab.body': 'Body Data',
+    'ls.tab.headers': 'Headers',
+    'ls.tab.assert': 'Check response',
+    'ls.tab.extract': 'Take values',
+    'ls.tab.other': 'Other',
+    'ls.paramsLead.GET': 'Added to the URL as ?name=value. Spaces and special characters are encoded for you.',
+    'ls.paramsLead.form': 'Sent as a form (name=value). With Body Data filled in, they go into the URL instead.',
+    'ls.paramName': 'name',
+    'ls.paramValue': 'value',
+    'ls.paramAdd': '+ Parameter',
+    'ls.bodyLead': 'For an API: JSON or text. The Content-Type is set for you. Leave it empty to send the parameters as a form.',
+    'ls.bodyGet': 'A GET request has no body. Choose POST, PUT, PATCH or DELETE to send one.',
+    'ls.headersLead': 'Only when the site needs them, such as an API key.',
+    'ls.dataTitle': 'Test data (CSV) and variables',
+    'ls.optional': 'optional',
+    'ls.tryHint': 'One user sends every request once. The answers are shown, so you can check them before putting load on the site.',
+    'ls.stepN': ({ n }) => `Request ${n}`,
     'ls.namePh': 'Name, e.g. Log in',
-    'ls.urlPh': () => '/login or https://…/api/search?q=${q}',
+    'ls.urlPh': 'https://staging.example.com/',
     'ls.once': 'Once per user',
-    'ls.onceTitle': 'Only in the first iteration of each user, such as opening the login page and logging in. Tried again when it fails, at most 3 times: then that user stops, so that a wrong password does not lock the account. JMeter: Once Only Controller.',
+    'ls.onceTitle': 'Only in the first loop of each user, such as logging in. Tried again when it fails, at most 3 times: then that user stops, so that a wrong password does not lock the account. JMeter: Once Only Controller.',
     'ls.follow': 'Follow redirects',
     'ls.followTitle': 'Follow 301 / 302 / 303 / 307 / 308 to the same site and check the final page. The time is the total of all the hops.',
-    'ls.more': 'Headers, body, values and checks',
-    'ls.summary': ({ x, a }) => [x ? `${x} value${x === 1 ? '' : 's'} taken` : '', a ? `${a} check${a === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · '),
     'ls.up': 'Move up',
     'ls.down': 'Move down',
-    'ls.remove': 'Remove step',
-    'ls.add': '+ Step',
-    'ls.body': 'Body',
+    'ls.remove': 'Remove request',
+    'ls.add': '+ Request',
     'ls.bodyPh': () => 'e.g. _token=${csrf}&email=${email}&password=${password} or {"q": "${q}"}',
-    'ls.headers': 'Headers',
     'ls.headersPh': () => 'One per line, e.g. X-XSRF-TOKEN: ${xsrf}',
-    'ls.extract': 'Take values from the response',
-    'ls.extractLead': () => 'The value is kept per user as ${name}, for the next steps (and the next iterations).',
+    'ls.extractLead': () => 'For logins and ids: the value is kept per user as ${name}, for the next requests.',
     'ls.extractAdd': '+ Value',
     'ls.varPh': 'name',
     'ls.from.json': 'JSON path',
@@ -47,7 +60,6 @@ addStrings({
     'ls.pickTitle': 'When several values match: the first one, or one at random (JMeter match no. 1 or 0).',
     'ls.fallbackPh': 'default (optional)',
     'ls.fallbackTitle': 'Used when nothing is found. Without a default, the request counts as failed.',
-    'ls.assert': 'Check the response',
     'ls.assertLead': 'A request that fails a check counts as an error. Without a status check, a status from 400 up is an error.',
     'ls.assertAdd': '+ Check',
     'ls.type.status': 'Status is',
@@ -61,20 +73,19 @@ addStrings({
     'ls.valuePh.json': '$.status = ok, or $.data.id (exists)',
     'ls.valuePh.max_ms': '1000',
     'ls.removeRow': 'Remove',
-    'ls.data': 'Test data (CSV)',
     'ls.dataLead': () => 'A CSV file with a header row: each column is a ${variable}, such as test accounts (email, password) or search words. Kept in this page only, never saved.',
     'ls.dataPick': 'Choose a CSV file…',
     'ls.dataInfo': ({ name, rows }) => `${name} · ${rows} row${rows === 1 ? '' : 's'}`,
     'ls.dataRemove': 'Remove',
     'ls.dataMode.user': 'One row per user, for good (test accounts)',
-    'ls.dataMode.iteration': 'The next row at every iteration (search words)',
+    'ls.dataMode.iteration': 'The next row in every loop (search words)',
     'ls.dataTooBig': ({ kb }) => `The CSV file can be at most ${kb} KB.`,
     'ls.dataGone': 'Test data is kept in this page only: choose the CSV file again.',
     'ls.vars': 'Variables',
     'ls.varsNone': 'No variables yet: add a CSV file or take a value from a response.',
-    'ls.onError': 'When a step fails',
-    'ls.onError.next': 'start the next iteration',
-    'ls.onError.continue': 'go on with the next step',
+    'ls.onError': 'When a request fails',
+    'ls.onError.next': 'start the next loop',
+    'ls.onError.continue': 'go on with the next request',
     'ls.help': 'Variables and functions',
     'ls.helpBody': () => [
       '${column}: a column of the CSV file. ${name}: a value taken from an earlier response.',
@@ -85,10 +96,9 @@ addStrings({
     ],
     'ls.try': 'Try with 1 user',
     'ls.trying': 'Trying…',
-    'ls.tryLead': 'One user runs every step once, and every request and response is shown: check the values taken and the checks before putting load on the site.',
-    'ls.tryTitle': 'Trial run',
+    'ls.tryTitle': 'Trial run: 1 user, every request once',
     'ls.tryVars': 'Variables after the trial',
-    'ls.skipped.failed': 'Not run: an earlier step failed',
+    'ls.skipped.failed': 'Not run: an earlier request failed',
     'ls.skipped.time': 'Not run: the trial took over a minute',
     'ls.ok': 'OK',
     'ls.open': 'Request and response',
@@ -97,7 +107,7 @@ addStrings({
     'ls.fail.notJson': ' (the response is not JSON)',
     'ls.fail.extract': ({ name }) => `Nothing found for \${${name}}`,
     'ls.fail.regexTimeout': ' (the regular expression took too long)',
-    'ls.fail.iteration': 'An iteration with a failed step',
+    'ls.fail.iteration': 'A loop with a failed request',
     'ls.what.status': ({ v }) => `status ${v}`,
     'ls.what.text': ({ v }) => `contains “${v}”`,
     'ls.what.not_text': ({ v }) => `does not contain “${v}”`,
@@ -107,7 +117,7 @@ addStrings({
     'ls.s.redirects': 'Redirects',
     'ls.s.response': 'Response',
     'ls.s.vars': 'Values taken',
-    'ls.s.meta': ({ user, iteration, t: sec }) => `User ${user} · iteration ${iteration} · second ${sec}`,
+    'ls.s.meta': ({ user, iteration, t: sec }) => `User ${user} · loop ${iteration} · second ${sec}`,
     'ls.s.noBody': 'No body.',
     'ls.s.binary': 'Not text (an image, a file): not shown.',
     'ls.s.notKept': 'The body of this response was not kept.',
@@ -118,29 +128,42 @@ addStrings({
     'ls.s.notSent': 'Not sent.',
   },
   id: {
-    'ls.site': 'Situs',
-    'ls.sitePh': 'https://staging.example.com',
-    'ls.steps': 'Langkah',
-    'ls.stepsLead': () => 'Setiap pengguna menjalankan langkah secara berurutan, lalu mengulang dari awal (satu putaran). URL bisa berupa path di situs (/login) atau URL lengkap, dengan ${variabel}.',
-    'ls.stepN': ({ n }) => `Langkah ${n}`,
+    'ls.urlPhNext': () => '/login, atau https://…/search?q=${q}',
+    'ls.url': 'URL',
+    'ls.method': 'Metode',
+    'ls.name': 'Nama',
+    'ls.more': 'Pengaturan lain: parameter, body, header, cek respons',
+    'ls.tab.params': 'Parameter',
+    'ls.tab.body': 'Body Data',
+    'ls.tab.headers': 'Header',
+    'ls.tab.assert': 'Cek respons',
+    'ls.tab.extract': 'Ambil nilai',
+    'ls.tab.other': 'Lainnya',
+    'ls.paramsLead.GET': 'Ditambahkan ke URL sebagai ?nama=nilai. Spasi dan karakter khusus diubah otomatis.',
+    'ls.paramsLead.form': 'Dikirim sebagai form (nama=nilai). Kalau Body Data diisi, parameternya masuk ke URL.',
+    'ls.paramName': 'nama',
+    'ls.paramValue': 'nilai',
+    'ls.paramAdd': '+ Parameter',
+    'ls.bodyLead': 'Untuk API: JSON atau teks. Content-Type diisi otomatis. Kosongkan untuk mengirim parameter sebagai form.',
+    'ls.bodyGet': 'Request GET tidak punya body. Pilih POST, PUT, PATCH, atau DELETE untuk mengirim body.',
+    'ls.headersLead': 'Hanya kalau situsnya membutuhkan, misalnya API key.',
+    'ls.dataTitle': 'Data uji (CSV) dan variabel',
+    'ls.optional': 'opsional',
+    'ls.tryHint': 'Satu pengguna mengirim setiap request sekali. Jawabannya ditampilkan, jadi bisa dicek sebelum memberi beban ke situs.',
+    'ls.stepN': ({ n }) => `Request ${n}`,
     'ls.namePh': 'Nama, misalnya Login',
-    'ls.urlPh': () => '/login atau https://…/api/search?q=${q}',
+    'ls.urlPh': 'https://staging.example.com/',
     'ls.once': 'Sekali per pengguna',
-    'ls.onceTitle': 'Hanya di putaran pertama tiap pengguna, misalnya membuka halaman login lalu login. Diulang bila gagal, paling banyak 3 kali: setelah itu pengguna tersebut berhenti, supaya password yang salah tidak mengunci akun. JMeter: Once Only Controller.',
+    'ls.onceTitle': 'Hanya di putaran pertama tiap pengguna, misalnya login. Diulang bila gagal, paling banyak 3 kali: setelah itu pengguna tersebut berhenti, supaya password yang salah tidak mengunci akun. JMeter: Once Only Controller.',
     'ls.follow': 'Ikuti redirect',
     'ls.followTitle': 'Ikuti 301 / 302 / 303 / 307 / 308 ke situs yang sama dan cek halaman akhirnya. Waktunya adalah total semua lompatan.',
-    'ls.more': 'Header, body, nilai, dan cek',
-    'ls.summary': ({ x, a }) => [x ? `${x} nilai diambil` : '', a ? `${a} cek` : ''].filter(Boolean).join(' · '),
     'ls.up': 'Naikkan',
     'ls.down': 'Turunkan',
-    'ls.remove': 'Hapus langkah',
-    'ls.add': '+ Langkah',
-    'ls.body': 'Body',
+    'ls.remove': 'Hapus request',
+    'ls.add': '+ Request',
     'ls.bodyPh': () => 'mis. _token=${csrf}&email=${email}&password=${password} atau {"q": "${q}"}',
-    'ls.headers': 'Header',
     'ls.headersPh': () => 'Satu per baris, mis. X-XSRF-TOKEN: ${xsrf}',
-    'ls.extract': 'Ambil nilai dari respons',
-    'ls.extractLead': () => 'Nilainya disimpan per pengguna sebagai ${nama}, untuk langkah berikutnya (dan putaran berikutnya).',
+    'ls.extractLead': () => 'Untuk login dan id: nilainya disimpan per pengguna sebagai ${nama}, untuk request berikutnya.',
     'ls.extractAdd': '+ Nilai',
     'ls.varPh': 'nama',
     'ls.from.json': 'JSON path',
@@ -156,7 +179,6 @@ addStrings({
     'ls.pickTitle': 'Bila ada beberapa nilai yang cocok: yang pertama, atau satu secara acak (JMeter match no. 1 atau 0).',
     'ls.fallbackPh': 'default (opsional)',
     'ls.fallbackTitle': 'Dipakai bila tidak ada yang ditemukan. Tanpa default, request dihitung gagal.',
-    'ls.assert': 'Cek respons',
     'ls.assertLead': 'Request yang tidak lolos cek dihitung error. Tanpa cek status, status 400 ke atas adalah error.',
     'ls.assertAdd': '+ Cek',
     'ls.type.status': 'Status',
@@ -170,7 +192,6 @@ addStrings({
     'ls.valuePh.json': '$.status = ok, atau $.data.id (ada)',
     'ls.valuePh.max_ms': '1000',
     'ls.removeRow': 'Hapus',
-    'ls.data': 'Data uji (CSV)',
     'ls.dataLead': () => 'File CSV dengan baris judul: tiap kolom menjadi ${variabel}, misalnya akun uji (email, password) atau kata pencarian. Hanya disimpan di halaman ini, tidak pernah disimpan permanen.',
     'ls.dataPick': 'Pilih file CSV…',
     'ls.dataInfo': ({ name, rows }) => `${name} · ${rows} baris`,
@@ -181,9 +202,9 @@ addStrings({
     'ls.dataGone': 'Data uji hanya disimpan di halaman ini: pilih file CSV-nya lagi.',
     'ls.vars': 'Variabel',
     'ls.varsNone': 'Belum ada variabel: tambahkan file CSV atau ambil nilai dari respons.',
-    'ls.onError': 'Bila langkah gagal',
+    'ls.onError': 'Bila request gagal',
     'ls.onError.next': 'mulai putaran berikutnya',
-    'ls.onError.continue': 'lanjut ke langkah berikutnya',
+    'ls.onError.continue': 'lanjut ke request berikutnya',
     'ls.help': 'Variabel dan fungsi',
     'ls.helpBody': () => [
       '${kolom}: kolom file CSV. ${nama}: nilai yang diambil dari respons sebelumnya.',
@@ -194,10 +215,9 @@ addStrings({
     ],
     'ls.try': 'Coba dengan 1 pengguna',
     'ls.trying': 'Mencoba…',
-    'ls.tryLead': 'Satu pengguna menjalankan setiap langkah sekali, dan semua request serta responsnya ditampilkan: cek nilai yang diambil dan cek respons sebelum memberi beban ke situs.',
-    'ls.tryTitle': 'Hasil coba',
+    'ls.tryTitle': 'Hasil coba: 1 pengguna, setiap request sekali',
     'ls.tryVars': 'Variabel setelah dicoba',
-    'ls.skipped.failed': 'Tidak dijalankan: langkah sebelumnya gagal',
+    'ls.skipped.failed': 'Tidak dijalankan: request sebelumnya gagal',
     'ls.skipped.time': 'Tidak dijalankan: percobaan lebih dari satu menit',
     'ls.ok': 'OK',
     'ls.open': 'Request dan respons',
@@ -206,7 +226,7 @@ addStrings({
     'ls.fail.notJson': ' (responsnya bukan JSON)',
     'ls.fail.extract': ({ name }) => `Tidak ditemukan nilai untuk \${${name}}`,
     'ls.fail.regexTimeout': ' (regular expression terlalu lama)',
-    'ls.fail.iteration': 'Putaran dengan langkah yang gagal',
+    'ls.fail.iteration': 'Putaran dengan request yang gagal',
     'ls.what.status': ({ v }) => `status ${v}`,
     'ls.what.text': ({ v }) => `berisi “${v}”`,
     'ls.what.not_text': ({ v }) => `tidak berisi “${v}”`,
@@ -239,13 +259,17 @@ const CSV_KB = 1024;
 let csv = null; // { name, text, columns, rows }
 let lastTry = null; // the last trial run: { result, error }
 
-export const newStep = (over = {}) => ({ name: '', method: 'GET', url: '/', once: false, follow: false, headers: '', body: '', extract: [], assert: [], open: false, ...over });
+const MAX_PARAMS = 20;
+export const newStep = (over = {}) => ({ name: '', method: 'GET', url: '', once: false, follow: true, params: [], headers: '', body: '', extract: [], assert: [], open: false, tab: '', ...over });
 
 /** The scenario part of the form, as saved in the browser (no test data). */
 export function scenarioState(saved) {
   const s = saved && typeof saved === 'object' ? saved : {};
-  const steps = Array.isArray(s.steps) && s.steps.length ? s.steps.map((x) => newStep({ ...x, extract: Array.isArray(x.extract) ? x.extract : [], assert: Array.isArray(x.assert) ? x.assert : [] })) : [newStep({ open: true })];
-  return { origin: s.origin || '', onError: s.onError === 'continue' ? 'continue' : 'next', dataMode: s.dataMode === 'iteration' ? 'iteration' : 'user', dataName: typeof s.dataName === 'string' ? s.dataName : '', steps };
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const steps = list(s.steps).length ? s.steps.map((x) => newStep({ ...x, params: list(x.params), extract: list(x.extract), assert: list(x.assert) })) : [newStep()];
+  // Saved when the site had a field of its own: it belongs in the first URL now.
+  if (s.origin && !steps.some((x) => /^https?:/i.test(x.url))) steps[0].url = s.origin.trim().replace(/\/+$/, '') + (steps[0].url.startsWith('/') ? steps[0].url : '/');
+  return { onError: s.onError === 'next' ? 'next' : 'continue', dataMode: s.dataMode === 'iteration' ? 'iteration' : 'user', dataName: typeof s.dataName === 'string' ? s.dataName : '', steps };
 }
 
 /** "Name: value" lines → { name: value }. */
@@ -258,27 +282,66 @@ export function parseHeaders(text) {
   return out;
 }
 
-/** The scenario for POST /api/loadtest (and the trial run). */
+/** An address typed without https:// is completed, as a browser does; a path or a ${variable} stays. */
+export function fullUrl(text) {
+  const u = String(text || '').trim();
+  if (!u || /^(\/|\$\{|[a-z][a-z0-9+.-]*:\/\/)/i.test(u)) return u;
+  return `${/^(localhost|127\.|\[::1\])/i.test(u) ? 'http' : 'https'}://${u}`;
+}
+
+/** URL-encode a value but keep its ${variables}: those are encoded once they are filled in. */
+export function encodeParam(text) {
+  return String(text ?? '')
+    .split(/(\$\{(?:[^{}]|\{[^{}]*\})*\})/)
+    .map((part, i) => (i % 2 ? (part.startsWith('${__urlencode(') ? part : `\${__urlencode(${part})}`) : encodeURIComponent(part)))
+    .join('');
+}
+
+/** The URL and body of a request with its parameters: in the URL for GET (or next to Body Data),
+ * otherwise as a form, as JMeter does. */
+export function withParams({ method, url, body, params = [] }) {
+  const query = params.filter((p) => p.name?.trim()).map((p) => `${encodeParam(p.name.trim())}=${encodeParam(p.value)}`).join('&');
+  const out = { url: fullUrl(url), body: method === 'GET' ? '' : body };
+  if (!query) return out;
+  if (method !== 'GET' && !body.trim()) return { ...out, body: query };
+  const [, main, hash] = /^([^#]*)(#.*)?$/s.exec(out.url);
+  return { ...out, url: `${main}${main.includes('?') ? (/[?&]$/.test(main) ? '' : '&') : '?'}${query}${hash || ''}` };
+}
+
+/** The CSV test data in use: { name, text, ... } or null. */
+export const testData = () => csv;
+
+/** Takes a CSV file as test data, or none (null); false when it is too big. A new set of requests
+ * comes with it, so the last trial run goes. */
+export function setTestData(file) {
+  if (file && file.text.length > CSV_KB * 1024) return toast(t('ls.dataTooBig', { kb: CSV_KB })), false;
+  lastTry = null;
+  csv = file && { name: file.name, text: file.text, ...csvPreview(file.text) };
+  return true;
+}
+
+/** The requests for POST /api/loadtest (and the trial run). */
 export function scenarioBody(sc) {
   return {
-    origin: sc.origin.trim(),
     onError: sc.onError,
     data: csv ? { name: csv.name, text: csv.text, mode: sc.dataMode } : null,
     steps: sc.steps.map((s) => ({
       name: s.name.trim(),
       method: s.method,
-      url: s.url.trim(),
-      once: s.once,
+      ...withParams(s),
+      once: s.once && sc.steps.length > 1,
       follow: s.follow,
       headers: parseHeaders(s.headers),
-      body: s.method === 'GET' ? '' : s.body,
       extract: s.extract.filter((x) => x.name?.trim() || x.expr?.trim()),
       assert: s.assert.filter((x) => String(x.value ?? '').trim()),
     })),
   };
 }
 
-export const scenarioCount = (sc) => ({ steps: sc.steps.filter((s) => s.url.trim()).length, writes: sc.steps.filter((s) => s.url.trim() && s.method !== 'GET').length });
+export function scenarioCount(sc) {
+  const filled = sc.steps.filter((s) => s.url.trim());
+  return { steps: filled.length, writes: filled.filter((s) => s.method !== 'GET').length, once: sc.steps.length > 1 ? filled.filter((s) => s.once).length : 0 };
+}
 
 /** Header row and number of rows of a CSV file, for showing it (the server reads it for real). */
 function csvPreview(text) {
@@ -295,107 +358,174 @@ const bytesText = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).to
 
 /* ---------------- Editor ---------------- */
 
+const rowInput = (obj, key, ph, save, cls = '') => {
+  const box = el('input', { type: 'text', className: `sc-input ${cls}`, value: obj[key] ?? '', placeholder: ph, ariaLabel: ph, spellcheck: false });
+  box.addEventListener('input', () => ((obj[key] = box.value), save()));
+  return box;
+};
+
+/** A section of the form that stays closed until it is needed; `note` says what is in it. */
+export function panel(title, note, isOpen, onToggle, children) {
+  const box = el('details', { className: 'lt-panel', open: isOpen }, [el('summary', {}, [el('strong', { textContent: title }), note]), el('div', { className: 'lt-panel-body' }, children)]);
+  box.addEventListener('toggle', () => onToggle(box.open));
+  return box;
+}
+
 /**
- * The scenario editor. `sc` is the state (changed in place), `save()` keeps it in the browser,
+ * The HTTP requests. `sc` is the state (changed in place), `save()` keeps it in the browser,
  * `redraw()` draws the whole form again (after adding, removing or moving rows), `changed()` updates
- * the counts of the form, `extras()` gives the logins to send with a trial run.
+ * the counts of the form. Returns the request cards and what goes below them.
  */
-export function scenarioEditor({ sc, save, redraw, changed, extras, api }) {
+export function requestEditor({ sc, save, redraw, changed }) {
   const edit = () => (save(), changed());
+  const many = sc.steps.length > 1;
 
-  const site = el('input', { type: 'text', className: 'sc-input', value: sc.origin, placeholder: t('ls.sitePh'), spellcheck: false });
-  site.addEventListener('input', () => ((sc.origin = site.value), edit()));
-
-  const steps = sc.steps.map((s, i) => stepCard(s, i));
-  const add = el('button', { type: 'button', className: 'btn small', textContent: t('ls.add'), disabled: sc.steps.length >= MAX_STEPS, onclick: () => (sc.steps.push(newStep({ open: true, url: '' })), redraw()) });
+  const iconBtn = (text, label, onclick, disabled = false) => el('button', { type: 'button', className: 'btn small ghost', textContent: text, title: label, ariaLabel: label, disabled, onclick });
 
   function stepCard(s, i) {
-    const name = el('input', { type: 'text', className: 'sc-input lt-step-name', value: s.name, placeholder: t('ls.namePh'), spellcheck: false });
-    name.addEventListener('input', () => ((s.name = name.value), save()));
-    const method = el('select', { className: 'lt-step-method' }, METHODS.map((m) => el('option', { value: m, textContent: m, selected: m === s.method })));
-    method.addEventListener('change', () => ((s.method = method.value), save(), redraw()));
-    const url = el('input', { type: 'text', className: 'sc-input', value: s.url, placeholder: t('ls.urlPh'), spellcheck: false });
+    const method = el('select', { className: 'lt-step-method', ariaLabel: t('ls.method') }, METHODS.map((m) => el('option', { value: m, textContent: m, selected: m === s.method })));
+    method.addEventListener('change', () => {
+      s.method = method.value;
+      s.tab = s.method === 'GET' ? 'params' : 'body';
+      redraw();
+    });
+    const url = el('input', { type: 'text', className: 'sc-input lt-step-url', value: s.url, placeholder: t(i ? 'ls.urlPhNext' : 'ls.urlPh'), ariaLabel: t('ls.url'), spellcheck: false });
     url.addEventListener('input', () => ((s.url = url.value), edit()));
     const move = (d) => () => {
-      const j = i + d;
-      [sc.steps[i], sc.steps[j]] = [sc.steps[j], sc.steps[i]];
+      [sc.steps[i], sc.steps[i + d]] = [sc.steps[i + d], sc.steps[i]];
       redraw();
     };
-    const tools = el('div', { className: 'lt-step-tools' }, [
-      el('button', { type: 'button', className: 'btn small ghost', textContent: '↑', title: t('ls.up'), ariaLabel: t('ls.up'), disabled: i === 0, onclick: move(-1) }),
-      el('button', { type: 'button', className: 'btn small ghost', textContent: '↓', title: t('ls.down'), ariaLabel: t('ls.down'), disabled: i === sc.steps.length - 1, onclick: move(1) }),
-      el('button', { type: 'button', className: 'btn small ghost', textContent: '✕', title: t('ls.remove'), ariaLabel: t('ls.remove'), disabled: sc.steps.length === 1, onclick: () => (sc.steps.splice(i, 1), redraw()) }),
-    ]);
-    const check = (key, label, title) => {
-      const box = el('input', { type: 'checkbox', checked: !!s[key] });
-      box.addEventListener('change', () => ((s[key] = box.checked), save()));
-      return el('label', { className: 'toggle', title }, [box, el('span', { textContent: label })]);
-    };
-    const more = el('details', { className: 'lt-step-more', open: !!s.open }, [el('summary', {}, [t('ls.more'), el('small', { textContent: t('ls.summary', { x: s.extract.length, a: s.assert.length }) })])]);
+    const tools = many
+      ? el('div', { className: 'lt-step-tools' }, [
+          iconBtn('↑', t('ls.up'), move(-1), i === 0),
+          iconBtn('↓', t('ls.down'), move(1), i === sc.steps.length - 1),
+          iconBtn('✕', t('ls.remove'), () => (sc.steps.splice(i, 1), redraw())),
+        ])
+      : null;
+    const more = el('details', { className: 'lt-step-more', open: !!s.open }, [el('summary', { textContent: t('ls.more') }), ...stepTabs(s)]);
     more.addEventListener('toggle', () => ((s.open = more.open), save()));
-    more.append(...stepDetails(s));
-    return el('div', { className: 'lt-step' }, [
-      el('div', { className: 'sc-row lt-step-head' }, [el('span', { className: 'lt-step-num', textContent: String(i + 1) }), name, method, url, tools]),
-      el('div', { className: 'sc-row lt-step-flags' }, [check('once', t('ls.once'), t('ls.onceTitle')), check('follow', t('ls.follow'), t('ls.followTitle'))]),
+    return el('div', { className: `lt-step${many ? '' : ' single'}` }, [
+      el('div', { className: 'sc-row lt-step-head' }, [many ? el('span', { className: 'lt-step-num', textContent: String(i + 1) }) : null, method, url, tools]),
       more,
     ]);
   }
 
-  function stepDetails(s) {
-    const area = (key, label, ph) => {
-      const ta = el('textarea', { className: 'lt-api-body', value: s[key], placeholder: ph, spellcheck: false, rows: 3 });
-      ta.addEventListener('input', () => ((s[key] = ta.value), save()));
-      return el('label', { className: 'lt-field' }, [el('span', { textContent: label }), ta]);
+  /** The settings of one request, as the tabs of JMeter's HTTP Request. */
+  function stepTabs(s) {
+    const counts = {
+      params: s.params.filter((p) => p.name?.trim()).length,
+      body: s.method !== 'GET' && s.body.trim() ? 1 : 0,
+      headers: Object.keys(parseHeaders(s.headers)).length,
+      assert: s.assert.filter((a) => String(a.value ?? '').trim()).length,
+      extract: s.extract.filter((x) => x.name?.trim()).length,
+      other: 0,
     };
-    const fields = el('div', { className: 'lt-api-fields' }, [s.method === 'GET' ? null : area('body', t('ls.body'), t('ls.bodyPh')), area('headers', t('ls.headers'), t('ls.headersPh'))]);
-
-    const input = (obj, key, ph, cls = '') => {
-      const box = el('input', { type: 'text', className: `sc-input ${cls}`, value: obj[key] ?? '', placeholder: ph, spellcheck: false });
-      box.addEventListener('input', () => ((obj[key] = box.value), save()));
-      return box;
-    };
-    const select = (obj, key, options, label, then) => {
-      const sel = el('select', {}, options.map((o) => el('option', { value: o, textContent: label(o), selected: o === obj[key] })));
-      sel.addEventListener('change', () => ((obj[key] = sel.value), save(), then?.()));
-      return sel;
-    };
-    const removeBtn = (list, j) => el('button', { type: 'button', className: 'btn small ghost', textContent: '✕', title: t('ls.removeRow'), ariaLabel: t('ls.removeRow'), onclick: () => (list.splice(j, 1), redraw()) });
-
-    const extractRows = s.extract.map((x, j) =>
-      el('div', { className: 'lt-rule' }, [
-        el('span', { className: 'lt-var' }, ['${', input(x, 'name', t('ls.varPh'), 'lt-var-name'), '}']),
-        select(x, 'from', FROM, (o) => t(`ls.from.${o}`), redraw),
-        input(x, 'expr', t(`ls.exprPh.${x.from}`), 'lt-expr'),
-        x.from === 'json' || x.from === 'regex' ? Object.assign(select(x, 'pick', ['first', 'random'], (o) => t(`ls.pick.${o}`)), { title: t('ls.pickTitle') }) : null,
-        Object.assign(input(x, 'fallback', t('ls.fallbackPh'), 'lt-fallback'), { title: t('ls.fallbackTitle') }),
-        removeBtn(s.extract, j),
-      ]),
+    const tabs = Object.keys(counts);
+    const tab = tabs.includes(s.tab) ? s.tab : s.method === 'GET' ? 'params' : 'body';
+    const bar = el(
+      'div',
+      { className: 'sc-tabs', role: 'tablist' },
+      tabs.map((k) => {
+        const b = el('button', { type: 'button', role: 'tab', ariaSelected: String(k === tab), onclick: () => ((s.tab = k), (s.open = true), redraw()) }, [t(`ls.tab.${k}`)]);
+        if (counts[k]) b.append(el('span', { className: 'count', textContent: k === 'body' ? '✓' : String(counts[k]) }));
+        return b;
+      }),
     );
-    const assertRows = s.assert.map((a, j) => el('div', { className: 'lt-rule' }, [select(a, 'type', TYPES, (o) => t(`ls.type.${o}`), redraw), input(a, 'value', t(`ls.valuePh.${a.type}`), 'lt-expr'), removeBtn(s.assert, j)]));
-    const addExtract = el('button', { type: 'button', className: 'btn small', textContent: t('ls.extractAdd'), disabled: s.extract.length >= MAX_ROWS, onclick: () => (s.extract.push({ name: '', from: 'json', expr: '', pick: 'first', fallback: '' }), redraw()) });
-    const addAssert = el('button', { type: 'button', className: 'btn small', textContent: t('ls.assertAdd'), disabled: s.assert.length >= MAX_ROWS, onclick: () => (s.assert.push({ type: s.assert.length ? 'text' : 'status', value: '' }), redraw()) });
-    return [
-      fields,
-      el('div', { className: 'lt-rules' }, [el('h4', { textContent: t('ls.extract') }), el('p', { className: 'sc-note', textContent: t('ls.extractLead') }), ...extractRows, el('div', {}, addExtract)]),
-      el('div', { className: 'lt-rules' }, [el('h4', { textContent: t('ls.assert') }), el('p', { className: 'sc-note', textContent: t('ls.assertLead') }), ...assertRows, el('div', {}, addAssert)]),
-    ];
+    return [bar, el('div', { className: 'lt-rules', role: 'tabpanel' }, views[tab](s))];
   }
 
-  /* Test data */
+  const lead = (text) => el('p', { className: 'sc-note', textContent: text });
+  const addBtn = (label, list, max, make) => el('div', {}, el('button', { type: 'button', className: 'btn small', textContent: label, disabled: list.length >= max, onclick: () => (list.push(make()), redraw()) }));
+  const removeBtn = (list, j) => iconBtn('✕', t('ls.removeRow'), () => (list.splice(j, 1), redraw()));
+  const area = (s, key, label, ph) => {
+    const ta = el('textarea', { className: 'lt-api-body', value: s[key], placeholder: ph, ariaLabel: label, spellcheck: false, rows: 4 });
+    ta.addEventListener('input', () => ((s[key] = ta.value), save()));
+    return ta;
+  };
+  const select = (obj, key, options, label, then) => {
+    const sel = el('select', {}, options.map((o) => el('option', { value: o, textContent: label(o), selected: o === obj[key] })));
+    sel.addEventListener('change', () => ((obj[key] = sel.value), save(), then?.()));
+    return sel;
+  };
+  const check = (s, key, label, title) => {
+    const box = el('input', { type: 'checkbox', checked: !!s[key] });
+    box.addEventListener('change', () => ((s[key] = box.checked), edit()));
+    return el('label', { className: 'toggle', title }, [box, el('span', { textContent: label })]);
+  };
+
+  const views = {
+    params: (s) => {
+      const rows = s.params.length ? s.params : [{ name: '', value: '' }]; // an empty row to type in at once
+      const keep = () => ((s.params = rows), save());
+      return [
+        lead(t(s.method === 'GET' ? 'ls.paramsLead.GET' : 'ls.paramsLead.form')),
+        ...rows.map((p, j) => el('div', { className: 'lt-rule' }, [rowInput(p, 'name', t('ls.paramName'), keep, 'lt-param-name'), rowInput(p, 'value', t('ls.paramValue'), keep, 'lt-expr'), s.params.length ? removeBtn(s.params, j) : null])),
+        addBtn(t('ls.paramAdd'), rows, MAX_PARAMS, () => ((s.params = rows), { name: '', value: '' })),
+      ];
+    },
+    body: (s) => (s.method === 'GET' ? [lead(t('ls.bodyGet'))] : [lead(t('ls.bodyLead')), area(s, 'body', t('ls.tab.body'), t('ls.bodyPh'))]),
+    headers: (s) => [lead(t('ls.headersLead')), area(s, 'headers', t('ls.tab.headers'), t('ls.headersPh'))],
+    assert: (s) => [
+      lead(t('ls.assertLead')),
+      ...s.assert.map((a, j) => el('div', { className: 'lt-rule' }, [select(a, 'type', TYPES, (o) => t(`ls.type.${o}`), redraw), rowInput(a, 'value', t(`ls.valuePh.${a.type}`), save, 'lt-expr'), removeBtn(s.assert, j)])),
+      addBtn(t('ls.assertAdd'), s.assert, MAX_ROWS, () => ({ type: s.assert.length ? 'text' : 'status', value: '' })),
+    ],
+    extract: (s) => [
+      lead(t('ls.extractLead')),
+      ...s.extract.map((x, j) =>
+        el('div', { className: 'lt-rule' }, [
+          el('span', { className: 'lt-var' }, ['${', rowInput(x, 'name', t('ls.varPh'), save, 'lt-var-name'), '}']),
+          select(x, 'from', FROM, (o) => t(`ls.from.${o}`), redraw),
+          rowInput(x, 'expr', t(`ls.exprPh.${x.from}`), save, 'lt-expr'),
+          x.from === 'json' || x.from === 'regex' ? Object.assign(select(x, 'pick', ['first', 'random'], (o) => t(`ls.pick.${o}`)), { title: t('ls.pickTitle') }) : null,
+          Object.assign(rowInput(x, 'fallback', t('ls.fallbackPh'), save, 'lt-fallback'), { title: t('ls.fallbackTitle') }),
+          removeBtn(s.extract, j),
+        ]),
+      ),
+      addBtn(t('ls.extractAdd'), s.extract, MAX_ROWS, () => ({ name: '', from: 'json', expr: '', pick: 'first', fallback: '' })),
+    ],
+    other: (s) => [
+      el('label', { className: 'lt-field' }, [el('span', { textContent: t('ls.name') }), rowInput(s, 'name', t('ls.namePh'), save, 'lt-step-name')]),
+      check(s, 'follow', t('ls.follow'), t('ls.followTitle')),
+      ...(many ? [check(s, 'once', t('ls.once')), lead(t('ls.onceTitle'))] : []),
+    ],
+  };
+
+  const add = el('button', {
+    type: 'button',
+    className: 'btn small',
+    textContent: t('ls.add'),
+    disabled: sc.steps.length >= MAX_STEPS,
+    onclick: () => {
+      sc.steps.push(newStep());
+      redraw();
+      [...document.querySelectorAll('.lt-step-url')].pop()?.focus();
+    },
+  });
+  const onError = many
+    ? el('label', { className: 'lt-onerror' }, [
+        el('span', { textContent: t('ls.onError') }),
+        el('select', { onchange: (e) => ((sc.onError = e.target.value), save()) }, ['continue', 'next'].map((m) => el('option', { value: m, textContent: t(`ls.onError.${m}`), selected: m === sc.onError }))),
+      ])
+    : null;
+  return [...sc.steps.map(stepCard), el('div', { className: 'sc-row' }, [add, onError])];
+}
+
+/** Test data (a CSV file) and the variables there are: [a line about them, the fields]. */
+export function dataEditor({ sc, save, redraw }) {
   const file = el('input', { type: 'file', accept: '.csv,.txt,text/csv', hidden: true });
   file.addEventListener('change', async () => {
     const f = file.files[0];
     file.value = '';
     if (!f) return;
-    if (f.size > CSV_KB * 1024) return toast(t('ls.dataTooBig', { kb: CSV_KB }));
-    const text = await f.text();
-    csv = { name: f.name, text, ...csvPreview(text) };
+    if (!setTestData({ name: f.name, text: await f.text() })) return;
     sc.dataName = f.name;
     redraw();
   });
+  const info = csv ? t('ls.dataInfo', { name: csv.name, rows: csv.rows }) : '';
   const dataRow = csv
     ? el('div', { className: 'sc-row' }, [
-        el('strong', { className: 'lt-data-name', textContent: t('ls.dataInfo', { name: csv.name, rows: csv.rows }) }),
+        el('strong', { className: 'lt-data-name', textContent: info }),
         el('select', { onchange: (e) => ((sc.dataMode = e.target.value), save()) }, ['user', 'iteration'].map((m) => el('option', { value: m, textContent: t(`ls.dataMode.${m}`), selected: m === sc.dataMode }))),
         el('button', { type: 'button', className: 'btn small ghost', textContent: t('ls.dataRemove'), onclick: () => ((csv = null), (sc.dataName = ''), redraw()) }),
       ])
@@ -407,54 +537,39 @@ export function scenarioEditor({ sc, save, redraw, changed, extras, api }) {
       ]);
 
   /* Variables defined, as a reminder of what can be used */
-  const names = [...(csv?.columns || []), ...sc.steps.flatMap((s) => s.extract.map((x) => x.name?.trim()).filter(Boolean))];
-  const vars = el('div', { className: 'lt-vars' }, names.length ? [...new Set(names)].map((n) => el('code', { textContent: varRef(n) })) : el('span', { className: 'sc-note', textContent: t('ls.varsNone') }));
+  const names = [...new Set([...(csv?.columns || []), ...sc.steps.flatMap((s) => s.extract.map((x) => x.name?.trim()).filter(Boolean))])];
+  const vars = el('div', { className: 'lt-vars' }, names.length ? names.map((n) => el('code', { textContent: varRef(n) })) : el('span', { className: 'sc-note', textContent: t('ls.varsNone') }));
+  const help = el('details', { className: 'lt-help' }, [el('summary', { textContent: t('ls.help') }), el('ul', {}, t('ls.helpBody').map((line) => el('li', { textContent: line })))]);
+  const missing = !csv && sc.dataName;
+  const note = el('small', { className: missing ? 'over' : '', textContent: missing ? t('ls.dataGone') : info || (names.length ? names.map(varRef).join(', ') : t('ls.optional')) });
+  return [note, [el('p', { className: 'sc-note', textContent: t('ls.dataLead') }), dataRow, el('div', { className: 'lt-vars-row' }, [el('span', { className: 'sc-note', textContent: `${t('ls.vars')}:` }), vars]), help]];
+}
 
-  const onError = el('label', {}, [
-    el('span', { textContent: t('ls.onError') }),
-    el('select', { onchange: (e) => ((sc.onError = e.target.value), save()) }, ['next', 'continue'].map((m) => el('option', { value: m, textContent: t(`ls.onError.${m}`), selected: m === sc.onError }))),
-  ]);
-
-  /* Trial run */
-  const tryBtn = el('button', { type: 'button', className: 'btn', textContent: t('ls.try') });
-  const tryBox = el('div', { className: 'lt-try' });
-  const drawTry = () => {
-    if (!lastTry) return tryBox.replaceChildren();
-    if (lastTry.error) return tryBox.replaceChildren(el('p', { className: 'sc-note over', textContent: lastTry.error }));
-    tryBox.replaceChildren(...trialView(lastTry.result));
+/** The trial run: a button, and the box its result appears in. `body()` is the plan to try. */
+export function trial({ body, api }) {
+  const button = el('button', { type: 'button', className: 'btn', textContent: t('ls.try'), title: t('ls.tryHint') });
+  const box = el('div', { className: 'lt-try' });
+  const draw = () => {
+    if (!lastTry) return box.replaceChildren();
+    if (lastTry.error) return box.replaceChildren(el('p', { className: 'sc-note over', textContent: lastTry.error }));
+    box.replaceChildren(...trialView(lastTry.result).filter(Boolean));
   };
-  tryBtn.addEventListener('click', async () => {
-    tryBtn.disabled = true;
-    tryBtn.textContent = t('ls.trying');
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    button.textContent = t('ls.trying');
     try {
-      lastTry = { result: await api('/loadtest/try', { method: 'POST', body: { ...scenarioBody(sc), ...extras() } }) };
+      lastTry = { result: await api('/loadtest/try', { method: 'POST', body: body() }) };
     } catch (err) {
       lastTry = { error: err.message };
     } finally {
-      tryBtn.disabled = false;
-      tryBtn.textContent = t('ls.try');
-      drawTry();
+      button.disabled = false;
+      button.textContent = t('ls.try');
+      draw();
+      box.scrollIntoView({ block: 'nearest' });
     }
   });
-  drawTry();
-
-  const help = el('details', { className: 'lt-help' }, [el('summary', { textContent: t('ls.help') }), el('ul', {}, t('ls.helpBody').map((line) => el('li', { textContent: line })))]);
-
-  return [
-    el('h3', { textContent: t('ls.site') }),
-    el('div', { className: 'sc-row' }, [site]),
-    el('h3', { className: 'lt-sub', textContent: t('ls.steps') }),
-    el('p', { className: 'sc-note', textContent: t('ls.stepsLead') }),
-    ...steps,
-    el('div', { className: 'sc-row' }, [add, el('div', { className: 'sc-row pf-options lt-onerror' }, [onError])]),
-    help,
-    el('h3', { className: 'lt-sub', textContent: t('ls.data') }),
-    el('p', { className: 'sc-note', textContent: t('ls.dataLead') }),
-    dataRow,
-    el('div', { className: 'lt-vars-row' }, [el('span', { className: 'sc-note', textContent: `${t('ls.vars')}:` }), vars]),
-    el('div', { className: 'lt-try-head' }, [tryBtn, el('p', { className: 'sc-note', textContent: t('ls.tryLead') })]),
-    tryBox,
-  ];
+  draw();
+  return { button, box };
 }
 
 /** The steps of a trial run: status, time, values taken, why one failed; click for the details. */

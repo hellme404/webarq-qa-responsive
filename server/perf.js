@@ -10,17 +10,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { resolveDevice } from './devices.js';
 import { credentialsFor, sanitizeAuthList, sanitizeStorageState, normalizeUrl, CodedError } from './session.js';
-import { requestLighthouse } from './lighthouse.js';
+import { requestLighthouse, STANDARD_DEVICES } from './lighthouse.js';
 import { writeZip } from './zip.js';
 import { createStore, keepMs } from './store.js';
 
 export const MAX_RUNS = Math.max(1, Math.min(1000, Number(process.env.PERF_MAX_RUNS || 100)));
 const MAX_RUNNING = 2;
 export const PROFILES = ['mobile', 'desktop'];
-// Close to what PageSpeed Insights emulates (a 412 px wide phone, a 1350 px wide desktop).
-const DEFAULT_DEVICE = { mobile: 'pixel-8', desktop: 'desktop-1366' };
 export const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo'];
 export const METRICS = { lcp: 'largest-contentful-paint', cls: 'cumulative-layout-shift', tbt: 'total-blocking-time', fcp: 'first-contentful-paint', si: 'speed-index' };
 // The same for every measurement, so results of different testers and projects compare. Scores:
@@ -134,11 +131,8 @@ export async function createPerfCheck(body = {}) {
     ref = { id: r.id, createdAt: r.createdAt, results: new Map(r.items.filter((it) => it.result).map((it) => [`${it.profile} ${it.url}`, { scores: it.result.scores, metrics: metricValues(it.result) }])) };
   }
 
-  const devices = {};
-  for (const p of profiles) {
-    const d = resolveDevice(body.devices?.[p]) || resolveDevice(DEFAULT_DEVICE[p]);
-    devices[p] = d;
-  }
+  // Always Lighthouse's own screens: another screen gives scores that compare with nobody else's.
+  const devices = Object.fromEntries(profiles.map((p) => [p, STANDARD_DEVICES[p]]));
   const id = crypto.randomUUID();
   const job = {
     id,

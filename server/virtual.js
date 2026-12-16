@@ -14,13 +14,13 @@ import { adb, shell, command, mobileError } from './adb.js';
 import { centre, parseScreen } from './mobile-ui.js';
 import { sdkDir, emulatorBin, findImage, androidName, hostAbi } from './android-sdk.js';
 
-/** Screen sizes in pixels and dots per inch, as the phones report them. */
+/** Screen sizes in pixels and dots per inch, as the phones report them, and from corner to corner in inches. */
 export const MODELS = Object.freeze([
-  { id: 'pixel-8', name: 'Pixel 8', w: 1080, h: 2400, dpi: 420 },
-  { id: 'galaxy-s24', name: 'Galaxy S24', w: 1080, h: 2340, dpi: 480 },
-  { id: 'galaxy-a55', name: 'Galaxy A55', w: 1080, h: 2340, dpi: 420 },
-  { id: 'small', name: 'HD+ 6.5"', w: 720, h: 1600, dpi: 320, small: true },
-  { id: 'galaxy-tab-s9', name: 'Galaxy Tab S9', w: 1600, h: 2560, dpi: 340, tablet: true },
+  { id: 'pixel-8', name: 'Pixel 8', w: 1080, h: 2400, dpi: 420, inch: 6.2 },
+  { id: 'galaxy-s24', name: 'Galaxy S24', w: 1080, h: 2340, dpi: 480, inch: 6.2 },
+  { id: 'galaxy-a55', name: 'Galaxy A55', w: 1080, h: 2340, dpi: 420, inch: 6.6 },
+  { id: 'small', name: 'HD+ 6.5"', w: 720, h: 1600, dpi: 320, inch: 6.5, small: true },
+  { id: 'galaxy-tab-s9', name: 'Galaxy Tab S9', w: 1600, h: 2560, dpi: 340, inch: 11, tablet: true },
 ]);
 
 const MAX = Math.max(1, Number(process.env.MAX_EMULATORS) || 1);
@@ -38,7 +38,7 @@ export const whenBusy = (fn) => (isBusy = fn);
 
 const nameOf = (model, api) => `wqa_${model.id}_${String(api).replace('.', '_')}`;
 export const phoneTitle = (p) => `${p.model.name} · Android ${androidName(p.api)}`;
-export const virtualPhones = () => [...phones.values()].map((p) => ({ name: p.name, model: p.model.id, title: p.model.name, android: androidName(p.api), api: p.api, serial: p.serial, state: p.state, at: p.at }));
+export const virtualPhones = () => [...phones.values()].map((p) => ({ name: p.name, model: p.model.id, title: p.model.name, android: androidName(p.api), api: p.api, serial: p.serial, state: p.state, fast: p.fast, broken: !!p.broken, at: p.at, app: p.app?.name || null }));
 export const virtualBySerial = (serial) => [...phones.values()].find((p) => p.serial === serial) || null;
 
 export function findModel(id) {
@@ -98,7 +98,7 @@ async function writeAvd(name, model, image) {
       'hw.cpu.arch': hostAbi() === 'arm64-v8a' ? 'arm64' : hostAbi(),
       'hw.cpu.ncore': Math.min(4, Math.max(2, Math.floor(os.cpus().length / 2))),
       'hw.gpu.enabled': 'yes',
-      'hw.gpu.mode': gpu,
+      'hw.gpu.mode': 'auto', // -gpu decides at every start
       'hw.initialOrientation': 'portrait',
       'hw.keyboard': 'yes',
       'hw.lcd.density': model.dpi,
@@ -123,26 +123,32 @@ const portFree = (port) =>
     s.listen(port, '127.0.0.1', () => s.close(() => resolve(true)));
   });
 
+const GRPC = 3000;
 async function freePort() {
   for (const port of PORTS) {
     if ([...phones.values()].some((p) => p.port === port)) continue;
-    if ((await portFree(port)) && (await portFree(port + 1))) return port;
+    if ((await portFree(port)) && (await portFree(port + 1)) && (await portFree(port + GRPC))) return port;
   }
   throw mobileError(409, 'mb_virtual_full', { max: MAX }, 'No room for another virtual phone.');
 }
 
 let starting = Promise.resolve();
 /** Start a virtual phone, or return the one that runs already. `ready` resolves when Android is up. */
-export function startPhone({ model: id, api } = {}) {
-  const go = starting.then(() => launch(findModel(id), api));
+export function startPhone({ model: id, api, app, fast = false } = {}) {
+  const go = starting.then(() => launch(findModel(id), api, fast === true)).then((p) => {
+    if (app) p.app = app; // installed and opened as soon as somebody opens the phone (mobile.js)
+    return p;
+  });
   starting = go.catch(() => {});
   return go;
 }
 
-// The graphics card is about twice as fast as drawing with the processor; a server without one uses the latter.
-let gpu = process.env.EMULATOR_GPU || 'host';
+// Drawn by the processor: 5 to 9 pictures per second instead of about 20, but always right. With the graphics
+// card ("host") an Intel laptop showed a black or garbled screen now and then, while the app itself ran fine.
+export const FIXED_GPU = process.env.EMULATOR_GPU || null; // else the tester picks: steady or fast
 
-async function launch(model, api) {
+async function launch(model, api, fast) {
+  const gpu = FIXED_GPU || (fast ? 'host' : 'swiftshader');
   const image = await findImage(api);
   if (!image.installed) throw mobileError(409, 'mb_image_missing', { name: image.name }, `Android ${image.name} is not downloaded yet.`);
   const name = nameOf(model, image.api);
@@ -157,16 +163,19 @@ async function launch(model, api) {
   for (const d of ['platforms', 'platform-tools']) await fs.mkdir(path.join(sdkDir(), d), { recursive: true });
   await adb(['start-server']).catch(() => {});
   const port = await freePort();
-  // Without Vulkan: apps that draw with it (Flutter) left the screen blank after a few starts on an
-  // Intel laptop GPU. They use OpenGL instead.
-  const vulkan = process.env.EMULATOR_VULKAN === '1' ? [] : ['-feature', '-Vulkan'];
-  const [cmd, args] = command(emulatorBin(), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-snapstorage', '-no-metrics', '-gpu', gpu, ...vulkan]);
+  const grpc = port + GRPC; // its live screen and touch (emulator-screen.js), with a token only this user can read
+  // Without Vulkan: apps that draw with it (Flutter) left the screen blank after a few starts. They use OpenGL
+  // instead. With the graphics card Android also has to put the screen together itself: when the emulator did
+  // that, the screen turned black after switching apps or rotating.
+  const off = gpu === 'host' ? '-Vulkan,-HostComposition' : '-Vulkan';
+  const vulkan = process.env.EMULATOR_VULKAN === '1' ? [] : ['-feature', off];
+  const [cmd, args] = command(emulatorBin(), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-snapstorage', '-no-metrics', '-gpu', gpu, ...vulkan, '-grpc', String(grpc), '-grpc-use-token']);
   const child = spawn(cmd, args, {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ANDROID_SDK_ROOT: sdkDir(), ANDROID_HOME: sdkDir(), ANDROID_AVD_HOME: avdHome() },
   });
-  const p = { name, model, api: image.api, port, serial: `emulator-${port}`, state: 'starting', at: Date.now(), used: Date.now(), child, log: '', exited: false };
+  const p = { name, model, api: image.api, port, grpc, serial: `emulator-${port}`, state: 'starting', fast: gpu === 'host', at: Date.now(), used: Date.now(), child, log: '', exited: false };
   const read = (c) => (p.log = (p.log + c).slice(-6000));
   child.stdout.on('data', read);
   child.stderr.on('data', read);
@@ -178,19 +187,33 @@ async function launch(model, api) {
     if (phones.get(name) === p) phones.delete(name);
   });
   phones.set(name, p);
+  if (p.fast) watchSleep(p);
   p.ready = boot(p).then(
     () => {
       p.state = 'ready';
       p.used = Date.now();
     },
     async (err) => {
-      if (err.code === 'mb_boot_failed' && p.state === 'starting' && gpu === 'host' && !process.env.EMULATOR_GPU) gpu = 'swiftshader'; // used from the next start on
       await stopPhone(name).catch(() => {});
       throw err;
     },
   );
   p.ready.catch(() => {}); // whoever waits for it hears about it
   return p;
+}
+
+/**
+ * A phone drawn by the graphics card does not survive the sleep of a laptop: Android and the app go on, but
+ * the picture stays garbled until the phone starts again. Sleep is seen as a clock that jumps.
+ */
+function watchSleep(p) {
+  let last = Date.now();
+  const timer = setInterval(() => {
+    if (p.exited) return clearInterval(timer);
+    if (Date.now() - last > 30_000) p.broken = true;
+    last = Date.now();
+  }, 5000);
+  timer.unref();
 }
 
 const lastError = (log) => (log.match(/^(?:ERROR|FATAL|PANIC)\s*[|:].*$/gm)?.at(-1) || log.trim().split('\n').at(-1) || '').replace(/^\w+\s*[|:]\s*/, '').trim().slice(0, 300);
@@ -213,6 +236,8 @@ async function boot(p) {
   // No "… isn't responding" boxes over the app under test: crashes are read from the log.
   // Stays on and unlocked, and without animations: those keep Android from reading the screen's texts.
   await shell(p.serial, 'settings put global hide_error_dialogs 1; svc power stayon true; settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; wm dismiss-keyguard; input keyevent 224', { timeoutMs: 60_000 }).catch(() => {});
+  // Conditions somebody set last time stay when the phone goes off without being released: start without them.
+  await shell(p.serial, 'wm size reset; wm density reset; cmd uimode night no; settings put system font_scale 1.0; settings put system user_rotation 0; settings put system accelerometer_rotation 1; svc wifi enable; svc data enable', { timeoutMs: 60_000 }).catch(() => {});
   await settle(p);
   // A box that was already there (Android's own parts often hang during a slow start).
   for (let i = 0; i < 4; i++) {
