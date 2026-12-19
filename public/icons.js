@@ -1,4 +1,4 @@
-/* Line icons for the forms of the Site Audit and Performance modules: one style (24 x 24, stroke in
+/* Line icons for the forms and results of the Site Audit and Performance modules: one style (24 x 24, stroke in
  * the text colour). Always decoration next to a text label, so hidden from screen readers. */
 
 import { el } from './dom.js';
@@ -26,7 +26,19 @@ const PATHS = {
   once: '<circle cx="12" cy="12" r="9"/><path d="M10.5 9.5L12.5 8v8"/>',
   repeat: '<path d="M4 11V9.5A3.5 3.5 0 0 1 7.5 6H20M17 3l3 3-3 3M20 13v1.5a3.5 3.5 0 0 1-3.5 3.5H4M7 21l-3-3 3-3"/>',
   compare: '<path d="M6 20V10M12 20V4M18 20v-7M3 20h18"/>',
+  // Results
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  cross: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18.5 14.5a6.5 6.5 0 0 1 3 5.5"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+  traffic: '<path d="M7.5 20V4M4 7.5L7.5 4 11 7.5M16.5 4v16M13 16.5l3.5 3.5 3.5-3.5"/>',
+  bolt: '<path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/>',
+  smile: '<circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5h.01M15 9.5h.01"/>',
+  frown: '<circle cx="12" cy="12" r="9"/><path d="M8.5 16a4.5 4.5 0 0 1 7 0M9 9.5h.01M15 9.5h.01"/>',
+  alert: '<path d="M12 4L2.8 20h18.4z"/><path d="M12 10v4.5M12 17.2h.01"/>',
+  bulb: '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.8 10.6c.8.7 1.3 1.5 1.3 2.4h5c0-.9.5-1.7 1.3-2.4A6 6 0 0 0 12 3z"/>',
   // Actions and the rest
+  next: '<path d="M9 6l6 6-6 6"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 1.8"/>',
 };

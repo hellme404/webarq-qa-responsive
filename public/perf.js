@@ -7,6 +7,7 @@
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
 import { icon, iconText } from './icons.js';
+import { resultHero, barTrack } from './result-parts.js';
 import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
 import { initLoad, renderLoad } from './loadtest.js';
@@ -49,23 +50,42 @@ addStrings({
     'pf.cancelled': ({ n }) => `Cancelled after ${n}`,
     'pf.now': ({ path, profile, run, runs, s }) => `Now: ${path} (${profile})${runs > 1 ? ` · run ${run} of ${runs}` : ''} · ${s} s`,
     'pf.queued': ({ n }) => `Waiting for Lighthouse: a tester's own run goes first (number ${n} in line)`,
-    'pf.meta': ({ pages, profiles, repeat, time }) => `${pages} page${pages === 1 ? '' : 's'} · ${profiles}${repeat > 1 ? ' · median of 3' : ''} · ${time}`,
     'pf.comparedWith': ({ time }) => `Compared with the measurement of ${time}`,
     'pf.zip': 'ZIP (CSV + reports)',
     'pf.new': 'New measurement',
-    'pf.stat.pages': 'measured',
     'pf.stat.over': 'below the limits',
     'pf.stat.regress': 'fell 10+ points',
-    'pf.stat.avg': ({ profile }) => `average performance, ${profile}`,
-    'pf.stat.errors': 'could not be measured',
+    'pf.res.median': 'median of 3 runs',
+    'pf.res.none': 'No page could be measured',
+    'pf.res.over': ({ n, total }) => `${n} of ${total} measurement${total === 1 ? '' : 's'} miss${n === 1 ? 'es' : ''} a limit`,
+    'pf.res.pass': ({ n }) => (n === 1 ? 'The measurement meets all the limits' : `All ${n} measurements meet the limits`),
+    'pf.res.fell': ({ n }) => `${n} measurement${n === 1 ? '' : 's'} fell by 10 points or more`,
+    'pf.res.errors': ({ n }) => `${n} could not be measured`,
+    'pf.res.improve': 'What to improve',
+    'pf.res.open': 'See the details and what to fix first',
+    'pf.res.places': ({ n, worst }) => `in ${n} measurements, worst: ${worst}`,
+    'pf.res.average': ({ n }) => `average of ${n} pages`,
+    'pf.res.waiting': 'not measured yet',
+    'pf.res.table': 'Per page',
+    'pf.res.tableLead': 'Click a row for the details, what to fix first and the full Lighthouse report. A red box misses its limit.',
+    'pf.name.performance': 'Performance score',
+    'pf.name.accessibility': 'Accessibility score',
+    'pf.name.best-practices': 'Best practices score',
+    'pf.name.seo': 'SEO score',
+    'pf.name.lcp': 'Main content visible (LCP)',
+    'pf.name.cls': 'Layout shift (CLS)',
+    'pf.name.tbt': 'Page blocked (TBT)',
+    'pf.about.performance': 'How fast the page loads and reacts, all together. Start with the points Lighthouse lists first.',
+    'pf.about.accessibility': 'How well people with a disability can use the page. Usually contrast, names of buttons and links, and labels in forms.',
+    'pf.about.best-practices': 'Errors in the console, old or unsafe techniques, and pictures with a wrong size.',
+    'pf.about.seo': 'What a search engine needs to read the page. The Site Audit says per point what to add.',
+    'pf.about.lcp': 'How long until the biggest picture or text is visible. Make the picture at the top smaller, load it first, and check how fast the server answers.',
+    'pf.about.cls': 'How much the page jumps while it loads. Give pictures, banners and embeds a fixed width and height.',
+    'pf.about.tbt': 'How long scripts keep the page from reacting to a tap or click. Remove or delay scripts that are not needed at once, such as trackers and chat.',
     'pf.limits': 'Limits',
     'pf.onlyProblems': 'Only below limits or fallen',
     'pf.col.page': 'Page',
     'pf.col.profile': 'As',
-    'pf.short.performance': 'Perf.',
-    'pf.short.accessibility': 'A11y',
-    'pf.short.best-practices': 'BP',
-    'pf.short.seo': 'SEO',
     'pf.short.lcp': 'LCP',
     'pf.short.cls': 'CLS',
     'pf.short.tbt': 'TBT',
@@ -123,23 +143,42 @@ addStrings({
     'pf.cancelled': ({ n }) => `Dibatalkan setelah ${n}`,
     'pf.now': ({ path, profile, run, runs, s }) => `Sekarang: ${path} (${profile})${runs > 1 ? ` · run ${run} dari ${runs}` : ''} · ${s} dtk`,
     'pf.queued': ({ n }) => `Menunggu Lighthouse: run tester dari panel Audit didahulukan (antrean ke-${n})`,
-    'pf.meta': ({ pages, profiles, repeat, time }) => `${pages} halaman · ${profiles}${repeat > 1 ? ' · median 3×' : ''} · ${time}`,
     'pf.comparedWith': ({ time }) => `Dibandingkan dengan pengukuran ${time}`,
     'pf.zip': 'ZIP (CSV + laporan)',
     'pf.new': 'Pengukuran baru',
-    'pf.stat.pages': 'diukur',
     'pf.stat.over': 'di bawah batas',
     'pf.stat.regress': 'turun 10+ poin',
-    'pf.stat.avg': ({ profile }) => `rata-rata performa, ${profile}`,
-    'pf.stat.errors': 'gagal diukur',
+    'pf.res.median': 'median dari 3 run',
+    'pf.res.none': 'Tidak ada halaman yang bisa diukur',
+    'pf.res.over': ({ n, total }) => `${n} dari ${total} pengukuran belum memenuhi batas`,
+    'pf.res.pass': ({ n }) => (n === 1 ? 'Pengukuran ini memenuhi semua batas' : `Semua ${n} pengukuran memenuhi batas`),
+    'pf.res.fell': ({ n }) => `${n} pengukuran turun 10 poin atau lebih`,
+    'pf.res.errors': ({ n }) => `${n} gagal diukur`,
+    'pf.res.improve': 'Yang perlu diperbaiki',
+    'pf.res.open': 'Lihat detail dan apa yang diperbaiki dulu',
+    'pf.res.places': ({ n, worst }) => `di ${n} pengukuran, terburuk: ${worst}`,
+    'pf.res.average': ({ n }) => `rata-rata ${n} halaman`,
+    'pf.res.waiting': 'belum diukur',
+    'pf.res.table': 'Per halaman',
+    'pf.res.tableLead': 'Klik satu baris untuk detail, apa yang diperbaiki dulu, dan laporan Lighthouse lengkap. Kotak merah berarti belum memenuhi batas.',
+    'pf.name.performance': 'Skor performa',
+    'pf.name.accessibility': 'Skor aksesibilitas',
+    'pf.name.best-practices': 'Skor praktik terbaik',
+    'pf.name.seo': 'Skor SEO',
+    'pf.name.lcp': 'Konten utama tampil (LCP)',
+    'pf.name.cls': 'Pergeseran tampilan (CLS)',
+    'pf.name.tbt': 'Halaman tertahan (TBT)',
+    'pf.about.performance': 'Seberapa cepat halaman tampil dan merespons secara keseluruhan. Mulai dari poin teratas di daftar Lighthouse.',
+    'pf.about.accessibility': 'Seberapa mudah halaman dipakai penyandang disabilitas. Biasanya soal kontras warna, nama tombol dan link, serta label di form.',
+    'pf.about.best-practices': 'Error di console, teknik lama atau tidak aman, dan gambar yang ukurannya salah.',
+    'pf.about.seo': 'Hal yang dibutuhkan mesin pencari untuk membaca halaman. Audit Situs menjelaskan per poin apa yang perlu ditambah.',
+    'pf.about.lcp': 'Waktu sampai gambar atau teks terbesar terlihat. Perkecil gambar di bagian atas, muat lebih dulu, dan cek seberapa cepat server menjawab.',
+    'pf.about.cls': 'Seberapa banyak tampilan bergeser saat dimuat. Beri lebar dan tinggi tetap pada gambar, banner, dan embed.',
+    'pf.about.tbt': 'Lama script menahan halaman sehingga belum merespons sentuhan atau klik. Hapus atau tunda script yang tidak langsung dibutuhkan, seperti tracker dan chat.',
     'pf.limits': 'Batas',
     'pf.onlyProblems': 'Hanya yang di bawah batas atau turun',
     'pf.col.page': 'Halaman',
     'pf.col.profile': 'Sebagai',
-    'pf.short.performance': 'Perf.',
-    'pf.short.accessibility': 'Aks.',
-    'pf.short.best-practices': 'PT',
-    'pf.short.seo': 'SEO',
     'pf.short.lcp': 'LCP',
     'pf.short.cls': 'CLS',
     'pf.short.tbt': 'TBT',
@@ -241,11 +280,6 @@ function metricText(k, v) {
 }
 const whatText = (id) => (CATS.includes(id) ? t(`lh.cat.${id}`) : t(`pf.short.${id}`));
 const limitText = (id, v) => (CATS.includes(id) ? String(v) : metricText(id, v));
-const limitsText = (l) =>
-  `${t('pf.limits')}: ${Object.entries(l)
-    .map(([k, v]) => `${whatText(k)} ${CATS.includes(k) ? '≥' : '≤'} ${limitText(k, v)}`)
-    .join(' · ')}`;
-
 /* ---------------- Module life ---------------- */
 
 /** Same shape as initSiteCheck, without the devices: root, visible, badge, show. */
@@ -410,7 +444,7 @@ function drawSetup() {
       update();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
-    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('globe'), input])]));
+    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-ico-field' }, [icon('globe'), input])]));
     if (!form.url) setTimeout(() => input.focus(), 0);
   } else if (form.mode === 'sitemap') {
     const sm = el('input', { type: 'text', className: 'sc-input', value: form.sitemap, placeholder: t('sc.sitemapPh'), spellcheck: false });
@@ -438,7 +472,7 @@ function drawSetup() {
         read.textContent = t('sc.readSitemap');
       }
     });
-    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('sitemap'), sm]), read]));
+    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-ico-field' }, [icon('sitemap'), sm]), read]));
     setTimeout(() => sm.focus(), 0);
   } else {
     const area = el('textarea', { value: form.urls, placeholder: t('sc.listPh'), spellcheck: false, rows: 7 });
@@ -474,7 +508,7 @@ function drawSetup() {
   );
   const compare = el('select', { ariaLabel: t('pf.compare') });
   compare.addEventListener('change', () => (form.compareWith = compare.value));
-  const compareField = field(t('pf.compare'), el('div', { className: 'sc-url' }, [icon('compare'), compare]), t('pf.compareTitle'));
+  const compareField = field(t('pf.compare'), el('div', { className: 'sc-ico-field' }, [icon('compare'), compare]), t('pf.compareTitle'));
   /** The earlier measurements of the site typed above; nothing to choose from, no field. */
   function fillCompare() {
     const site = hostOf(originOf(urls()[0]) || '', '');
@@ -618,17 +652,13 @@ function syncTicker() {
 }
 
 function buildResults(s) {
-  const bar = el('span', { className: 'batch-bar-fill' });
-  const status = el('strong');
-  const meta = el('span', { className: 'sc-meta' });
-  const now = el('p', { className: 'sc-skip pf-now' });
   const cancel = el('button', { type: 'button', className: 'btn small', textContent: t('sc.cancel') });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true;
     current = await api(`/perf/${s.id}`, { method: 'DELETE' }).catch((err) => (toast(err.message), current));
     draw();
   });
-  const again = el('button', { type: 'button', className: 'btn small primary', textContent: t('pf.new') });
+  const again = el('button', { type: 'button', className: 'btn primary has-ico' }, iconText('play', t('pf.new')));
   again.addEventListener('click', () => {
     current = null;
     sessionStorage.removeItem(SESSION_KEY);
@@ -638,8 +668,23 @@ function buildResults(s) {
   });
   const csv = el('a', { className: 'btn small ghost sc-export', href: `/api/perf/${s.id}/lighthouse.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: 'lighthouse.csv' }), download: '' });
   const zip = el('a', { className: 'btn small ghost', href: `/api/perf/${s.id}/zip`, textContent: t('pf.zip'), download: '' });
-  const cards = el('div', { className: 'sc-cards' });
-  const limits = el('p', { className: 'sc-note pf-limits-line' });
+
+  /* The answer first: do the pages meet the limits, and what to improve */
+  const hero = resultHero({
+    chips: [
+      ['globe', s.pages === 1 ? s.items[0].url : t('sc.urlCount', { n: s.pages })],
+      [s.profiles.length > 1 ? 'both' : s.profiles[0], s.profiles.map((p) => t(`pf.profile.${p}`)).join(' + ')],
+      ...(s.repeat > 1 ? [['repeat', t('pf.res.median')]] : []),
+      ['history', timeLabel(s.createdAt)],
+      ...(s.compare ? [['compare', t('pf.comparedWith', { time: timeLabel(s.compare.createdAt) })]] : []),
+    ],
+    actions: [cancel, again],
+  });
+  const issues = el('div', { className: 'pf-issues' });
+  hero.box.append(issues);
+  const profiles = el('div', { className: 'pf-profiles' });
+
+  /* Filters: only useful with more than one page */
   const filter = el('input', { type: 'search', className: 'sc-input', placeholder: t('sc.filterPh'), value: ui.filter });
   filter.addEventListener('input', () => {
     ui.filter = filter.value;
@@ -650,22 +695,22 @@ function buildResults(s) {
     ui.problems = only.checked;
     drawResults();
   });
+  const filters = s.pages > 1 ? el('div', { className: 'sc-filter' }, [filter, el('label', { className: 'toggle' }, [only, el('span', { textContent: t('pf.onlyProblems') })])]) : null;
+  const limits = el('p', { className: 'pf-limits' }, [el('span', { textContent: t('pf.limits') }), ...Object.entries(s.limits).map(([k, v]) => el('span', { className: 'pf-limit', textContent: `${whatText(k)} ${CATS.includes(k) ? '≥' : '≤'} ${limitText(k, v)}` }))]);
+
   const body = el('div', { className: 'pf-table-wrap' });
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, now, cancel, again, csv, zip, cards, limits, body, history: historyBox, sig: '' };
+  view = { id: s.id, lang: getLang(), hero, now: hero.status, issues, profiles, cancel, again, zip, body, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
-      el('section', { className: 'sc-card sc-progress' }, [
-        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, again])]),
-        el('div', { className: 'batch-bar' }, bar),
-        now,
-      ]),
-      cards,
-      el('section', { className: 'sc-card' }, [
-        limits,
-        el('div', { className: 'sc-filter' }, [filter, el('label', { className: 'toggle' }, [only, el('span', { textContent: t('pf.onlyProblems') })]), csv, zip]),
+      hero.box,
+      profiles,
+      el('section', { className: 'sc-card rs-panel' }, [
+        el('div', { className: 'rs-panel-head' }, [el('div', {}, [el('h3', { textContent: t('pf.res.table') }), el('p', { className: 'sc-note', textContent: t('pf.res.tableLead') })]), csv, zip]),
+        filters,
         body,
+        limits,
       ]),
       el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('pf.history'))), historyBox]),
     ]),
@@ -675,46 +720,90 @@ function buildResults(s) {
 
 function drawResults() {
   const s = current;
-  if (!view || view.id !== s.id || view.lang !== getLang() || !ctx.root.contains(view.bar)) buildResults(s);
+  if (!view || view.id !== s.id || view.lang !== getLang() || !ctx.root.contains(view.hero.box)) buildResults(s);
   const v = view;
-  v.bar.style.width = `${s.total ? (s.done / s.total) * 100 : 0}%`;
-  v.bar.parentElement.classList.toggle('done', s.status !== 'running');
-  v.status.textContent = statusText(s);
-  const profiles = s.profiles.map((p) => t(`pf.profile.${p}`)).join(' + ');
-  v.meta.textContent = [t('pf.meta', { pages: s.pages, profiles, repeat: s.repeat, time: timeLabel(s.createdAt) }), s.compare ? t('pf.comparedWith', { time: timeLabel(s.compare.createdAt) }) : ''].filter(Boolean).join(' · ');
-  v.now.textContent = nowText(s);
-  v.now.hidden = s.status !== 'running';
+  v.hero.set(outcome(s));
   v.cancel.hidden = s.status !== 'running';
   v.again.hidden = s.status === 'running';
   v.zip.hidden = !s.items.some((it) => it.scores);
-  v.limits.textContent = limitsText(s.limits);
-  fillCards(v.cards, s);
-  const sig = JSON.stringify([ui, s.status, s.done, s.current?.i, getLang()]);
-  if (v.sig !== sig) {
-    v.sig = sig;
-    v.body.replaceChildren(table(s));
-  }
+  const state = [s.status, s.done, s.current?.i];
+  const once = (key, sig, fill) => {
+    const now = JSON.stringify(sig);
+    if (v.sig[key] !== now) fill((v.sig[key] = now));
+  };
+  once('top', state, () => {
+    v.issues.replaceChildren(...issueRows(s));
+    v.profiles.replaceChildren(...s.profiles.map((p) => profileCard(s, p)));
+  });
+  once('table', [ui, state], () => v.body.replaceChildren(table(s)));
 }
 
-function fillCards(box, s) {
-  const stat = (level, n, label) => el('div', { className: `sc-stat ${level}` }, [el('strong', { textContent: String(n) }), el('small', { textContent: label })]);
-  const measured = s.items.filter((it) => it.scores);
-  const over = s.items.filter((it) => it.over?.length).length;
-  const errors = s.items.filter((it) => it.status === 'error').length;
-  const items = [stat('', `${s.done} / ${s.total}`, t('pf.stat.pages')), stat(over ? 'fail' : measured.length ? 'pass' : '', over, t('pf.stat.over'))];
-  if (s.compare) {
-    const regress = s.items.filter((it) => it.regress?.length).length;
-    items.push(stat(regress ? 'fail' : measured.length ? 'pass' : '', regress, t('pf.stat.regress')));
-  }
-  for (const p of s.profiles) {
-    const avg = s.averages[p]?.performance;
-    items.push(stat({ good: 'pass', avg: 'warn', bad: 'fail', na: '' }[scoreClass(avg)], avg ?? '–', t('pf.stat.avg', { profile: t(`pf.profile.${p}`) })));
-  }
-  if (errors) items.push(stat('fail', errors, t('pf.stat.errors')));
-  const sig = items.map((i) => i.className + i.textContent).join('|');
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
-  box.replaceChildren(...items);
+/** What the card on top says: do all the measurements meet the limits? */
+function outcome(s) {
+  if (s.status === 'running') return { level: 'none', ico: 'gauge', sofar: true, title: statusText(s), status: nowText(s), progress: s.total ? s.done / s.total : 0 };
+  const count = (test) => s.items.filter(test).length;
+  const measured = count((it) => it.scores);
+  const over = count((it) => it.over?.length);
+  const fell = count((it) => it.regress?.length);
+  const errors = count((it) => it.status === 'error');
+  if (!measured) return { level: errors ? 'fail' : 'none', ico: 'gauge', title: errors ? t('pf.res.none') : statusText(s) };
+  const level = over ? 'fail' : fell || errors ? 'warn' : 'pass';
+  return {
+    level,
+    ico: 'alert',
+    word: level === 'warn' ? '' : t(over ? 'lt.verdict.fail' : 'lt.verdict.pass'),
+    note: s.status === 'cancelled' && level !== 'warn' ? t('lt.verdict.partial') : '',
+    title: over ? t('pf.res.over', { n: over, total: measured }) : fell ? t('pf.res.fell', { n: fell }) : t('pf.res.pass', { n: measured }),
+    status: [over && fell ? t('pf.res.fell', { n: fell }) : '', errors ? t('pf.res.errors', { n: errors }) : '', s.status === 'cancelled' ? statusText(s) : ''].filter(Boolean).join(' · '),
+  };
+}
+
+const placeText = (it) => `${pathOf(it.url)} · ${t(`pf.profile.${it.profile}`)}`;
+
+/** Every limit that is missed somewhere: what it is, the worst value, and what to do about it. */
+function issueRows(s) {
+  const all = s.items.flatMap((it) => (it.over || []).map((o) => ({ ...o, it })));
+  const rows = [...CATS, ...METRIC_KEYS].map((id) => ({ id, hits: all.filter((o) => o.id === id).sort((a, b) => (CATS.includes(id) ? a.value - b.value : b.value - a.value)) })).filter((r) => r.hits.length);
+  if (!rows.length) return [];
+  return [
+    el('h4', { textContent: t('pf.res.improve') }),
+    ...rows.map(({ id, hits }) => {
+      const worst = hits[0];
+      return el('button', { type: 'button', className: 'pf-issue', title: t('pf.res.open'), onclick: () => openItem(current, worst.it.i) }, [
+        el('span', { className: 'pf-issue-value' }, [el('strong', { textContent: limitText(id, worst.value) }), el('small', { textContent: t('lt.meter.limit', { limit: limitText(id, worst.limit) }) })]),
+        el('span', { className: 'pf-issue-text' }, [
+          el('strong', { textContent: t(`pf.name.${id}`) }),
+          el('span', { textContent: t(`pf.about.${id}`) }),
+          el('small', { textContent: hits.length > 1 ? t('pf.res.places', { n: hits.length, worst: placeText(worst.it) }) : placeText(worst.it) }),
+        ]),
+        icon('next'),
+      ]);
+    }),
+  ];
+}
+
+const RING = { good: 'good', avg: 'fair', bad: 'poor', na: 'none' };
+const scoreRing = (score, big = false) => el('span', { className: `sa-ring ${RING[scoreClass(score)]}${big ? ' big' : ''}`, style: `--p:${score ?? 0}` }, [el('strong', { textContent: score ?? '–' })]);
+
+/** The four scores and three metrics of the phone or the desktop; with more pages, their average. */
+function profileCard(s, p) {
+  const done = s.items.filter((it) => it.profile === p && it.scores);
+  const mean = (k) => {
+    const vals = done.map((it) => it.metrics[k]).filter((x) => typeof x === 'number');
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+  const score = (c) => s.averages[p]?.[c];
+  const metric = (k) => {
+    const value = mean(k);
+    const limit = s.limits[k];
+    const top = Math.max(limit / 0.6, (value ?? 0) * 1.02);
+    return el('li', { className: value === null ? '' : value > limit ? 'fail' : 'pass', title: t(`pf.about.${k}`) }, [el('span', { textContent: t(`pf.name.${k}`) }), barTrack((value ?? 0) / top, limit / top), el('b', { textContent: metricText(k, value) })]);
+  };
+  return el('section', { className: 'sc-card pf-profile-card' }, [
+    el('h3', {}, [...iconText(p, t(`pf.profile.${p}`)), el('small', { textContent: done.length > 1 ? t('pf.res.average', { n: done.length }) : done.length ? '' : t('pf.res.waiting') })]),
+    el('div', { className: 'pf-rings' }, CATS.map((c, n) => el('div', { className: n ? '' : 'main' }, [scoreRing(score(c), !n), el('span', { textContent: t(`lh.cat.${c}`) })]))),
+    el('ul', { className: 'pf-metrics' }, METRIC_KEYS.map(metric)),
+  ]);
 }
 
 const isProblem = (it) => it.over?.length || it.regress?.length || it.status === 'error';
@@ -739,12 +828,15 @@ function table(s) {
   const head = el('tr', {}, [
     el('th', { textContent: t('pf.col.page') }),
     el('th', { textContent: t('pf.col.profile') }),
-    ...[...CATS, ...METRIC_KEYS].map((k) => el('th', { className: 'num', textContent: t(`pf.short.${k}`), title: whatText(k) })),
+    ...CATS.map((c) => el('th', { className: 'num', textContent: t(`lh.cat.${c}`) })),
+    ...METRIC_KEYS.map((k) => el('th', { className: 'num', textContent: t(`pf.short.${k}`), title: t(`pf.name.${k}`) })),
+    el('th', { ariaLabel: t('pf.res.open') }),
   ]);
-  const body = rows.map((it) => {
+  const body = rows.map((it, n) => {
     const overIds = new Set((it.over || []).map((o) => o.id));
     const regressIds = new Set((it.regress || []).map((o) => o.id));
-    const first = it.i === 0 || s.items[it.i - 1]?.u !== it.u;
+    const first = rows[n - 1]?.u !== it.u; // the phone and the desktop of one page share its cell
+    const next = rows.findIndex((x, k) => k > n && x.u !== it.u);
     const cells = it.scores
       ? [
           ...CATS.map((c) =>
@@ -756,13 +848,16 @@ function table(s) {
           ...METRIC_KEYS.map((k) =>
             el('td', { className: `num pf-metric${overIds.has(k) ? ' over' : ''}` }, [el('span', { textContent: metricText(k, it.metrics[k]) }), delta(it.metrics[k], it.before?.metrics?.[k], k)].filter(Boolean)),
           ),
+          el('td', { className: 'pf-open' }, el('button', { type: 'button', className: 'icon-btn sm', title: t('pf.res.open'), ariaLabel: `${t('pf.res.open')}: ${placeText(it)}` }, icon('next'))),
         ]
-      : [el('td', { className: `pf-state ${it.status}`, colSpan: CATS.length + METRIC_KEYS.length, textContent: it.status === 'error' ? `${t('pf.item.error')}: ${it.error || ''}` : t(`pf.item.${it.status}`) })];
+      : [el('td', { className: `pf-state ${it.status}`, colSpan: CATS.length + METRIC_KEYS.length + 1, textContent: it.status === 'error' ? `${t('pf.item.error')}: ${it.error || ''}` : t(`pf.item.${it.status}`) })];
+    const path = pathOf(it.url) || it.url;
     const tr = el('tr', { className: first ? 'pf-first' : '' }, [
-      el('td', { className: 'sc-url' }, first || ui.problems || q ? [el('span', { textContent: pathOf(it.url) || it.url }), el('small', { textContent: it.url })] : []),
-      el('td', { className: 'pf-profile', textContent: t(`pf.profile.${it.profile}`) }),
+      first && el('td', { className: 'sc-url', rowSpan: next < 0 ? rows.length - n : next - n }, [el('strong', { textContent: path === '/' ? hostOf(it.url, it.url) : path }), el('small', { textContent: it.url })]),
+      el('td', { className: 'pf-profile' }, el('span', {}, iconText(it.profile, t(`pf.profile.${it.profile}`)))),
       ...cells,
     ]);
+    // The button in the last cell does the same for the keyboard: its click ends up here too.
     if (it.scores) tr.addEventListener('click', () => openItem(s, it.i));
     else tr.classList.add('static');
     return tr;

@@ -4,6 +4,8 @@
  * ramp-up, loops) and HTTP requests in order (public/scenario.js), or a list of many URLs. Drawn inside the Performa module (public/perf.js). */
 
 import { t, addStrings, getLang } from './i18n.js';
+import { icon, iconText } from './icons.js';
+import { resultHero, resultTile, barTrack, emptyNote } from './result-parts.js';
 import { el, toast, serverFetch, historyList, hostOf } from './dom.js';
 import { loadAuth, startExtras, usesLogins } from './logins.js';
 import { explainVerdict } from './load-verdict.js';
@@ -79,7 +81,6 @@ addStrings({
     'lt.runningLoops': ({ done, total, s, users }) => `Running… ${done} / ${total} loops · ${s} s · ${users} users`,
     'lt.nLoops': ({ n }) => `${n} loop${n === 1 ? '' : 's'}`,
     'lt.timeUp': ({ done, total, min }) => `Ended at the limit of ${min} minutes: ${done} of ${total} loops done.`,
-    'lt.chart.short': 'Over in less than 3 seconds: nothing to draw second by second. Add loops or users for a chart.',
     'err.load_bad_loops': ({ max }) => `Between 1 and ${max} loops.`,
     'lt.lead': 'Many users open your site at the same time, as with JMeter. A page counts as one request: its images and scripts are not fetched.',
     'lt.kind.list': 'Many URLs',
@@ -108,7 +109,6 @@ addStrings({
     'lt.stop.gave_up': ({ tries }) => `Stopped by itself: no user got through the "once per user" requests (log in) in ${tries} tries`,
     'lt.gaveUp': ({ n, total, tries, list }) => `${n} of ${total} users stopped after ${tries} tries: their "once per user" requests (such as logging in) kept failing, so the load was lower than asked. Check the test accounts of user ${list}.`,
     'lt.stop.internal': 'The test failed on the QA server',
-    'lt.meta': ({ origin, users, duration, time }) => `${origin} · ${users} users · ${duration} · ${time}`,
     'lt.new': 'New load test',
     'lt.hint.blocked': 'Many 403 / 429 answers: a firewall or CDN (Cloudflare, Akamai) probably blocked the load, not the site itself. Ask for the QA server\'s IP or the user agent "WEBARQ-QA-LoadTest" to be allowed, or test the origin server directly.',
     'lt.hint.unavailable': 'Many 503 answers: the server (or its load balancer) refused work because it was overloaded.',
@@ -129,37 +129,89 @@ addStrings({
     'lt.why.allAnswered': ({ n }) => `The test itself went well: all ${n} requests were answered without an error. It did not pass only because the answers took too long.`,
     'lt.why.over': ({ list, more }) => `Over the limit: ${list}${more ? ` and ${more} more` : ''}.`,
     'lt.why.always': ({ name, min }) => `Even the fastest answer to ${name} took ${min}: it was slow in every request, not just now and then.`,
-    'lt.why.topError': ({ what, where, n, errors }) => `Most common error: ${what} in ${where}, ${n} of ${errors} errors. All of them are in the Errors table below.`,
+    'lt.why.topError': ({ what, where, n, errors }) => `Most common error: ${what} in ${where}, ${n} of ${errors} errors. All of them are in the Errors tab.`,
     'lt.why.slow': 'Ask the developer to check page caching, database queries and the load on the server. The time runs until the HTML or API answer has arrived, without images and scripts; the network between the QA server and the site is part of it.',
     'lt.why.server': 'The server failed while making the page. Ask the developer to look in the application log at the time of this test.',
     'lt.why.notFound': 'The page was not found. Check the URL of that request.',
     'lt.why.login': 'The server asks for a login or the session has expired. Check the test account, the Login menu and the order of the requests.',
     'lt.why.blocked': 'The server or its firewall refused the requests. Ask for the QA server to be allowed, then run the test again.',
     'lt.why.refused': 'The server did not accept the request. Check the method, parameters, headers and body.',
-    'lt.why.check': 'There was an answer, but not the one asked for under Check response or Take values. Click a failed request under Sample requests to see the answer.',
+    'lt.why.check': 'There was an answer, but not the one asked for under Check response or Take values. Click a failed request in the Sample requests tab to see the answer.',
     'lt.why.timeout': 'The server did not answer in time. Try again with fewer users to find out how many it can take.',
     'lt.why.network': 'The connection failed before there was an answer. Check that the site is up and can be reached from the QA server.',
     'lt.why.few': ({ n }) => `This test had only ${n} request${n === 1 ? '' : 's'}, so one slow answer decides the result. Run it again with more loops, for example 10, to be more certain.`,
     'lt.verdict.sofar': 'so far',
     'lt.verdict.partial': 'stopped before the end',
-    'lt.check.p95': ({ value, limit, times }) => `Response time: 95 % of the requests answered within ${value}, limit ${limit}${times ? ` (${times}× the limit)` : ''}`,
-    'lt.check.errors': ({ value, limit }) => `Failed requests: ${value}, limit ${limit}`,
     'lt.check.apdex': ({ value, limit }) => `APDEX ${value} (≥ ${limit})`,
     'lt.check.noP95': 'Response time: no answer to measure',
     'lt.check.stopped': 'The test ran to the end: no, it stopped by itself',
-    'lt.stat.requests': 'requests',
-    'lt.stat.rps': 'requests / second (average)',
-    'lt.stat.p50': 'median response time (p50)',
-    'lt.stat.p95': '95 % answered within (p95)',
-    'lt.stat.p99': '99 % answered within (p99)',
-    'lt.stat.errors': 'errors',
-    'lt.stat.apdex': ({ t: ms }) => `APDEX (T = ${ms})`,
     'lt.chart.rps': 'Requests per second',
     'lt.chart.p95': 'Response time p95',
     'lt.chart.ok': 'Answered',
     'lt.chart.err': 'Errors',
     'lt.chart.empty': 'The first second is being measured…',
     'lt.tip': ({ t: s, users, requests, errors, p50, p95 }) => `Second ${s} · ${users} users\n${requests} requests · ${errors} errors\np50 ${p50} · p95 ${p95}`,
+    'lt.res.users': ({ n }) => `${n} user${n === 1 ? '' : 's'}`,
+    'lt.res.first': 'Waiting for the first answers…',
+    'lt.res.noErrors': 'No errors: every request got a good answer.',
+    'lt.res.nothing': 'Nothing here yet',
+    'lt.meter.p95': 'Response time',
+    'lt.meter.p95Note': '95 % of the requests were answered within this time (p95).',
+    'lt.meter.errors': 'Failed requests',
+    'lt.meter.errorsNote': 'The share of requests without a good answer.',
+    'lt.meter.limit': ({ limit }) => `limit ${limit}`,
+    'lt.meter.ok': 'within the limit',
+    'lt.meter.over': 'over the limit',
+    'lt.meter.times': ({ n }) => `${n}× the limit`,
+    'lt.stat.requests': 'Requests',
+    'lt.stat.requestsNote': ({ ok, bad }) => `${ok} good, ${bad} failed`,
+    'lt.stat.rps': 'Requests per second',
+    'lt.stat.rpsNote': 'average over the whole test',
+    'lt.stat.p50': 'Usual response time (p50)',
+    'lt.stat.p50Note': 'half of the answers came within this time',
+    'lt.stat.p99': 'Slowest answers (p99)',
+    'lt.stat.p99Note': '99 % came within this time',
+    'lt.stat.apdex': 'User satisfaction (APDEX)',
+    'lt.apdex.excellent': 'excellent',
+    'lt.apdex.good': 'good',
+    'lt.apdex.fair': 'fair',
+    'lt.apdex.poor': 'poor',
+    'lt.apdex.bad': 'very poor',
+    'lt.tab.chart': 'Response times',
+    'lt.ask.chart': 'How fast did the site answer?',
+    'lt.tab.chartStatus': ({ p95 }) => `95 % within ${p95}`,
+    'lt.tab.requests': 'Per request',
+    'lt.ask.requests': 'Which request is slow or fails?',
+    'lt.tab.requestsFine': 'all fine',
+    'lt.tab.requestsBad': ({ slow, failing }) => [slow && `${slow} too slow`, failing && `${failing} with errors`].filter(Boolean).join(', '),
+    'lt.tab.errors': 'Errors',
+    'lt.ask.errors': 'What went wrong?',
+    'lt.tab.errorsFine': 'no errors',
+    'lt.tab.errorsBad': ({ pct }) => `${pct} of the requests`,
+    'lt.tab.samples': 'Sample requests',
+    'lt.ask.samples': 'What did the server answer?',
+    'lt.tab.samplesStatus': 'click one to see it in full',
+    'lt.spread': 'From the fastest to the slowest answer',
+    'lt.spreadLead': 'The time until the HTML or API answer has arrived, over all requests.',
+    'lt.spread.min': 'Fastest',
+    'lt.spread.p50': '50 % within',
+    'lt.spread.p90': '90 % within',
+    'lt.spread.p95': '95 % within',
+    'lt.spread.p99': '99 % within',
+    'lt.spread.max': 'Slowest',
+    'lt.spread.limit': ({ limit }) => `limit ${limit}, for the 95 % row`,
+    'lt.chart.short': 'The charts per second need a test of at least 3 seconds. Add loops or users to see them.',
+    'lt.aggregateLead': 'The mark on the bar is the limit for p95.',
+    'lt.cols.all': 'All columns',
+    'lt.cols.less': 'Fewer columns',
+    'lt.col.result': 'Result',
+    'lt.result.fine': 'fine',
+    'lt.result.slow': 'too slow',
+    'lt.result.errors': 'errors',
+    'lt.errorsLead': 'Grouped by kind of error and request, the most common first.',
+    'lt.samples': 'Sample requests',
+    'lt.samplesLead': 'The first good answer to each request and its first failures, with the request, the response and the values taken (JMeter: View Results Tree).',
+    'lt.sampleWhen': ({ t: s, user }) => `at ${s} s · user #${user}`,
     'lt.aggregate': 'Per request (Aggregate Report)',
     'lt.col.url': 'Request',
     'lt.col.requests': 'Samples',
@@ -180,10 +232,6 @@ addStrings({
     'lt.errCol.count': 'Count',
     'lt.errCol.ofErrors': '% of errors',
     'lt.errCol.ofAll': '% of requests',
-    'lt.samples': 'Requests to look at',
-    'lt.samplesLead': 'The first good answer to each request and its first failures, with the request, the response and the values taken (JMeter: View Results Tree). Click one.',
-    'lt.sampleCol.when': 'Second',
-    'lt.sampleCol.user': 'User',
     'lt.history': 'Earlier load tests',
     'lt.noHistory': 'No earlier load tests on the server.',
     'lt.histItem': ({ users, s, p95, err }) => `${users} users · ${s} · p95 ${p95} · ${err} errors`,
@@ -312,7 +360,6 @@ addStrings({
     'lt.runningLoops': ({ done, total, s, users }) => `Berjalan… ${done} / ${total} putaran · ${s} dtk · ${users} pengguna`,
     'lt.nLoops': ({ n }) => `${n} putaran`,
     'lt.timeUp': ({ done, total, min }) => `Berakhir di batas ${min} menit: ${done} dari ${total} putaran selesai.`,
-    'lt.chart.short': 'Selesai dalam kurang dari 3 detik, jadi belum ada grafik per detik. Tambah putaran atau pengguna untuk melihat grafik.',
     'err.load_bad_loops': ({ max }) => `Antara 1 dan ${max} putaran.`,
     'lt.lead': 'Banyak pengguna membuka situs Anda sekaligus, seperti JMeter. Satu halaman dihitung satu request: gambar dan script-nya tidak ikut diambil.',
     'lt.kind.list': 'Banyak URL',
@@ -341,7 +388,6 @@ addStrings({
     'lt.stop.gave_up': ({ tries }) => `Berhenti sendiri: tidak ada pengguna yang lolos request "sekali per pengguna" (login) dalam ${tries} kali coba`,
     'lt.gaveUp': ({ n, total, tries, list }) => `${n} dari ${total} pengguna berhenti setelah ${tries} kali coba: request "sekali per pengguna" (misalnya login) terus gagal, jadi bebannya lebih rendah dari yang diminta. Cek akun uji pengguna ${list}.`,
     'lt.stop.internal': 'Tes gagal di server QA',
-    'lt.meta': ({ origin, users, duration, time }) => `${origin} · ${users} pengguna · ${duration} · ${time}`,
     'lt.new': 'Load test baru',
     'lt.hint.blocked': 'Banyak jawaban 403 / 429: kemungkinan firewall atau CDN (Cloudflare, Akamai) yang memblokir beban, bukan situsnya. Minta agar IP server QA atau user agent "WEBARQ-QA-LoadTest" diizinkan, atau uji server origin langsung.',
     'lt.hint.unavailable': 'Banyak jawaban 503: server (atau load balancer-nya) menolak pekerjaan karena kelebihan beban.',
@@ -362,37 +408,89 @@ addStrings({
     'lt.why.allAnswered': ({ n }) => `Tesnya sendiri berjalan normal: semua ${n} request dijawab tanpa error. Tidak lulus hanya karena jawabannya terlalu lama.`,
     'lt.why.over': ({ list, more }) => `Yang melewati batas: ${list}${more ? ` dan ${more} lainnya` : ''}.`,
     'lt.why.always': ({ name, min }) => `Jawaban tercepat untuk ${name} pun butuh ${min}: lambat di setiap request, bukan hanya sesekali.`,
-    'lt.why.topError': ({ what, where, n, errors }) => `Error terbanyak: ${what} di ${where}, ${n} dari ${errors} error. Semuanya ada di tabel Error di bawah.`,
+    'lt.why.topError': ({ what, where, n, errors }) => `Error terbanyak: ${what} di ${where}, ${n} dari ${errors} error. Semuanya ada di tab Error.`,
     'lt.why.slow': 'Minta developer memeriksa cache halaman, query database, dan beban server. Waktunya dihitung sampai HTML atau jawaban API selesai diterima, tanpa gambar dan script; jaringan antara server QA dan situs ikut terhitung.',
     'lt.why.server': 'Server gagal saat membuat halaman. Minta developer melihat log aplikasi pada jam tes ini.',
     'lt.why.notFound': 'Halamannya tidak ditemukan. Periksa URL request tersebut.',
     'lt.why.login': 'Server meminta login, atau sesinya sudah habis. Periksa akun uji, menu Login, dan urutan request.',
     'lt.why.blocked': 'Server atau firewall-nya menolak request. Minta agar server QA diizinkan, lalu ulangi tes.',
     'lt.why.refused': 'Server tidak menerima request-nya. Periksa metode, parameter, header, dan body.',
-    'lt.why.check': 'Ada jawaban, tetapi tidak sesuai dengan yang diminta di Cek respons atau Ambil nilai. Klik request yang gagal di Contoh request untuk melihat jawabannya.',
+    'lt.why.check': 'Ada jawaban, tetapi tidak sesuai dengan yang diminta di Cek respons atau Ambil nilai. Klik request yang gagal di tab Contoh request untuk melihat jawabannya.',
     'lt.why.timeout': 'Server tidak menjawab tepat waktu. Coba lagi dengan pengguna lebih sedikit untuk tahu berapa yang sanggup dilayani.',
     'lt.why.network': 'Koneksi gagal sebelum ada jawaban. Pastikan situsnya menyala dan bisa dibuka dari server QA.',
     'lt.why.few': ({ n }) => `Tes ini hanya ${n} request, jadi satu jawaban lambat sudah menentukan hasilnya. Ulangi dengan putaran lebih banyak, misalnya 10, supaya lebih pasti.`,
     'lt.verdict.sofar': 'sementara',
     'lt.verdict.partial': 'dihentikan sebelum selesai',
-    'lt.check.p95': ({ value, limit, times }) => `Waktu respons: 95 % request dijawab dalam ${value}, batas ${limit}${times ? ` (${times}× batas)` : ''}`,
-    'lt.check.errors': ({ value, limit }) => `Request gagal: ${value}, batas ${limit}`,
     'lt.check.apdex': ({ value, limit }) => `APDEX ${value} (≥ ${limit})`,
     'lt.check.noP95': 'Waktu respons: tidak ada jawaban yang bisa diukur',
     'lt.check.stopped': 'Tes berjalan sampai selesai: tidak, berhenti sendiri',
-    'lt.stat.requests': 'request',
-    'lt.stat.rps': 'request / detik (rata-rata)',
-    'lt.stat.p50': 'waktu respons tengah (p50)',
-    'lt.stat.p95': '95 % dijawab dalam (p95)',
-    'lt.stat.p99': '99 % dijawab dalam (p99)',
-    'lt.stat.errors': 'error',
-    'lt.stat.apdex': ({ t: ms }) => `APDEX (T = ${ms})`,
     'lt.chart.rps': 'Request per detik',
     'lt.chart.p95': 'Waktu respons p95',
     'lt.chart.ok': 'Dijawab',
     'lt.chart.err': 'Error',
     'lt.chart.empty': 'Detik pertama sedang diukur…',
     'lt.tip': ({ t: s, users, requests, errors, p50, p95 }) => `Detik ${s} · ${users} pengguna\n${requests} request · ${errors} error\np50 ${p50} · p95 ${p95}`,
+    'lt.res.users': ({ n }) => `${n} pengguna`,
+    'lt.res.first': 'Menunggu jawaban pertama…',
+    'lt.res.noErrors': 'Tidak ada error: semua request dijawab dengan baik.',
+    'lt.res.nothing': 'Belum ada isinya',
+    'lt.meter.p95': 'Waktu respons',
+    'lt.meter.p95Note': '95 % request dijawab dalam waktu ini (p95).',
+    'lt.meter.errors': 'Request gagal',
+    'lt.meter.errorsNote': 'Bagian request yang tidak dijawab dengan baik.',
+    'lt.meter.limit': ({ limit }) => `batas ${limit}`,
+    'lt.meter.ok': 'di dalam batas',
+    'lt.meter.over': 'melewati batas',
+    'lt.meter.times': ({ n }) => `${n}× batas`,
+    'lt.stat.requests': 'Request',
+    'lt.stat.requestsNote': ({ ok, bad }) => `${ok} berhasil, ${bad} gagal`,
+    'lt.stat.rps': 'Request per detik',
+    'lt.stat.rpsNote': 'rata-rata selama tes',
+    'lt.stat.p50': 'Waktu respons umum (p50)',
+    'lt.stat.p50Note': 'separuh jawaban datang dalam waktu ini',
+    'lt.stat.p99': 'Jawaban paling lambat (p99)',
+    'lt.stat.p99Note': '99 % datang dalam waktu ini',
+    'lt.stat.apdex': 'Kepuasan pengguna (APDEX)',
+    'lt.apdex.excellent': 'sangat baik',
+    'lt.apdex.good': 'baik',
+    'lt.apdex.fair': 'cukup',
+    'lt.apdex.poor': 'kurang',
+    'lt.apdex.bad': 'sangat kurang',
+    'lt.tab.chart': 'Waktu respons',
+    'lt.ask.chart': 'Seberapa cepat situs menjawab?',
+    'lt.tab.chartStatus': ({ p95 }) => `95 % dalam ${p95}`,
+    'lt.tab.requests': 'Per request',
+    'lt.ask.requests': 'Request mana yang lambat atau gagal?',
+    'lt.tab.requestsFine': 'semua baik',
+    'lt.tab.requestsBad': ({ slow, failing }) => [slow && `${slow} terlalu lambat`, failing && `${failing} ada error`].filter(Boolean).join(', '),
+    'lt.tab.errors': 'Error',
+    'lt.ask.errors': 'Apa yang salah?',
+    'lt.tab.errorsFine': 'tidak ada error',
+    'lt.tab.errorsBad': ({ pct }) => `${pct} dari semua request`,
+    'lt.tab.samples': 'Contoh request',
+    'lt.ask.samples': 'Apa jawaban servernya?',
+    'lt.tab.samplesStatus': 'klik satu untuk melihat isinya',
+    'lt.spread': 'Dari jawaban tercepat sampai paling lambat',
+    'lt.spreadLead': 'Waktu sampai jawaban HTML atau API diterima, dari semua request.',
+    'lt.spread.min': 'Tercepat',
+    'lt.spread.p50': '50 % dalam',
+    'lt.spread.p90': '90 % dalam',
+    'lt.spread.p95': '95 % dalam',
+    'lt.spread.p99': '99 % dalam',
+    'lt.spread.max': 'Paling lambat',
+    'lt.spread.limit': ({ limit }) => `batas ${limit}, untuk baris 95 %`,
+    'lt.chart.short': 'Grafik per detik butuh tes minimal 3 detik. Tambah putaran atau pengguna untuk melihatnya.',
+    'lt.aggregateLead': 'Garis pada batang adalah batas untuk p95.',
+    'lt.cols.all': 'Semua kolom',
+    'lt.cols.less': 'Lebih sedikit kolom',
+    'lt.col.result': 'Hasil',
+    'lt.result.fine': 'baik',
+    'lt.result.slow': 'terlalu lambat',
+    'lt.result.errors': 'ada error',
+    'lt.errorsLead': 'Dikelompokkan per jenis error dan request, yang terbanyak di atas.',
+    'lt.samples': 'Contoh request',
+    'lt.samplesLead': 'Jawaban pertama yang berhasil untuk tiap request dan beberapa yang gagal, lengkap dengan request, respons, dan nilai yang diambil (JMeter: View Results Tree).',
+    'lt.sampleWhen': ({ t: s, user }) => `detik ${s} · pengguna #${user}`,
     'lt.aggregate': 'Per request (Aggregate Report)',
     'lt.col.url': 'Request',
     'lt.col.requests': 'Jumlah',
@@ -413,10 +511,6 @@ addStrings({
     'lt.errCol.count': 'Jumlah',
     'lt.errCol.ofErrors': '% dari error',
     'lt.errCol.ofAll': '% dari request',
-    'lt.samples': 'Contoh request',
-    'lt.samplesLead': 'Jawaban pertama yang berhasil untuk tiap request dan beberapa yang gagal, lengkap dengan request, respons, dan nilai yang diambil (JMeter: View Results Tree). Klik salah satunya.',
-    'lt.sampleCol.when': 'Detik',
-    'lt.sampleCol.user': 'Pengguna',
     'lt.history': 'Load test sebelumnya',
     'lt.noHistory': 'Belum ada load test di server.',
     'lt.histItem': ({ users, s, p95, err }) => `${users} pengguna · ${s} · p95 ${p95} · ${err} error`,
@@ -972,6 +1066,9 @@ function fillHistory(box) {
 
 /* ---------- Results ---------- */
 
+const TABS = ['chart', 'requests', 'errors', 'samples'];
+const ui = { id: null, tab: 'chart', allCols: false };
+
 function statusText(s) {
   if (s.status === 'running' && s.loops) return t('lt.runningLoops', { done: s.loops.done, total: s.loops.total, s: s.elapsedSec, users: s.active });
   if (s.status === 'running') return t('lt.running', { s: Math.min(s.elapsedSec, s.config.durationSec), total: s.config.durationSec, users: s.active });
@@ -981,138 +1078,260 @@ function statusText(s) {
 }
 
 function buildResults(s) {
-  const bar = el('span', { className: 'batch-bar-fill' });
-  const status = el('strong');
-  const meta = el('span', { className: 'sc-meta' });
+  if (ui.id !== s.id) Object.assign(ui, { id: s.id, tab: 'chart' });
   const cancel = el('button', { type: 'button', className: 'btn small', textContent: t('sc.cancel') });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true;
     current = await api(`/loadtest/${s.id}`, { method: 'DELETE' }).catch((err) => (toast(err.message), current));
     draw();
   });
-  const again = el('button', {
+  const again = el(
+    'button',
+    {
+      type: 'button',
+      className: 'btn primary has-ico',
+      onclick: () => {
+        current = null;
+        sessionStorage.removeItem(SESSION_KEY);
+        updateBadge();
+        draw();
+        refreshHistory();
+      },
+    },
+    iconText('play', t('lt.new')),
+  );
+  const exportLink = (name) => el('a', { className: 'btn small ghost sc-export', href: `/api/loadtest/${s.id}/${name}.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: `${name}.csv` }), download: '' });
+  const div = (className) => el('div', { className });
+
+  /* The answer first: passed or not, against which limits, why, and what to do */
+  const hero = resultHero({
+    chips: [
+      ['globe', s.origin],
+      ['users', t('lt.res.users', { n: s.config.users })],
+      [s.config.loops ? 'repeat' : 'clock', lengthText(s.config)],
+      ['history', timeLabel(s.createdAt)],
+    ],
+    actions: [cancel, again],
+  });
+  const verdict = div('lt-verdict-box');
+  const hints = div('lt-hints');
+  hero.box.append(verdict, hints);
+  const tiles = div('rs-tiles');
+
+  /* The details, one tab each */
+  const tabs = el('div', { className: 'sa-tabs lt-tabs', role: 'tablist' });
+  const spread = div('lt-spread-box');
+  const charts = div('lt-charts');
+  const table = div('pf-table-wrap');
+  const errors = div('pf-table-wrap');
+  const samples = div('lt-sample-list');
+  const allCols = el('button', {
     type: 'button',
-    className: 'btn small primary',
-    textContent: t('lt.new'),
+    className: 'btn small ghost',
     onclick: () => {
-      current = null;
-      sessionStorage.removeItem(SESSION_KEY);
-      updateBadge();
-      draw();
-      refreshHistory();
+      ui.allCols = !ui.allCols;
+      drawResults();
     },
   });
-  const exportLink = (name) => el('a', { className: 'btn small ghost sc-export', href: `/api/loadtest/${s.id}/${name}.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: `${name}.csv` }), download: '' });
-  const hints = el('div', { className: 'lt-hints' });
-  const verdict = el('div', { className: 'lt-verdict-box' });
-  const cards = el('div', { className: 'sc-cards' });
-  const charts = el('div', { className: 'lt-charts' });
-  const table = el('div', { className: 'pf-table-wrap' });
-  const errors = el('div', { className: 'pf-table-wrap' });
-  const errorsCard = el('section', { className: 'sc-card', hidden: true }, [el('div', { className: 'sc-filter lt-chart-head' }, [el('h3', { textContent: t('lt.errors') }), exportLink('errors')]), errors]);
-  const samples = el('div', { className: 'pf-table-wrap' });
-  const samplesCard = el('section', { className: 'sc-card', hidden: true }, [el('h3', { textContent: t('lt.samples') }), el('p', { className: 'sc-note', textContent: t('lt.samplesLead') }), samples]);
+  const panelCard = (key, heading, lead, actions, content) =>
+    el('section', { className: 'sc-card rs-panel', role: 'tabpanel', ariaLabel: t(`lt.tab.${key}`) }, [
+      el('div', { className: 'rs-panel-head' }, [el('div', {}, [el('h3', { textContent: heading }), el('p', { className: 'sc-note', textContent: lead })]), ...actions]),
+      ...content,
+    ]);
+  const panels = {
+    chart: panelCard('chart', t('lt.spread'), t('lt.spreadLead'), [exportLink('timeline')], [spread, charts]),
+    requests: panelCard('requests', t('lt.aggregate'), t('lt.aggregateLead'), [allCols, exportLink('aggregate')], [table]),
+    errors: panelCard('errors', t('lt.errors'), t('lt.errorsLead'), [exportLink('errors')], [errors]),
+    samples: panelCard('samples', t('lt.samples'), t('lt.samplesLead'), [], [samples]),
+  };
+
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, hints, verdict, cards, charts, table, errors, errorsCard, samples, samplesCard, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), hero, cancel, again, hints, verdict, tiles, tabs, panels, spread, charts, table, allCols, errors, samples, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
-      el('section', { className: 'sc-card sc-progress' }, [el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, again])]), el('div', { className: 'batch-bar' }, bar), verdict, hints]),
-      cards,
-      el('section', { className: 'sc-card' }, [el('div', { className: 'sc-filter lt-chart-head' }, [exportLink('timeline')]), charts]),
-      el('section', { className: 'sc-card' }, [el('div', { className: 'sc-filter lt-chart-head' }, [el('h3', { textContent: t('lt.aggregate') }), exportLink('aggregate')]), table]),
-      errorsCard,
-      samplesCard,
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('lt.history') }), historyBox]),
+      hero.box,
+      tiles,
+      tabs,
+      ...Object.values(panels),
+      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('lt.history'))), historyBox]),
     ]),
   );
   fillHistory(historyBox);
+  // The charts are drawn for the width they get, so their text is never stretched.
+  const v = view;
+  new ResizeObserver(() => view === v && current?.id === v.id && fillCharts(v, current)).observe(charts);
 }
 
 function drawResults() {
   const s = current;
-  if (!view || view.id !== s.id || view.lang !== getLang() || !ctx.root.contains(view.bar)) buildResults(s);
+  if (!view || view.id !== s.id || view.lang !== getLang() || !ctx.root.contains(view.hero.box)) buildResults(s);
   const v = view;
   const running = s.status === 'running';
-  v.status.textContent = statusText(s);
-  v.status.className = s.status === 'stopped' || s.status === 'error' ? 'lt-stopped' : '';
-  v.meta.textContent = t('lt.meta', { origin: s.origin, users: s.config.users, duration: lengthText(s.config), time: timeLabel(s.createdAt) });
+  const broke = s.status === 'stopped' || s.status === 'error';
+
+  const verdict = s.verdict && (s.total.requests || !running) ? s.verdict : null;
+  const why = verdict ? explainVerdict(s) : null;
   const part = !s.loops ? s.elapsedSec / s.config.durationSec : running ? s.loops.done / s.loops.total : 1;
-  v.bar.style.width = `${Math.min(100, 100 * part)}%`;
+  v.hero.set({
+    level: verdict ? (verdict.pass ? 'pass' : 'fail') : broke ? 'fail' : 'none',
+    ico: 'load',
+    sofar: !verdict?.final,
+    word: verdict ? t(verdict.pass ? 'lt.verdict.pass' : 'lt.verdict.fail') : '',
+    note: !verdict ? '' : !verdict.final ? t('lt.verdict.sofar') : !verdict.complete ? t('lt.verdict.partial') : '',
+    title: why ? t(`lt.why.title.${why.title}`) : running ? t('lt.res.first') : statusText(s),
+    // "Done" says nothing next to the verdict; why a test ended early does.
+    status: running || (why && s.status !== 'done') ? statusText(s) : '',
+    broke,
+    progress: running ? part : null,
+  });
   v.cancel.hidden = !running;
   v.again.hidden = running;
+
   const quit = s.gaveUp?.users || [];
   const notes = s.hints.map((h) => t(`lt.hint.${h}`));
   if (s.loops?.timeUp) notes.unshift(t('lt.timeUp', { done: s.loops.done, total: s.loops.total, min: s.config.durationSec / 60 }));
   if (quit.length) notes.unshift(t('lt.gaveUp', { n: quit.length, total: s.config.users, tries: s.gaveUp.tries, list: quit.slice(0, 10).join(', ') + (quit.length > 10 ? ', …' : '') }));
   v.hints.replaceChildren(...notes.map((text) => el('p', { className: 'sc-note over', textContent: text })));
-  v.verdict.replaceChildren(...[verdictView(s)].filter(Boolean));
+  v.verdict.replaceChildren(...(verdict ? verdictView(s, verdict, why) : []));
 
-  const tot = s.total;
-  const errClass = !tot.requests ? '' : tot.errorRate > 0.05 ? 'fail' : tot.errorRate > 0 ? 'warn' : 'pass';
-  const p95Check = tot.requests ? s.verdict?.checks.find((c) => c.id === 'p95') : null;
-  const apdexClass = typeof tot.apdex !== 'number' || !tot.requests ? '' : tot.apdex >= 0.94 ? 'pass' : tot.apdex >= 0.7 ? 'warn' : 'fail';
-  const stat = (value, key, cls = '', params = {}, title = '') => el('div', { className: `sc-stat ${cls}`, title }, [el('strong', { textContent: value }), el('small', { textContent: t(key, params) })]);
-  v.cards.replaceChildren(
-    stat(int(tot.requests), 'lt.stat.requests'),
-    stat(tot.rps === null ? '–' : dec(tot.rps), 'lt.stat.rps'),
-    stat(ms(tot.p50), 'lt.stat.p50'),
-    stat(ms(tot.p95), 'lt.stat.p95', p95Check ? (p95Check.pass ? 'pass' : 'fail') : ''),
-    stat(ms(tot.p99), 'lt.stat.p99'),
-    stat(pct(tot.errorRate), 'lt.stat.errors', errClass),
-    stat(tot.requests ? apdexText(tot.apdex) : '–', 'lt.stat.apdex', apdexClass, { t: ms(s.config.apdex?.t ?? 500) }, t('lt.stat.apdexTitle')),
-  );
+  v.tiles.replaceChildren(...tiles(s));
+  fillTabs(v, s);
+  for (const key of TABS) v.panels[key].hidden = ui.tab !== key;
 
-  const sig = `${s.timeline.length}|${s.status}|${getLang()}|${document.documentElement.dataset.theme}`;
-  if (v.sig.charts !== sig) {
-    v.sig.charts = sig;
-    v.charts.replaceChildren(...charts(s));
-  }
+  v.spread.replaceChildren(...[spreadView(s)].filter(Boolean));
+  fillCharts(v, s);
+  v.allCols.textContent = t(ui.allCols ? 'lt.cols.less' : 'lt.cols.all');
   v.table.replaceChildren(aggregateTable(s));
-  v.errorsCard.hidden = !s.errors?.length;
-  if (s.errors?.length) v.errors.replaceChildren(errorsTable(s));
-  const sampleSig = `${s.samples?.length}|${getLang()}`;
-  v.samplesCard.hidden = !s.samples?.length;
-  if (s.samples?.length && v.sig.samples !== sampleSig) {
+  const answered = s.total.requests > 0;
+  v.errors.replaceChildren(s.errors?.length ? errorsTable(s) : answered ? emptyNote('check', t('lt.res.noErrors')) : emptyNote('clock', t('lt.res.nothing')));
+  const sampleSig = `${s.samples?.length}|${s.status}`;
+  if (v.sig.samples !== sampleSig) {
     v.sig.samples = sampleSig;
-    v.samples.replaceChildren(samplesTable(s));
+    v.samples.replaceChildren(...(s.samples?.length ? sampleRows(s) : [emptyNote('clock', t('lt.res.nothing'))]));
   }
 }
 
-/** Passed or not, in plain words: the criteria one by one, what happened and what to do about it. */
-function verdictView(s) {
-  const v = s.verdict;
-  if (!v || (!s.total.requests && s.status === 'running')) return null;
-  const why = explainVerdict(s);
-  const value = { p95: ms, errors: (x) => (typeof x === 'number' ? `${dec(x, 2)} %` : '–'), apdex: apdexText };
-  const note = !v.final ? t('lt.verdict.sofar') : !v.complete ? t('lt.verdict.partial') : '';
-  const check = (c) => {
-    const times = c.id === 'p95' && !c.pass && typeof c.value === 'number' && c.value >= 1.1 * c.limit ? dec(c.value / c.limit, 1) : '';
-    return el('li', { className: c.pass ? 'pass' : 'fail' }, [
+/** Under "passed or not": each limit as a meter, then what happened and what to do about it. */
+function verdictView(s, v, why) {
+  const measured = (c) => (c.id === 'p95' || c.id === 'errors') && typeof c.value === 'number';
+  const check = (c) =>
+    el('li', { className: c.pass ? 'pass' : 'fail' }, [
       el('span', { className: 'lt-mark', textContent: c.pass ? '✓' : '✕', ariaHidden: 'true' }),
-      el('span', { textContent: c.id === 'stopped' ? t('lt.check.stopped') : c.id === 'p95' && typeof c.value !== 'number' ? t('lt.check.noP95') : t(`lt.check.${c.id}`, { value: value[c.id](c.value), limit: value[c.id](c.limit), times }) }),
+      el('span', { textContent: c.id === 'stopped' ? t('lt.check.stopped') : c.id === 'p95' ? t('lt.check.noP95') : t('lt.check.apdex', { value: apdexText(c.value), limit: apdexText(c.limit) }) }),
     ]);
-  };
   const words = {
     over: ({ list, more }) => ({ list: list.map((e) => `${e.name} (${ms(e.p95)})`).join(', '), more }),
     always: ({ name, min }) => ({ name, min: ms(min) }),
     topError: ({ step, key, n, errors }) => ({ what: failText(s.config, step, key), where: stepTitle(s.config, step), n: int(n), errors: int(errors) }),
   };
-  const lines = (title, items) =>
-    items.length ? el('div', { className: 'lt-why' }, [el('h4', { textContent: t(title) }), el('ul', {}, items.map((x) => el('li', { textContent: t(`lt.why.${x.id}`, words[x.id]?.(x) ?? x) })))]) : null;
-  return el('div', { className: `lt-verdict ${v.pass ? 'pass' : 'fail'}${v.final ? '' : ' sofar'}` }, [
-    el('p', { className: 'lt-verdict-head' }, [el('strong', { textContent: t(v.pass ? 'lt.verdict.pass' : 'lt.verdict.fail') }), el('b', { textContent: t(`lt.why.title.${why.title}`) }), note ? el('small', { textContent: note }) : null]),
-    el('ul', { className: 'lt-checks' }, v.checks.map(check)),
-    lines('lt.why.facts', why.facts),
-    lines('lt.why.advice', why.advice),
+  const lines = (ico, title, items) =>
+    items.length ? el('div', { className: 'lt-why' }, [el('h4', {}, iconText(ico, t(title))), el('ul', {}, items.map((x) => el('li', { textContent: t(`lt.why.${x.id}`, words[x.id]?.(x) ?? x) })))]) : null;
+  const meters = v.checks.filter(measured);
+  // Without a single answer there is no share of failed requests either: "no answer to measure" says it.
+  const others = v.checks.filter((c) => !measured(c) && c.id !== 'errors');
+  const reasons = [lines('alert', 'lt.why.facts', why.facts), lines('bulb', 'lt.why.advice', why.advice)].filter(Boolean);
+  return [
+    meters.length ? el('div', { className: 'lt-meters' }, meters.map(meter)) : null,
+    others.length ? el('ul', { className: 'lt-checks' }, others.map(check)) : null,
+    reasons.length ? el('div', { className: 'lt-reasons' }, reasons) : null,
+  ].filter(Boolean);
+}
+
+/** One pass criterion: the measured value against its limit (the mark on the bar). */
+function meter({ id, value, limit, pass }) {
+  const fmt = id === 'p95' ? ms : (x) => `${dec(x, 2)} %`;
+  const top = Math.max(limit / 0.75, value * 1.02) || 1;
+  const over = limit > 0 && value >= 1.1 * limit ? t('lt.meter.times', { n: dec(value / limit, 1) }) : t('lt.meter.over');
+  return el('div', { className: `lt-meter ${pass ? 'pass' : 'fail'}` }, [
+    el('div', { className: 'lt-meter-head' }, [...iconText(id === 'p95' ? 'clock' : 'alert', t(`lt.meter.${id}`)), el('small', { className: `bchk-chip ${pass ? 'pass' : 'fail'}`, textContent: pass ? t('lt.meter.ok') : over })]),
+    el('p', { className: 'lt-meter-value' }, [el('strong', { textContent: fmt(value) }), el('span', { textContent: t('lt.meter.limit', { limit: fmt(limit) }) })]),
+    barTrack(value / top, limit / top),
+    el('small', { textContent: t(`lt.meter.${id}Note`) }),
   ]);
 }
 
-/* ---------- Charts: two, one axis each (requests per second; p95 in ms) ---------- */
+/** The usual names for an APDEX score. */
+const apdexLevel = (v) => (v >= 0.94 ? 'excellent' : v >= 0.85 ? 'good' : v >= 0.7 ? 'fair' : v >= 0.5 ? 'poor' : 'bad');
 
-const W = 640;
+function tiles(s) {
+  const tot = s.total;
+  const rated = tot.requests > 0 && typeof tot.apdex === 'number' ? apdexLevel(tot.apdex) : '';
+  const tile = (ico, value, key, note, level, title) => resultTile({ ico, value, label: t(`lt.stat.${key}`), note, level, title });
+  return [
+    tile('traffic', int(tot.requests), 'requests', t('lt.stat.requestsNote', { ok: int(tot.requests - tot.errors), bad: int(tot.errors) })),
+    tile('bolt', tot.rps === null ? '–' : dec(tot.rps), 'rps', t('lt.stat.rpsNote')),
+    tile('clock', ms(tot.p50), 'p50', t('lt.stat.p50Note')),
+    tile('gauge', ms(tot.p99), 'p99', t('lt.stat.p99Note')),
+    tile(['poor', 'bad'].includes(rated) ? 'frown' : 'smile', rated ? apdexText(tot.apdex) : '–', 'apdex', [rated && t(`lt.apdex.${rated}`), `T = ${ms(s.config.apdex?.t ?? 500)}`].filter(Boolean).join(' · '), { excellent: 'pass', good: 'pass', fair: 'warn', poor: 'fail', bad: 'fail' }[rated], t('lt.stat.apdexTitle')),
+  ];
+}
+
+/* The tabs: what each one answers, with its outcome */
+
+function fillTabs(v, s) {
+  const p95Limit = s.config.criteria?.p95Ms;
+  const slow = p95Limit == null ? 0 : s.endpoints.filter((e) => e.p95 > p95Limit).length;
+  const failing = s.endpoints.filter((e) => e.errors).length;
+  const { requests, errors } = s.total;
+  const tooMany = s.verdict?.checks.some((c) => c.id === 'errors' && !c.pass);
+  const wait = t('lt.res.nothing');
+  const info = {
+    chart: { ico: 'load', status: requests ? t('lt.tab.chartStatus', { p95: ms(s.total.p95) }) : wait },
+    requests: {
+      n: s.endpoints.length,
+      level: !requests ? '' : slow ? 'poor' : failing ? 'fair' : 'good',
+      status: !requests ? wait : slow || failing ? t('lt.tab.requestsBad', { slow, failing }) : t('lt.tab.requestsFine'),
+    },
+    errors: {
+      n: errors,
+      level: !requests ? '' : !errors ? 'good' : tooMany ? 'poor' : 'fair',
+      status: !requests ? wait : errors ? t('lt.tab.errorsBad', { pct: pct(s.total.errorRate) }) : t('lt.tab.errorsFine'),
+    },
+    samples: { n: s.samples?.length || 0, status: s.samples?.length ? t('lt.tab.samplesStatus') : wait },
+  };
+  const sig = JSON.stringify([ui.tab, info]);
+  if (v.sig.tabs === sig) return;
+  v.sig.tabs = sig;
+  const focused = v.tabs.contains(document.activeElement);
+  v.tabs.replaceChildren(
+    ...TABS.map((key) => {
+      const { ico, n, level = '', status } = info[key];
+      return el('button', { type: 'button', role: 'tab', className: 'sa-tab', ariaSelected: String(ui.tab === key), onclick: () => ((ui.tab = key), drawResults()) }, [
+        el('span', { className: `sa-count ${level}${n > 999 ? ' long' : ''}` }, ico ? icon(ico) : el('strong', { textContent: int(n) })),
+        el('span', { className: 'sa-tab-text' }, [el('strong', { textContent: t(`lt.tab.${key}`) }), el('span', { className: 'sa-ask', textContent: t(`lt.ask.${key}`) }), el('small', { textContent: status })]),
+      ]);
+    }),
+  );
+  if (focused) v.tabs.querySelector('[aria-selected="true"]')?.focus();
+}
+
+/* ---------- Charts: how the response times spread; per second: p95 in ms, and requests ---------- */
+
+/** From the fastest to the slowest answer, as bars on one scale; also there when the test was short. */
+function spreadView(s) {
+  const tot = s.total;
+  if (typeof tot.p50 !== 'number') return null;
+  const limit = s.config.criteria?.p95Ms ?? null;
+  const rows = [
+    ['min', tot.minMs],
+    ['p50', tot.p50],
+    ['p90', tot.p90],
+    ['p95', tot.p95],
+    ['p99', tot.p99],
+    ['max', tot.maxMs],
+  ].filter(([, x]) => typeof x === 'number');
+  const top = Math.max(limit ?? 0, ...rows.map(([, x]) => x)) * 1.02 || 1;
+  const row = ([key, value]) => {
+    const judged = key === 'p95' && limit !== null;
+    return el('li', { className: judged ? `judged ${value > limit ? 'fail' : 'pass'}` : '' }, [el('span', { textContent: t(`lt.spread.${key}`) }), barTrack(value / top, limit === null ? null : limit / top), el('b', { textContent: ms(value) })]);
+  };
+  return el('div', { className: 'lt-spread' }, [el('ul', {}, rows.map(row)), limit === null ? null : el('p', { className: 'lt-spread-key' }, [el('i'), el('span', { textContent: t('lt.spread.limit', { limit: ms(limit) }) })])]);
+}
+
+const CHART_GAP = 16;
 const H = 180;
-const PAD = { l: 48, r: 14, t: 10, b: 24 };
+const PAD = { l: 52, r: 18, t: 10, b: 24 };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /** A round top for the y axis: 1, 2, 2.5 or 5 × a power of ten. */
@@ -1122,17 +1341,28 @@ function niceMax(v) {
   return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v);
 }
 
-function charts(s) {
+function fillCharts(v, s) {
+  const room = Math.floor(v.charts.clientWidth);
+  if (!room) return; // another tab or module is open: drawn once this one is
+  const cols = room >= 2 * 320 + CHART_GAP ? 2 : 1;
+  const width = Math.floor((room - (cols - 1) * CHART_GAP) / cols);
+  const sig = `${s.timeline.length}|${s.status}|${width}`;
+  if (v.sig.charts === sig) return;
+  v.sig.charts = sig;
+  v.charts.replaceChildren(...charts(s, width));
+}
+
+function charts(s, width) {
   const tl = s.timeline;
-  if (tl.length < 3 && s.status !== 'running') return [el('p', { className: 'sc-empty', textContent: t('lt.chart.short') })];
-  if (!tl.length) return [el('p', { className: 'sc-empty', textContent: t('lt.chart.empty') })];
+  if (tl.length < 3 && s.status !== 'running') return [emptyNote('load', t('lt.chart.short'))];
+  if (!tl.length) return [emptyNote('clock', t('lt.chart.empty'))];
   return [
-    lineChart(s, { title: t('lt.chart.rps'), series: [{ key: 'requests', label: t('lt.chart.ok'), cls: 'lt-s-main' }, { key: 'errors', label: t('lt.chart.err'), cls: 'lt-s-err' }], fmt: (v) => v.toLocaleString(lang(), { maximumFractionDigits: 1 }) }),
-    lineChart(s, { title: t('lt.chart.p95'), series: [{ key: 'p95', label: 'p95', cls: 'lt-s-main' }], fmt: ms, limit: s.config.criteria?.p95Ms }),
+    lineChart(s, width, { title: t('lt.chart.p95'), series: [{ key: 'p95', label: 'p95', cls: 'lt-s-main' }], fmt: ms, limit: s.config.criteria?.p95Ms }),
+    lineChart(s, width, { title: t('lt.chart.rps'), series: [{ key: 'requests', label: t('lt.chart.ok'), cls: 'lt-s-main' }, { key: 'errors', label: t('lt.chart.err'), cls: 'lt-s-err' }], fmt: (v) => v.toLocaleString(lang(), { maximumFractionDigits: 1 }) }),
   ];
 }
 
-function lineChart(s, { title, series, fmt, limit = null }) {
+function lineChart(s, W, { title, series, fmt, limit = null }) {
   const tl = s.timeline;
   const total = Math.max(s.loops ? 2 : s.config.durationSec, tl.length); // with loops: as long as it takes
   const max = niceMax(Math.max(limit ?? 0, ...series.flatMap((sr) => tl.map((p) => p[sr.key] ?? 0))));
@@ -1142,16 +1372,19 @@ function lineChart(s, { title, series, fmt, limit = null }) {
   const ticks = [...new Set([1, Math.round(total / 2), total])].map((sec) => `<text class="lt-axis" x="${x(sec)}" y="${H - 6}" text-anchor="middle">${esc(durationText(sec))}</text>`).join('');
   const lines = series
     .map((sr) => {
-      const pts = tl.filter((p) => typeof p[sr.key] === 'number').map((p) => `${x(p.t).toFixed(1)},${y(p[sr.key]).toFixed(1)}`);
-      return pts.length ? `<polyline class="lt-line ${sr.cls}" points="${pts.join(' ')}"/>` : '';
+      const pts = tl.filter((p) => typeof p[sr.key] === 'number').map((p) => [x(p.t).toFixed(1), y(p[sr.key]).toFixed(1)]);
+      if (!pts.length) return '';
+      const path = pts.map((p) => p.join(',')).join(' ');
+      const area = sr.cls === 'lt-s-main' ? `<polygon class="lt-area" points="${pts[0][0]},${y(0)} ${path} ${pts[pts.length - 1][0]},${y(0)}"/>` : '';
+      return `${area}<polyline class="lt-line ${sr.cls}" points="${path}"/>`;
     })
     .join('');
   // The pass criterion: what stays under this line passes.
-  const limitLine = limit == null ? '' : `<line class="lt-limit" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(limit)}" y2="${y(limit)}"/><text class="lt-axis lt-limit-text" x="${PAD.l + 4}" y="${y(limit) - 5}">${esc(t('lt.chart.limit', { limit: fmt(limit) }))}</text>`;
+  const limitLine = limit == null ? '' : `<line class="lt-limit" x1="${PAD.l}" x2="${W - PAD.r}" y1="${y(limit)}" y2="${y(limit)}"/><text class="lt-axis lt-limit-text" x="${W - PAD.r}" y="${y(limit) + (y(limit) < PAD.t + 12 ? 13 : -5)}" text-anchor="end">${esc(t('lt.chart.limit', { limit: fmt(limit) }))}</text>`;
   const legend = series.length > 1 ? el('div', { className: 'lt-legend' }, series.map((sr) => el('span', { className: sr.cls }, [el('i'), sr.label]))) : null;
-  const wrap = el('figure', { className: 'lt-chart' }, [el('figcaption', { textContent: title }), legend].filter(Boolean));
+  const wrap = el('figure', { className: 'lt-chart' }, [el('figcaption', {}, [title, legend])]);
   const plot = el('div', { className: 'lt-plot' });
-  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(title)}">${grid}${ticks}${limitLine}${lines}<line class="lt-cross" y1="${PAD.t}" y2="${H - PAD.b}" visibility="hidden"/></svg>`;
+  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${grid}${ticks}${limitLine}${lines}<line class="lt-cross" y1="${PAD.t}" y2="${H - PAD.b}" visibility="hidden"/></svg>`;
   const tip = el('div', { className: 'lt-tip', hidden: true });
   plot.append(tip);
   const cross = plot.querySelector('.lt-cross');
@@ -1178,7 +1411,7 @@ function lineChart(s, { title, series, fmt, limit = null }) {
   return wrap;
 }
 
-/* ---------- Per step (JMeter's Aggregate Report), errors, requests to look at ---------- */
+/* ---------- Per step (JMeter's Aggregate Report), errors, sample requests ---------- */
 
 function codesText(codes) {
   return Object.entries(codes || {})
@@ -1187,48 +1420,46 @@ function codesText(codes) {
     .join(' · ');
 }
 
+/** A table cell with a bar before its number, to compare the rows at a glance. */
+const barCell = (text, part, limit = null, cls = '') => el('td', { className: `lt-bar-cell ${cls}` }, el('div', {}, [barTrack(part, limit), el('b', { textContent: text })]));
+
 function aggregateTable(s) {
-  const p95Limit = s.config.criteria?.p95Ms;
-  const cols = [
-    ['lt.col.url', ''],
-    ['lt.col.requests', 'num'],
-    ['lt.col.errors', 'num'],
-    ['lt.col.mean', 'num'],
-    ['lt.col.min', 'num'],
-    ['p50', 'num'],
-    ['p90', 'num'],
-    ['p95', 'num'],
-    ['p99', 'num'],
-    ['lt.col.max', 'num'],
-    ['lt.col.rps', 'num'],
-    ['lt.col.kbps', 'num'],
-    ['APDEX', 'num'],
-    ['lt.col.codes', ''],
-  ];
-  const head = el('tr', {}, cols.map(([c, cls]) => el('th', { className: cls, textContent: c.startsWith('lt.') ? t(c) : c })));
+  const p95Limit = s.config.criteria?.p95Ms ?? null;
+  const top = Math.max(p95Limit ?? 0, ...s.endpoints.map((e) => e.p95 ?? 0)) * 1.02 || 1;
+  const tooSlow = (e) => p95Limit !== null && e.p95 > p95Limit;
   const num = (text, extra = '') => el('td', { className: `num${extra}`, textContent: text });
+  const result = (e) => {
+    const [cls, key] = tooSlow(e) ? ['fail', 'slow'] : e.errors ? ['warn', 'errors'] : ['pass', 'fine'];
+    return el('span', { className: `bchk-chip ${cls}`, textContent: t(`lt.result.${key}`) });
+  };
+  // Sums (one loop, total) are not judged: only a request can be slow or fine.
+  const p95Cell = (e, judge) =>
+    judge && typeof e.p95 === 'number' ? barCell(ms(e.p95), e.p95 / top, p95Limit === null ? null : p95Limit / top, tooSlow(e) ? 'fail' : '') : el('td', { className: 'lt-bar-cell' }, el('div', {}, [el('span'), el('b', { textContent: ms(e.p95) })]));
+  // [heading, class, cell, only under "all columns"]
+  const cols = [
+    [t('lt.col.result'), '', (e, judge) => el('td', {}, judge && e.requests ? result(e) : null)],
+    ['p95', '', p95Cell],
+    [t('lt.col.requests'), 'num', (e) => num(int(e.requests))],
+    [t('lt.col.errors'), 'num', (e) => num(e.requests ? `${int(e.errors)} (${pct(e.errorRate)})` : '–', e.errors ? ' lt-err' : '')],
+    [t('lt.col.mean'), 'num', (e) => num(ms(e.meanMs))],
+    [t('lt.col.min'), 'num', (e) => num(ms(e.minMs)), true],
+    ['p50', 'num', (e) => num(ms(e.p50)), true],
+    ['p90', 'num', (e) => num(ms(e.p90)), true],
+    ['p99', 'num', (e) => num(ms(e.p99)), true],
+    [t('lt.col.max'), 'num', (e) => num(ms(e.maxMs)), true],
+    [t('lt.col.rps'), 'num', (e) => num(e.rps === null ? '–' : dec(e.rps)), true],
+    [t('lt.col.kbps'), 'num', (e) => num(e.kbps === null ? '–' : dec(e.kbps)), true],
+    ['APDEX', 'num', (e) => num(e.requests ? apdexText(e.apdex) : '–'), true],
+    [t('lt.col.codes'), '', (e) => el('td', { className: 'lt-codes', textContent: codesText(e.codes) })],
+  ].filter(([, , , more]) => ui.allCols || !more);
+  const head = el('tr', {}, [el('th', { textContent: t('lt.col.url') }), ...cols.map(([text, cls]) => el('th', { className: cls, textContent: text }))]);
   const row = (label, sub, e, { cls = '', title, judge = true } = {}) =>
-    el('tr', { className: cls, title }, [
-      el('td', { className: 'sc-url' }, [label, sub ? el('small', { textContent: sub }) : null]),
-      num(int(e.requests)),
-      num(e.requests ? `${int(e.errors)} (${pct(e.errorRate)})` : '–', e.errors ? ' lt-err' : ''),
-      num(ms(e.meanMs)),
-      num(ms(e.minMs)),
-      num(ms(e.p50)),
-      num(ms(e.p90)),
-      num(ms(e.p95), judge && p95Limit != null && e.p95 > p95Limit ? ' lt-err' : ''),
-      num(ms(e.p99)),
-      num(ms(e.maxMs)),
-      num(e.rps === null ? '–' : dec(e.rps)),
-      num(e.kbps === null ? '–' : dec(e.kbps)),
-      num(e.requests ? apdexText(e.apdex) : '–'),
-      el('td', { className: 'lt-codes', textContent: codesText(e.codes) }),
-    ]);
+    el('tr', { className: cls, title }, [el('td', { className: 'lt-req' }, [label, sub ? el('small', { textContent: sub }) : null]), ...cols.map(([, , cell]) => cell(e, judge))]);
   const body = s.endpoints.map((e) =>
     row(el('span', {}, [el('span', { className: 'lt-method', textContent: e.method }), ` ${e.name.startsWith(`${e.method} `) ? e.name.slice(e.method.length + 1) : e.name}`, e.once ? el('span', { className: 'bchk-chip muted lt-once', textContent: t('lt.once') }) : null]), s.mode === 'scenario' || e.name !== `${e.method} ${pathOf(e.url)}` ? e.url : '', e),
   );
   if (s.iterations && s.endpoints.length > 1) body.push(row(el('em', { textContent: t('lt.iteration') }), '', s.iterations, { cls: 'lt-iteration', title: t('lt.iterationTitle'), judge: false }));
-  if (s.endpoints.length > 1) body.push(row(el('strong', { textContent: t('lt.total') }), '', s.total, { cls: 'lt-total' }));
+  if (s.endpoints.length > 1) body.push(row(el('strong', { textContent: t('lt.total') }), '', s.total, { cls: 'lt-total', judge: false }));
   return el('table', { className: 'sc-table lt-table' }, [el('thead', {}, head), el('tbody', {}, body)]);
 }
 
@@ -1237,7 +1468,7 @@ function errorsTable(s) {
     el('th', { textContent: t('lt.errCol.type') }),
     el('th', { textContent: t('lt.errCol.step') }),
     el('th', { className: 'num', textContent: t('lt.errCol.count') }),
-    el('th', { className: 'num', textContent: t('lt.errCol.ofErrors') }),
+    el('th', { textContent: t('lt.errCol.ofErrors') }),
     el('th', { className: 'num', textContent: t('lt.errCol.ofAll') }),
   ]);
   const rows = s.errors.map((e) =>
@@ -1245,42 +1476,27 @@ function errorsTable(s) {
       el('td', { className: 'lt-err', textContent: failText(s.config, e.step, e.key) }),
       el('td', { textContent: stepTitle(s.config, e.step) }),
       el('td', { className: 'num', textContent: int(e.count) }),
-      el('td', { className: 'num', textContent: pct(e.ofErrors) }),
+      barCell(pct(e.ofErrors), e.ofErrors, null, 'fail'),
       el('td', { className: 'num', textContent: pct(e.ofAll) }),
     ]),
   );
   return el('table', { className: 'sc-table lt-table' }, [el('thead', {}, head), el('tbody', {}, rows)]);
 }
 
-function samplesTable(s) {
-  const head = el('tr', {}, [
-    el('th', { textContent: '' }),
-    el('th', { textContent: t('lt.errCol.step') }),
-    el('th', { className: 'num', textContent: 'HTTP' }),
-    el('th', { className: 'num', textContent: 'ms' }),
-    el('th', { textContent: '' }),
-    el('th', { className: 'num', textContent: t('lt.sampleCol.when') }),
-    el('th', { className: 'num', textContent: t('lt.sampleCol.user') }),
-  ]);
-  const id = s.id;
-  const rows = s.samples.map((x) => {
-    const tr = el('tr', { title: t('ls.open') }, [
-      el('td', {}, okChip(x)),
-      el('td', { textContent: stepTitle(s.config, x.step) }),
-      el('td', { className: 'num', textContent: x.status ?? '–' }),
-      el('td', { className: 'num', textContent: x.ms === null ? '–' : int(x.ms) }),
-      el('td', { className: 'lt-err', textContent: x.fail ? failText(s.config, x.step, x.fail) : '' }),
-      el('td', { className: 'num', textContent: dec(x.t) }),
-      el('td', { className: 'num', textContent: `#${x.user}` }),
-    ]);
-    tr.addEventListener('click', async () => {
-      try {
-        openSample(await api(`/loadtest/${id}/sample/${x.n}`), s.config);
-      } catch (err) {
-        toast(err.message);
-      }
-    });
-    return tr;
-  });
-  return el('table', { className: 'sc-table lt-samples' }, [el('thead', {}, head), el('tbody', {}, rows)]);
+function sampleRows(s) {
+  const open = async (n) => {
+    try {
+      openSample(await api(`/loadtest/${s.id}/sample/${n}`), s.config);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  return s.samples.map((x) =>
+    el('button', { type: 'button', className: 'lt-sample', title: t('ls.open'), onclick: () => open(x.n) }, [
+      okChip(x),
+      el('span', { className: 'lt-sample-what' }, [el('strong', { textContent: stepTitle(s.config, x.step) }), x.fail ? el('small', { className: 'lt-err', textContent: failText(s.config, x.step, x.fail) }) : null]),
+      el('small', { textContent: [x.status ? `HTTP ${x.status}` : '', x.ms === null ? '' : ms(x.ms), t('lt.sampleWhen', { t: dec(x.t), user: x.user })].filter(Boolean).join(' · ') }),
+      icon('next'),
+    ]),
+  );
 }

@@ -555,7 +555,7 @@ function drawSetup() {
       update();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
-    const row = [el('div', { className: 'sc-url' }, [icon('globe'), input])];
+    const row = [el('div', { className: 'sc-ico-field' }, [icon('globe'), input])];
     if (form.mode === 'crawl') {
       const max = el(
         'select',
@@ -600,7 +600,7 @@ function drawSetup() {
           read.textContent = t('sc.readSitemap');
         }
       });
-      fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('sitemap'), sm]), read]));
+      fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-ico-field' }, [icon('sitemap'), sm]), read]));
       setTimeout(() => sm.focus(), 0);
     } else {
       const area = el('textarea', { value: form.urls, placeholder: t('sc.listPh'), spellcheck: false, rows: 8 });
