@@ -5,9 +5,12 @@
 
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
+import { icon, iconText } from './icons.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
 import { securityChecks, securityHead, secValue, netError, linkRow, anchorRows } from './checks.js';
 import { checkView, checkValue, violationView, IMPACT_ORDER } from './audit.js';
+import { ADVICE_STRINGS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, a11yAdvice, impactLevel } from './site-advice.js';
+import { securityScore, seoScore, a11yScore, scoreLevel } from './site-score.js';
 
 export const SITECHECK_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg>';
@@ -18,7 +21,9 @@ const MAX_PAGES = 500;
 const CRAWL_CHOICES = [25, 50, 100, 250, 500];
 const LIST_LIMIT = 200; // rows drawn at once; "show more" adds the next ones
 const LEVEL_ORDER = { fail: 0, warn: 1, info: 2, pass: 3 };
+const LEVELS = ['fail', 'warn', 'info'];
 
+addStrings(ADVICE_STRINGS);
 addStrings({
   en: {
     'mod.sitecheck': 'Site Audit',
@@ -66,35 +71,69 @@ addStrings({
     'sc.cancel': 'Cancel',
     'sc.new': 'New check',
     'sc.gone': 'That check is no longer on the server.',
-    'sc.stat.pages': 'pages checked',
-    'sc.stat.broken': 'broken links',
-    'sc.stat.check': 'links to check',
-    'sc.stat.staging': 'links to staging / local',
-    'sc.stat.anchors': '#anchors with no target',
-    'sc.stat.secFail': 'pages with security problems',
-    'sc.stat.secWarn': 'pages with headers to check',
-    'sc.stat.seoFail': 'pages with SEO problems',
-    'sc.stat.dups': 'titles / descriptions on more than one page',
-    'sc.stat.hidden': 'pages hidden from search engines',
-    'sc.stat.a11ySevere': 'pages with serious accessibility issues',
-    'sc.tab.links': 'Problem links',
+    'sc.tab.links': 'Links',
     'sc.tab.security': 'Security headers',
     'sc.tab.seo': 'SEO & content',
     'sc.tab.a11y': 'Accessibility',
     'sc.tab.pages': 'Pages',
+    'sa.tabsLabel': 'Parts of the audit',
+    'sa.ask.links': 'Do all links work?',
+    'sa.ask.security': 'Is the server set up safely?',
+    'sa.ask.seo': 'Can people find and share it?',
+    'sa.ask.a11y': 'Can everybody use it?',
+    'sa.ask.pages': 'The result of each page',
+    'sa.level.good': 'Good',
+    'sa.level.fair': 'Needs work',
+    'sa.level.poor': 'Poor',
+    'sa.todo': ({ f, w }) => [f && `${f} to fix`, w && `${w} to improve`].filter(Boolean).join(', '),
+    'sa.linksTodo': ({ f, w }) => [f && `${f} broken`, w && `${w} to check`].filter(Boolean).join(', '),
+    'sa.fine': 'nothing to fix',
+    'sa.noResult': 'No result: no page could be checked.',
+    'sa.pagesDone': '{n} of {total} checked',
+    'sa.linksFine': ({ n }) => `${n} link${n === 1 ? '' : 's'} without problems`,
+    'sa.links': ({ n }) => `${n} link${n === 1 ? '' : 's'}`,
+    'sa.scoreTitle': 'Score: {n} of 100',
+    'sa.score': 'Score {n} of 100 · {level}',
+    'sa.how': 'How is this score worked out?',
+    'sa.how.security': 'Every check has a weight: HTTPS counts most, then the certificate and the script rules (CSP), then the other headers. What passes counts in full, what is weak counts half, what is missing counts nothing, averaged over the pages. Optional items cost no points. With something under "Fix now" the score is never above 49. From 90 is good, from 50 needs work.',
+    'sa.how.seo': 'Every check has a weight: the title counts most, then the description, the main heading, the phone settings and picture descriptions. What passes counts in full, what is weak counts half, what is wrong or missing counts nothing, averaged over the pages. Optional items, noindex and robots.txt cost no points, because hiding a staging site is right. From 90 is good, from 50 needs work.',
+    'sa.how.a11y': 'Starts at 100. Every broken rule takes off a part: up to 25% for a critical one, 15% for a serious one, 5% for a moderate one and 2% for a minor one, less when only some pages have it. With a critical or serious problem the score is never above 89. An automatic check finds only part of the problems, so also try the page with the keyboard.',
+    'sa.gain': '+{n} points',
+    'sa.gainTitle': 'Fixing only this raises the score by {n} points',
+    'sa.head': ({ f, w }) => (f ? `${f} thing${f === 1 ? '' : 's'} to fix${w ? `, ${w} to improve` : ''}` : `Nothing broken, ${w} thing${w === 1 ? '' : 's'} to improve`),
+    'sa.headFine': 'Nothing to fix',
+    'sa.firstSome': 'Start with these {n}. Click one to see what to do.',
+    'sa.firstAll': 'Click one to see what to do.',
+    'sa.fineNote': 'All the checks of this run passed. What is optional is in the tabs below.',
+    'sa.group.fail': 'Fix now',
+    'sa.group.warn': 'Better to improve',
+    'sa.group.info': 'Optional',
+    'sa.groupNote.fail': 'Visitors or the site suffer from this already.',
+    'sa.groupNote.warn': 'The site works, but this makes it safer, easier to find or easier to use.',
+    'sa.groupNote.info': 'Nice to have, or only to know about.',
+    'sa.check': 'Check: {name}',
+    'sa.found': 'Found',
+    'sa.why': 'Why it matters',
+    'sa.do': 'Recommendation',
+    'sa.showPages': 'Show pages',
+    'sa.example': 'Show the elements',
+    'sa.axe': '{help} · {impact} · {elements}',
+    'sa.passed': ({ n }) => `${n} check${n === 1 ? '' : 's'} passed`,
+    'sa.copy': 'Copy',
+    'sa.copied': 'Copied',
+    'sa.headers': 'All missing headers at once, to paste into the server settings',
+    'sa.headersNote': 'Try it on staging first. Apache needs mod_headers; after a change in Nginx, reload it.',
+    'sa.none.links': 'All links work.',
+    'sa.none.security': 'All security headers are in order.',
+    'sa.none.seo': 'All SEO and content checks passed.',
+    'sa.none.a11y': 'The automatic check found no accessibility problems.',
     'sc.filterPh': 'Filter by URL or text',
     'sc.allPages': 'All pages',
-    'sc.allLevels': 'Broken and to check',
-    'sc.onlyFail': 'Broken only',
-    'sc.onlyWarn': 'To check only',
     'sc.onPages': ({ n, list }) => `on ${n} page${n === 1 ? '' : 's'}: ${list}`,
-    'sc.noProblems': 'No problem links found.',
     'sc.noMatch': 'Nothing matches the filter.',
     'sc.moreProblems': 'Only the first 500 problem links are listed here; links.csv has every link.',
     'sc.showMore': 'Show {n} more',
     'sc.secOn': '{n} of {total} pages',
-    'sc.secPages': 'Pages',
-    'sc.secNone': 'No security results yet.',
     'sc.exportCsv': 'Export CSV',
     'sc.exportTitle': ({ name }) => `Download ${name}: what this tab shows, for every page`,
     'sc.secSame': 'Headers are usually the same on every page: one fix in the server or CMS settings fixes them all.',
@@ -106,19 +145,10 @@ addStrings({
     'sc.robotsServer': 'robots.txt answers HTTP {status}: Google then crawls nothing of the site.',
     'sc.robotsHttp': 'robots.txt answers HTTP {status}.',
     'sc.robotsError': 'Could not read robots.txt: {error}',
-    'sc.robotsNoMaps': 'No sitemap listed in robots.txt.',
     'sc.robotsText': 'Show robots.txt',
-    'sc.dupTitle': 'Same title on more than one page',
-    'sc.dupDesc': 'Same meta description on more than one page',
-    'sc.dupNone': 'Every page has its own title and meta description.',
     'sc.dupNote': 'Pages whose canonical points to another page are left out: they say they are a copy.',
     'sc.dupPages': ({ n }) => `${n} pages`,
     'sc.dupMore': 'Only the first {n} are listed here; seo.csv has every page.',
-    'sc.seoChecks': 'Checks per page',
-    'sc.seoNone': 'No SEO results yet.',
-    'sc.a11yNone': 'No accessibility results yet.',
-    'sc.a11yClean': 'No automated accessibility violations on any page.',
-    'sc.a11yOn': ({ n, total, elements }) => `${n} of ${total} pages · ${elements} element${elements === 1 ? '' : 's'}`,
     'sc.a11yExample': 'Example from {url}',
     'chk.robotsTxt': 'Not blocked by robots.txt',
     'chk.canonicalOther': 'Canonical points to another page',
@@ -208,35 +238,69 @@ addStrings({
     'sc.cancel': 'Batalkan',
     'sc.new': 'Pengecekan baru',
     'sc.gone': 'Pengecekan itu sudah tidak ada di server.',
-    'sc.stat.pages': 'halaman dicek',
-    'sc.stat.broken': 'link rusak',
-    'sc.stat.check': 'link perlu dicek',
-    'sc.stat.staging': 'link ke staging / lokal',
-    'sc.stat.anchors': '#anchor tanpa target',
-    'sc.stat.secFail': 'halaman dengan masalah security',
-    'sc.stat.secWarn': 'halaman dengan header perlu dicek',
-    'sc.stat.seoFail': 'halaman dengan masalah SEO',
-    'sc.stat.dups': 'judul / description dipakai lebih dari satu halaman',
-    'sc.stat.hidden': 'halaman tersembunyi dari mesin pencari',
-    'sc.stat.a11ySevere': 'halaman dengan masalah aksesibilitas serius',
-    'sc.tab.links': 'Link bermasalah',
+    'sc.tab.links': 'Link',
     'sc.tab.security': 'Security header',
     'sc.tab.seo': 'SEO & konten',
     'sc.tab.a11y': 'Aksesibilitas',
     'sc.tab.pages': 'Halaman',
+    'sa.tabsLabel': 'Bagian audit',
+    'sa.ask.links': 'Apakah semua link berfungsi?',
+    'sa.ask.security': 'Apakah server sudah diatur aman?',
+    'sa.ask.seo': 'Apakah mudah ditemukan dan dibagikan?',
+    'sa.ask.a11y': 'Apakah bisa dipakai semua orang?',
+    'sa.ask.pages': 'Hasil untuk tiap halaman',
+    'sa.level.good': 'Baik',
+    'sa.level.fair': 'Perlu perbaikan',
+    'sa.level.poor': 'Kurang',
+    'sa.todo': ({ f, w }) => [f && `${f} masalah`, w && `${w} saran`].filter(Boolean).join(', '),
+    'sa.linksTodo': ({ f, w }) => [f && `${f} rusak`, w && `${w} perlu dicek`].filter(Boolean).join(', '),
+    'sa.fine': 'tidak ada masalah',
+    'sa.noResult': 'Tidak ada hasil: tidak ada halaman yang bisa dicek.',
+    'sa.pagesDone': '{n} dari {total} dicek',
+    'sa.linksFine': '{n} link tanpa masalah',
+    'sa.links': '{n} link',
+    'sa.scoreTitle': 'Nilai: {n} dari 100',
+    'sa.score': 'Nilai {n} dari 100 · {level}',
+    'sa.how': 'Bagaimana nilai ini dihitung?',
+    'sa.how.security': 'Tiap cek punya bobot: HTTPS paling besar, lalu sertifikat dan aturan script (CSP), lalu header lainnya. Yang lolos dihitung penuh, yang lemah setengah, yang tidak ada nol, dirata-rata untuk semua halaman. Yang opsional tidak mengurangi nilai. Selama masih ada isi di "Perbaiki sekarang", nilainya paling tinggi 49. Mulai 90 baik, mulai 50 perlu perbaikan.',
+    'sa.how.seo': 'Tiap cek punya bobot: judul paling besar, lalu description, judul utama (H1), pengaturan layar HP, dan keterangan gambar. Yang lolos dihitung penuh, yang lemah setengah, yang salah atau tidak ada nol, dirata-rata untuk semua halaman. Yang opsional, noindex, dan robots.txt tidak mengurangi nilai, karena menyembunyikan situs staging memang benar. Mulai 90 baik, mulai 50 perlu perbaikan.',
+    'sa.how.a11y': 'Dimulai dari 100. Tiap aturan yang dilanggar mengurangi sebagian: sampai 25% untuk yang kritis, 15% untuk yang serius, 5% untuk yang sedang, dan 2% untuk yang ringan, lebih sedikit bila hanya terjadi di beberapa halaman. Selama ada masalah kritis atau serius, nilainya paling tinggi 89. Cek otomatis hanya menemukan sebagian masalah, jadi coba juga halamannya dengan keyboard.',
+    'sa.gain': '+{n} poin',
+    'sa.gainTitle': 'Memperbaiki ini saja menaikkan nilai {n} poin',
+    'sa.head': ({ f, w }) => (f ? `${f} hal harus diperbaiki${w ? `, ${w} sebaiknya ditambah` : ''}` : `Tidak ada yang rusak, ${w} hal sebaiknya ditambah`),
+    'sa.headFine': 'Tidak ada yang perlu diperbaiki',
+    'sa.firstSome': 'Mulai dari {n} hal ini. Klik untuk melihat caranya.',
+    'sa.firstAll': 'Klik untuk melihat caranya.',
+    'sa.fineNote': 'Semua cek di pengecekan ini lolos. Yang opsional ada di tab di bawah.',
+    'sa.group.fail': 'Perbaiki sekarang',
+    'sa.group.warn': 'Sebaiknya ditambah atau diperbaiki',
+    'sa.group.info': 'Opsional',
+    'sa.groupNote.fail': 'Ini sudah merugikan pengunjung atau situs.',
+    'sa.groupNote.warn': 'Situs tetap berjalan, tapi ini membuatnya lebih aman, lebih mudah ditemukan, atau lebih mudah dipakai.',
+    'sa.groupNote.info': 'Boleh ditambahkan, atau sekadar untuk diketahui.',
+    'sa.check': 'Cek: {name}',
+    'sa.found': 'Ditemukan',
+    'sa.why': 'Kenapa penting',
+    'sa.do': 'Rekomendasi',
+    'sa.showPages': 'Lihat halaman',
+    'sa.example': 'Lihat elemennya',
+    'sa.axe': '{help} · {impact} · {elements}',
+    'sa.passed': '{n} cek sudah lolos',
+    'sa.copy': 'Salin',
+    'sa.copied': 'Tersalin',
+    'sa.headers': 'Semua header yang kurang sekaligus, siap tempel ke pengaturan server',
+    'sa.headersNote': 'Coba dulu di staging. Apache butuh mod_headers; di Nginx, muat ulang setelah mengubah.',
+    'sa.none.links': 'Semua link berfungsi.',
+    'sa.none.security': 'Semua security header sudah beres.',
+    'sa.none.seo': 'Semua cek SEO dan konten lolos.',
+    'sa.none.a11y': 'Cek otomatis tidak menemukan masalah aksesibilitas.',
     'sc.filterPh': 'Saring berdasarkan URL atau teks',
     'sc.allPages': 'Semua halaman',
-    'sc.allLevels': 'Rusak dan perlu dicek',
-    'sc.onlyFail': 'Hanya yang rusak',
-    'sc.onlyWarn': 'Hanya yang perlu dicek',
     'sc.onPages': ({ n, list }) => `di ${n} halaman: ${list}`,
-    'sc.noProblems': 'Tidak ada link bermasalah.',
     'sc.noMatch': 'Tidak ada yang cocok dengan saringan.',
     'sc.moreProblems': 'Hanya 500 link bermasalah pertama yang ditampilkan di sini; links.csv berisi semua link.',
     'sc.showMore': 'Tampilkan {n} lagi',
     'sc.secOn': '{n} dari {total} halaman',
-    'sc.secPages': 'Halaman',
-    'sc.secNone': 'Belum ada hasil security.',
     'sc.exportCsv': 'Ekspor CSV',
     'sc.exportTitle': ({ name }) => `Unduh ${name}: isi tab ini untuk semua halaman`,
     'sc.secSame': 'Header biasanya sama di semua halaman: satu perbaikan di setelan server atau CMS memperbaiki semuanya.',
@@ -248,19 +312,10 @@ addStrings({
     'sc.robotsServer': 'robots.txt menjawab HTTP {status}: Google lalu tidak meng-crawl apa pun dari situs ini.',
     'sc.robotsHttp': 'robots.txt menjawab HTTP {status}.',
     'sc.robotsError': 'robots.txt tidak bisa dibaca: {error}',
-    'sc.robotsNoMaps': 'Tidak ada sitemap yang dicantumkan di robots.txt.',
     'sc.robotsText': 'Tampilkan robots.txt',
-    'sc.dupTitle': 'Judul yang sama di lebih dari satu halaman',
-    'sc.dupDesc': 'Meta description yang sama di lebih dari satu halaman',
-    'sc.dupNone': 'Setiap halaman punya judul dan meta description sendiri.',
     'sc.dupNote': 'Halaman yang canonical-nya menunjuk ke halaman lain tidak dihitung: halaman itu menyatakan dirinya salinan.',
     'sc.dupPages': '{n} halaman',
     'sc.dupMore': 'Hanya {n} pertama yang ditampilkan di sini; seo.csv berisi semua halaman.',
-    'sc.seoChecks': 'Pengecekan per halaman',
-    'sc.seoNone': 'Belum ada hasil SEO.',
-    'sc.a11yNone': 'Belum ada hasil aksesibilitas.',
-    'sc.a11yClean': 'Tidak ada pelanggaran aksesibilitas otomatis di halaman mana pun.',
-    'sc.a11yOn': '{n} dari {total} halaman · {elements} elemen',
     'sc.a11yExample': 'Contoh dari {url}',
     'chk.robotsTxt': 'Tidak diblokir robots.txt',
     'chk.canonicalOther': 'Canonical menunjuk ke halaman lain',
@@ -312,7 +367,7 @@ let history = [];
 let historyInfo = null; // how long the server keeps results
 let pollTimer = null;
 let view = null; // the results skeleton, built once per check
-const ui = { tab: 'links', filter: '', page: '', level: '', limit: LIST_LIMIT };
+const ui = { tab: 'links', filter: '', page: '', limit: LIST_LIMIT, server: 'apache', headers: false };
 const form = loadForm();
 
 function loadForm() {
@@ -462,7 +517,7 @@ function draw() {
 }
 
 function header() {
-  return el('div', { className: 'sc-head' }, [el('h2', { textContent: t('sc.title') }), el('p', { textContent: t('sc.lead') })]);
+  return el('div', { className: 'sc-head has-ico' }, [icon('audit'), el('div', {}, [el('h2', { textContent: t('sc.title') }), el('p', { textContent: t('sc.lead') })])]);
 }
 
 /* ---------- Setup ---------- */
@@ -473,19 +528,22 @@ function drawSetup() {
     'div',
     { className: 'sc-modes', role: 'group' },
     ['single', 'list', 'sitemap', 'crawl'].map((m) =>
-      el('button', {
-        type: 'button',
-        textContent: t(`sc.mode.${m}`),
-        ariaPressed: String(form.mode === m),
-        onclick: () => {
-          form.mode = m;
-          saveForm();
-          drawSetup();
+      el(
+        'button',
+        {
+          type: 'button',
+          ariaPressed: String(form.mode === m),
+          onclick: () => {
+            form.mode = m;
+            saveForm();
+            drawSetup();
+          },
         },
-      }),
+        iconText(m, t(`sc.mode.${m}`)),
+      ),
     ),
   );
-  const start = el('button', { type: 'button', className: 'btn primary', textContent: t('sc.start') });
+  const start = el('button', { type: 'button', className: 'btn primary has-ico' }, iconText('play', t('sc.start')));
   const count = el('span', { className: 'sc-note' });
   const fields = [];
 
@@ -497,7 +555,7 @@ function drawSetup() {
       update();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
-    const row = [input];
+    const row = [el('div', { className: 'sc-url' }, [icon('globe'), input])];
     if (form.mode === 'crawl') {
       const max = el(
         'select',
@@ -542,7 +600,7 @@ function drawSetup() {
           read.textContent = t('sc.readSitemap');
         }
       });
-      fields.push(el('div', { className: 'sc-row' }, [sm, read]));
+      fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('sitemap'), sm]), read]));
       setTimeout(() => sm.focus(), 0);
     } else {
       const area = el('textarea', { value: form.urls, placeholder: t('sc.listPh'), spellcheck: false, rows: 8 });
@@ -563,9 +621,9 @@ function drawSetup() {
       saveForm();
       update();
     });
-    return el('label', { className: 'toggle' }, [box, el('span', { textContent: t(key) })]);
+    return el('label', { className: 'toggle sc-check' }, [box, ...iconText(prop, t(key))]);
   };
-  const options = el('div', { className: 'sc-row' }, [
+  const options = el('div', { className: 'sc-checks' }, [
     check('sc.checkSecurity', 'security'),
     check('sc.checkLinks', 'links'),
     check('sc.checkSeo', 'seo'),
@@ -589,7 +647,7 @@ function drawSetup() {
       current = await api('/sitecheck', { method: 'POST', body });
       sessionStorage.setItem(SESSION_KEY, current.id);
       ui.tab = 'links';
-      ui.filter = ui.page = ui.level = '';
+      ui.filter = ui.page = '';
       ui.limit = LIST_LIMIT;
       updateBadge();
       draw();
@@ -597,7 +655,7 @@ function drawSetup() {
     } catch (err) {
       toast(err.message);
       start.disabled = false;
-      start.textContent = t('sc.start');
+      start.replaceChildren(...iconText('play', t('sc.start')));
     }
   });
 
@@ -619,7 +677,7 @@ function drawSetup() {
     el('div', { className: 'sc' }, [
       header(),
       el('section', { className: 'sc-card sc-form' }, [modes, ...fields, options, el('div', { className: 'sc-foot' }, [el('p', { className: 'sc-note', textContent: t('sc.loginsNote') }), start])]),
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('sc.history') }), historyBox]),
+      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('sc.history'))), historyBox]),
     ]),
   );
   update();
@@ -643,7 +701,7 @@ function fillHistory(box) {
     ],
     onOpen: (h) => {
       ui.tab = 'links';
-      ui.filter = ui.page = ui.level = '';
+      ui.filter = ui.page = '';
       ui.limit = LIST_LIMIT;
       view = null;
       load(h.id);
@@ -691,12 +749,12 @@ function buildResults(s) {
     refreshHistory();
   });
   const skip = el('p', { className: 'sc-skip' });
-  const cards = el('div', { className: 'sc-cards' });
-  const tabs = el('div', { className: 'sc-tabs', role: 'tablist' });
+  const first = el('section', { className: 'sc-card sa-first', hidden: true });
+  const tabs = el('div', { className: 'sa-tabs', role: 'tablist', ariaLabel: t('sa.tabsLabel') });
   const tools = el('div', { className: 'sc-filter' });
-  const body = el('div');
+  const body = el('div', { role: 'tabpanel' });
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, skip, cards, tabs, tools, body, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, skip, first, tabs, tools, body, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
@@ -705,9 +763,10 @@ function buildResults(s) {
         el('div', { className: 'batch-bar' }, bar),
         skip,
       ]),
-      cards,
-      el('section', { className: 'sc-card' }, [tabs, tools, body]),
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('sc.history') }), historyBox]),
+      first,
+      tabs,
+      el('section', { className: 'sc-card' }, [tools, body]),
+      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('sc.history'))), historyBox]),
     ]),
   );
   fillHistory(historyBox);
@@ -730,67 +789,180 @@ function drawResults() {
   v.again.hidden = s.status === 'running';
   v.skip.textContent = s.skipped ? t('sc.skipped', { n: s.skipped }) : '';
   v.skip.hidden = !s.skipped;
-  fillCards(v.cards, s);
-  fillTabs(v.tabs, s);
+  const areas = areasOf(s);
+  fillTabs(v.tabs, s, areas);
+  fillFirst(v.first, s, areas);
   const sig = JSON.stringify([ui, s.status, s.pagesDone, s.links.done, s.links.counts, s.security.pages, s.seo?.pages, s.a11y?.pages, s.seo?.robots?.length, s.pages.length]);
   if (v.sig.body !== sig) {
     v.sig.body = sig;
-    fillTab(s);
+    fillTab(s, areas);
   }
 }
 
-function fillCards(box, s) {
-  const final = s.pages.filter((p) => p.status === 'done' && p.sameAs === undefined);
-  const stat = (level, n, key) => el('div', { className: `sc-stat ${level}` }, [el('strong', { textContent: String(n) }), el('small', { textContent: t(key) })]);
-  const items = [stat('', `${s.pagesDone} / ${s.pages.length}`, 'sc.stat.pages')];
-  if (s.checks.links) {
-    items.push(
-      stat(s.links.counts.fail ? 'fail' : 'pass', s.links.counts.fail, 'sc.stat.broken'),
-      stat(s.links.counts.warn ? 'warn' : 'pass', s.links.counts.warn, 'sc.stat.check'),
-      stat(s.links.staging ? 'fail' : 'pass', s.links.staging, 'sc.stat.staging'),
-      stat(s.links.anchors ? 'warn' : 'pass', s.links.anchors, 'sc.stat.anchors'),
-    );
+/* What was found, per area: the same list feeds the cards, "Fix first" and the open tab. A finding:
+ * { id, level, key, title, sub, value, examples, code, gain, pages, total, show, body } */
+
+const levelOf = (c) => (c.counts.fail ? 'fail' : c.counts.warn ? 'warn' : c.counts.info ? 'info' : 'pass');
+
+function checkFinding(s, c, view, advice, gain) {
+  const level = levelOf(c);
+  const a = advice || { key: null };
+  const examples = (c.sample?.examples || []).slice(0, 6).map((x) => view.example(c, x));
+  let value = c.sample ? view.value(c.sample) : '';
+  const missing = value === t('chk.missing') && examples.length; // the examples are what is missing
+  if (examples.length && /^\d+$/.test(value)) {
+    // Only a count of the examples: say how many are not listed.
+    if (Number(value) > examples.length) examples.push(t('audit.more', { n: Number(value) - examples.length }));
+    value = '';
   }
-  if (s.checks.security) {
-    items.push(stat(s.security.pages.fail ? 'fail' : final.length ? 'pass' : '', s.security.pages.fail, 'sc.stat.secFail'), stat(s.security.pages.warn ? 'warn' : final.length ? 'pass' : '', s.security.pages.warn, 'sc.stat.secWarn'));
-  }
-  if (s.checks.seo && s.seo) {
-    const p = s.seo.pages;
-    const dups = s.seo.duplicates.title.total + s.seo.duplicates.description.total;
-    const any = p.fail + p.warn + p.pass > 0;
-    items.push(
-      stat(p.fail ? 'fail' : any ? 'pass' : '', p.fail, 'sc.stat.seoFail'),
-      stat(dups ? 'warn' : any ? 'pass' : '', dups, 'sc.stat.dups'),
-      stat(p.hidden ? 'warn' : any ? 'pass' : '', p.hidden, 'sc.stat.hidden'),
-    );
-  }
-  if (s.checks.a11y && s.a11y) {
-    const p = s.a11y.pages;
-    items.push(stat(p.severe ? 'fail' : p.issues + p.clean ? 'pass' : '', p.severe, 'sc.stat.a11ySevere'));
-  }
-  const sig = items.map((i) => i.className + i.textContent).join('|');
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
-  box.replaceChildren(...items);
+  const n = level === 'info' ? c.counts.info : c.counts.fail + c.counts.warn;
+  const total = c.counts.fail + c.counts.warn + c.counts.info + c.counts.pass;
+  const pages = level === 'info' ? c.pages.info || [] : [...(c.pages.fail || []), ...(c.pages.warn || [])];
+  return {
+    id: c.id,
+    level,
+    key: a.key,
+    title: a.key ? t(`adv.${a.key}.title`) : view.label(c),
+    sub: view.label(c),
+    value: missing ? `${value}: ${examples.join(', ')}` : value,
+    examples: missing ? [] : examples,
+    code: a.code,
+    gain: gain?.[c.id],
+    pages: n,
+    total,
+    show: pages.length ? () => openCheckPages(s, c, pages, view) : null,
+  };
 }
 
-function fillTabs(box, s) {
-  const tabs = [
-    s.checks.links && ['links', s.links.counts.fail + s.links.counts.warn + s.links.anchors],
-    s.checks.security && ['security', s.security.checks.filter((c) => c.counts.fail || c.counts.warn).length],
-    s.checks.seo && s.seo && ['seo', s.seo.checks.filter((c) => c.counts.fail || c.counts.warn).length + s.seo.duplicates.title.total + s.seo.duplicates.description.total],
-    s.checks.a11y && s.a11y && ['a11y', s.a11y.rules.length],
-    ['pages', s.pages.length],
-  ].filter(Boolean);
-  if (!tabs.some(([k]) => k === ui.tab)) ui.tab = tabs[0][0];
-  const sig = JSON.stringify([tabs, ui.tab, getLang()]);
+function linkArea(s) {
+  const list = groupLinks(s.links.problems).map((g) => ({
+    id: g.id,
+    level: g.level,
+    key: `link.${g.id}`,
+    title: t(`adv.link.${g.id}.title`),
+    count: g.links.length,
+    links: g.links,
+  }));
+  const anchors = s.pages.filter((p) => p.links?.anchors).map((p) => p.u);
+  if (anchors.length) list.push({ id: 'missing_anchor', level: 'warn', key: 'link.missing_anchor', title: t('adv.link.missing_anchor.title'), count: s.links.anchors, anchors });
+  return { findings: list, passed: [], ready: s.links.done > 0 || s.status !== 'running' };
+}
+
+function checkArea(s, checks, view, adviceOf, scored) {
+  const rows = checks.filter((c) => levelOf(c) !== 'pass');
+  return {
+    score: scored?.score ?? null,
+    findings: rows.map((c) => checkFinding(s, c, view, adviceOf(c), scored?.gain)),
+    passed: checks.filter((c) => levelOf(c) === 'pass').map((c) => ({ label: view.label(c), value: c.sample ? view.value(c.sample) : '' })),
+    ready: checks.length > 0,
+  };
+}
+
+function seoArea(s) {
+  const scored = seoScore(s.seo);
+  const area = checkArea(s, s.seo.checks, SEO_VIEW, (c) => seoAdvice(c.sample || c, s.pages[c.sample?.u] || {}), scored);
+  for (const r of s.seo.robots) {
+    const a = robotsAdvice(r);
+    const label = t('sc.robots', { origin: r.origin.replace(/^https?:\/\//, '') });
+    if (!a.key) area.passed.push({ label, value: robotsText(r), body: robotsFile(r) });
+    else area.findings.push({ id: `robots:${r.origin}`, level: a.level, key: a.key, title: t(`adv.${a.key}.title`), sub: label, value: robotsText(r), code: a.code, body: robotsFile(r) });
+  }
+  for (const [id, key] of [['dupTitle', 'title'], ['dupDescription', 'description']]) {
+    const d = s.seo.duplicates[key];
+    if (d.total) area.findings.push({ id, level: 'warn', key: `seo.${id}`, title: t(`adv.seo.${id}.title`), count: d.total, gain: scored?.gain[id], body: () => dupList(s, d) });
+  }
+  return area;
+}
+
+function a11yArea(s) {
+  const scored = a11yScore(s.a11y);
+  const total = s.a11y.pages.issues + s.a11y.pages.clean;
+  return {
+    score: scored?.score ?? null,
+    passed: [],
+    ready: total > 0,
+    findings: s.a11y.rules.map((r) => {
+      const a = a11yAdvice(r);
+      return {
+        id: r.id,
+        level: impactLevel(r.impact),
+        key: a.key,
+        title: t(`adv.${a.key}.title`),
+        sub: t('sa.axe', { help: r.help, impact: t(`impact.${r.impact}`), elements: t('audit.elements', { n: r.elements }) }),
+        code: a.code,
+        gain: scored?.gain[r.id],
+        pages: r.pageCount,
+        total,
+        learn: r.helpUrl,
+        body: () => axeExample(s, r),
+        show: () => openPageList(s, { title: t('sc.pagesWith', { check: r.help }), items: r.pages.map((u) => ({ u, level: impactLevel(r.impact) })), more: r.pageCount > r.pages.length ? 'a11y.csv' : null }),
+      };
+    }),
+  };
+}
+
+/** The areas of this run, in the order of the cards. */
+function areasOf(s) {
+  const out = {};
+  if (s.checks.links) out.links = linkArea(s);
+  if (s.checks.security) out.security = checkArea(s, s.security.checks, SECURITY_VIEW, (c) => securityAdvice(c.sample || c), securityScore(s.security.checks));
+  if (s.checks.seo && s.seo) out.seo = seoArea(s);
+  if (s.checks.a11y && s.a11y) out.a11y = a11yArea(s);
+  for (const a of Object.values(out)) {
+    a.findings.sort((x, y) => LEVELS.indexOf(x.level) - LEVELS.indexOf(y.level) || (y.gain || 0) - (x.gain || 0));
+    a.fail = a.findings.filter((f) => f.level === 'fail').length;
+    a.warn = a.findings.filter((f) => f.level === 'warn').length;
+  }
+  return out;
+}
+
+/* Cards: each is the tab of one area, with what it looks at and how it went */
+
+function scoreRing(score) {
+  const level = scoreLevel(score);
+  return el('span', { className: `sa-ring ${level}`, style: `--p:${score}`, title: t('sa.scoreTitle', { n: score }) }, [el('strong', { textContent: String(score) })]);
+}
+
+function fillTabs(box, s, areas) {
+  const keys = [...Object.keys(areas), ...(s.pages.length > 1 ? ['pages'] : [])];
+  if (!keys.includes(ui.tab)) ui.tab = keys[0];
+  const running = s.status === 'running';
+  const cards = keys.map((key) => {
+    const a = areas[key];
+    let mark;
+    let status;
+    let level = 'none';
+    if (key === 'pages') {
+      mark = el('span', { className: 'sa-count' }, [el('strong', { textContent: String(s.pages.length) })]);
+      status = t('sa.pagesDone', { n: s.pagesDone, total: s.pages.length });
+    } else if (key === 'links') {
+      const f = s.links.counts.fail;
+      const w = s.links.counts.warn + s.links.anchors;
+      level = !a.ready || (running && !f && !w) ? 'none' : f ? 'poor' : w ? 'fair' : 'good';
+      mark = el('span', { className: `sa-count ${level}` }, [el('strong', { textContent: a.ready ? String(f || w) : '…' })]);
+      status = level === 'none' ? t('sc.wait') : f || w ? t('sa.linksTodo', { f, w }) : t('sa.linksFine', { n: s.links.counts.ok + s.links.counts.info });
+    } else {
+      const score = running ? null : a.score;
+      mark = score === null ? el('span', { className: 'sa-ring none' }, [el('strong', { textContent: running ? '…' : '–' })]) : scoreRing(score);
+      level = score === null ? 'none' : scoreLevel(score);
+      const todo = a.fail || a.warn ? t('sa.todo', { f: a.fail, w: a.warn }) : a.ready ? t('sa.fine') : running ? t('sc.wait') : t('sa.noResult');
+      status = score === null ? todo : `${t(`sa.level.${level}`)} · ${todo}`;
+    }
+    return { key, level, mark, status };
+  });
+  const sig = JSON.stringify([cards.map((c) => [c.key, c.level, c.mark.textContent, c.status]), ui.tab, getLang()]);
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
+  const focused = box.contains(document.activeElement);
   box.replaceChildren(
-    ...tabs.map(([key, n]) =>
-      el('button', { type: 'button', role: 'tab', ariaSelected: String(ui.tab === key), onclick: () => switchTab(key) }, [el('span', { textContent: t(`sc.tab.${key}`) }), el('span', { className: 'count', textContent: String(n) })]),
+    ...cards.map(({ key, level, mark, status }) =>
+      el('button', { type: 'button', role: 'tab', className: `sa-tab ${key}`, ariaSelected: String(ui.tab === key), onclick: () => switchTab(key) }, [
+        mark,
+        el('span', { className: 'sa-tab-text' }, [el('strong', { textContent: t(`sc.tab.${key}`) }), el('span', { className: 'sa-ask', textContent: t(`sa.ask.${key}`) }), el('small', { textContent: status })]),
+      ]),
     ),
   );
+  if (focused) box.querySelector('[aria-selected="true"]')?.focus();
 }
 
 function switchTab(key) {
@@ -799,17 +971,68 @@ function switchTab(key) {
   drawResults();
 }
 
-/** The filter row and the content of the open tab. */
-function fillTab(s) {
+/* "Fix first": the worst findings of all areas together */
+
+const FIRST = 5;
+
+function fillFirst(box, s, areas) {
+  box.hidden = s.status === 'running' || !Object.values(areas).some((a) => a.ready);
+  if (box.hidden) return;
+  const all = Object.entries(areas).flatMap(([key, a]) => a.findings.map((f) => ({ ...f, area: key })));
+  const fail = all.filter((f) => f.level === 'fail');
+  const warn = all.filter((f) => f.level === 'warn');
+  const first = [...fail, ...warn].sort((a, b) => LEVELS.indexOf(a.level) - LEVELS.indexOf(b.level) || (b.gain || (b.area === 'links' ? 99 : 0)) - (a.gain || (a.area === 'links' ? 99 : 0))).slice(0, FIRST);
+  const level = fail.length ? 'fail' : warn.length ? 'warn' : 'pass';
+  const sig = JSON.stringify([s.id, getLang(), first.map((f) => [f.area, f.id, f.count]), fail.length, warn.length]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.className = `sc-card sa-first ${level}`;
+  box.replaceChildren(
+    el('h3', { textContent: level === 'pass' ? t('sa.headFine') : t('sa.head', { f: fail.length, w: warn.length }) }),
+    ...(first.length
+      ? [
+          el('p', { className: 'sc-note', textContent: t(fail.length + warn.length > FIRST ? 'sa.firstSome' : 'sa.firstAll', { n: FIRST }) }),
+          el(
+            'ol',
+            {},
+            first.map((f) =>
+              el('li', {}, [
+                el('button', { type: 'button', className: 'sa-first-row', onclick: () => jumpTo(f.area, f.id) }, [
+                  el('span', { className: `sa-dot ${f.level}`, title: t(`sa.group.${f.level}`) }),
+                  el('span', { className: 'sa-first-title', textContent: f.count > 1 ? `${f.title} (${f.count})` : f.title }),
+                  el('small', { textContent: t(`sc.tab.${f.area}`) }),
+                ]),
+              ]),
+            ),
+          ),
+        ]
+      : [el('p', { className: 'sc-note', textContent: t('sa.fineNote') })]),
+  );
+}
+
+/** Open the tab a finding is in and bring the finding into view. */
+function jumpTo(area, id) {
+  ui.filter = ui.page = '';
+  switchTab(area);
+  const row = [...view.body.querySelectorAll('.sa-find')].find((x) => x.dataset.id === id);
+  if (!row) return;
+  row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  row.classList.add('flash');
+  row.focus({ preventScroll: true });
+  setTimeout(() => row.classList.remove('flash'), 1800);
+}
+
+/* The open tab */
+
+function fillTab(s, areas) {
   const { tools, body } = view;
-  if (ui.tab === 'security' || ui.tab === 'seo' || ui.tab === 'a11y') {
-    tools.dataset.tab = ui.tab;
-    const note = ui.tab === 'security' ? t('sc.secSame') : ui.tab === 'seo' ? t('sc.seoNote') : t('audit.a11ySub', { v: s.a11y.axeVersion });
-    tools.replaceChildren(el('p', { className: 'sc-note', textContent: note }), exportLink(s));
-    return body.replaceChildren(ui.tab === 'security' ? securityTab(s) : ui.tab === 'seo' ? seoTab(s) : a11yTab(s));
-  }
-  // Text filter (kept while results come in) + page / level filter.
-  if (!tools.querySelector('input') || tools.dataset.tab !== ui.tab) {
+  const filtered = ui.tab === 'pages' || (ui.tab === 'links' && (s.pages.length > 1 || s.links.problems.length > 10));
+  tools.hidden = !filtered && hasScore(s, areas[ui.tab]); // the score has the note and the export then
+  if (!filtered) {
+    tools.dataset.tab = '';
+    tools.replaceChildren(el('p', { className: 'sc-note', textContent: tabNote(s) }), exportLink(s));
+  } else if (tools.dataset.tab !== ui.tab) {
+    // Text filter (kept while results come in) + page filter.
     tools.dataset.tab = ui.tab;
     const input = el('input', { type: 'search', value: ui.filter, placeholder: t('sc.filterPh') });
     input.addEventListener('input', () => {
@@ -818,22 +1041,13 @@ function fillTab(s) {
       drawResults();
     });
     const parts = [input];
-    if (ui.tab === 'links') {
-      const level = el('select', {}, [
-        el('option', { value: '', textContent: t('sc.allLevels') }),
-        el('option', { value: 'fail', textContent: t('sc.onlyFail'), selected: ui.level === 'fail' }),
-        el('option', { value: 'warn', textContent: t('sc.onlyWarn'), selected: ui.level === 'warn' }),
-      ]);
-      level.addEventListener('change', () => {
-        ui.level = level.value;
-        drawResults();
-      });
-      const page = el('select', { className: 'sc-page-filter' });
+    if (ui.tab === 'links' && s.pages.length > 1) {
+      const page = el('select', { className: 'sc-page-filter', ariaLabel: t('sc.allPages') });
       page.addEventListener('change', () => {
         ui.page = page.value;
         drawResults();
       });
-      parts.push(level, page);
+      parts.push(page);
     }
     tools.replaceChildren(...parts, exportLink(s));
   }
@@ -841,7 +1055,20 @@ function fillTab(s) {
   if (pageSel && pageSel.options.length !== s.pages.length + 1) {
     pageSel.replaceChildren(el('option', { value: '', textContent: t('sc.allPages') }), ...s.pages.map((p) => el('option', { value: String(p.u), textContent: pathOf(p.url), selected: String(p.u) === ui.page })));
   }
-  body.replaceChildren(ui.tab === 'links' ? linksTab(s) : pagesTab(s));
+  // What the filter was set to from outside ("Fix first").
+  const input = tools.querySelector('input');
+  if (input && input.value !== ui.filter) input.value = ui.filter;
+  if (pageSel && pageSel.value !== ui.page) pageSel.value = ui.page;
+  body.replaceChildren(ui.tab === 'pages' ? pagesTab(s) : areaTab(s, ui.tab, areas[ui.tab]));
+}
+
+const hasScore = (s, area) => s.status !== 'running' && typeof area?.score === 'number';
+
+function tabNote(s) {
+  if (ui.tab === 'security') return s.pages.length > 1 ? t('sc.secSame') : '';
+  if (ui.tab === 'seo') return t('sc.seoNote');
+  if (ui.tab === 'a11y') return t('audit.a11ySub', { v: s.a11y.axeVersion });
+  return '';
 }
 
 /** The CSV of the open tab (links.csv, security.csv, pages.csv): every row, not only what the filter shows. */
@@ -866,82 +1093,158 @@ function more(total, shown) {
   });
 }
 
-function linksTab(s) {
-  const only = ui.page === '' ? null : Number(ui.page);
-  const rows = s.links.problems.filter((l) => (only === null || l.pages.includes(only)) && (!ui.level || l.level === ui.level) && matches(`${l.url} ${l.text || ''} ${l.finalUrl || ''}`));
-  const pagesOf = (l) =>
-    el('small', {
-      className: 'link-pages',
-      textContent: t('sc.onPages', { n: l.pageCount, list: l.pages.slice(0, 6).map((u) => pathOf(s.pages[u]?.url || '')).join(', ') + (l.pageCount > 6 ? ', …' : '') }),
-    });
-  const anchors =
-    ui.level === 'fail'
-      ? []
-      : s.pages
-          .filter((p) => (only === null || p.u === only) && p.links?.anchors)
-          .map((p) => p.u);
-  const out = [];
-  if (!s.links.problems.length && !anchors.length && s.status !== 'running') out.push(el('p', { className: 'audit-ok', textContent: t('sc.noProblems') }));
-  else if (!rows.length && !anchors.length) out.push(el('p', { className: 'sc-empty', textContent: s.status === 'running' ? t('sc.wait') : t('sc.noMatch') }));
-  if (rows.length) out.push(el('ul', { className: 'link-list' }, rows.slice(0, ui.limit).map((l) => linkRow(l, { pages: pagesOf }))), more(rows.length, ui.limit));
-  if (anchors.length) {
-    // Anchors live in the page details; list the pages that have them, each opens its details.
-    out.push(
-      el('h5', { className: 'links-sub', textContent: t('sc.stat.anchors') }),
-      el(
-        'ul',
-        { className: 'link-list' },
-        anchors.map((u) =>
-          el('li', { className: 'link-row warn' }, [
-            el('span', { className: 'lvl warn', textContent: t('level.warn') }),
-            el('div', { className: 'link-main' }, [
-              el('div', { className: 'link-what' }, [el('strong', { textContent: `${s.pages[u].links.anchors} × ${t('reason.missing_anchor')}` })]),
-              el('a', { className: 'link-url', href: '#', textContent: s.pages[u].url, onclick: (e) => (e.preventDefault(), openPage(s, u)) }),
-            ]),
-          ]),
-        ),
-      ),
-    );
-  }
-  if (s.links.counts.fail + s.links.counts.warn > s.links.problems.length) out.push(el('p', { className: 'modal-note', textContent: t('sc.moreProblems') }));
-  return el('div', {}, out.filter(Boolean));
-}
-
-const SECURITY_VIEW = { label: (c) => t(`chk.sec.${c.id}`), value: (c) => secValue(c), example: (c, x) => (c.id === 'csp' ? t(`sec.note.${x}`) : x), file: 'security.csv' };
+const SECURITY_VIEW = { label: (c) => t(`chk.sec.${c.id}`), value: (c) => secValue(c), example: (c, x) => (c.id === 'csp' ? t(`sec.note.${x}`) : c.id === 'cookies' ? `${x} (${t('chk.missing')})` : x), file: 'security.csv' };
 const SEO_VIEW = { label: (c) => t(`chk.${c.id}`), value: (c) => checkValue(c), example: (c, x) => x, file: 'seo.csv' };
 
-function securityTab(s) {
-  if (!s.security.checks.length) return el('p', { className: 'sc-empty', textContent: s.status === 'running' ? t('sc.wait') : t('sc.secNone') });
-  return checkTable(s, s.security.checks, SECURITY_VIEW);
+/** One area: its score, the findings under how urgent they are, and what is fine already. */
+function areaTab(s, key, area) {
+  if (!area.ready) return el('p', { className: 'sc-empty', textContent: s.status === 'running' ? t('sc.wait') : t('sa.noResult') });
+  const out = [];
+  if (hasScore(s, area)) {
+    out.push(
+      el('div', { className: 'sa-score' }, [
+        scoreRing(area.score),
+        el('div', {}, [
+          el('strong', { textContent: t('sa.score', { n: area.score, level: t(`sa.level.${scoreLevel(area.score)}`) }) }),
+          tabNote(s) ? el('p', { className: 'sc-note', textContent: tabNote(s) }) : null,
+          el('details', {}, [el('summary', { textContent: t('sa.how') }), el('p', { className: 'sc-note', textContent: t(`sa.how.${key}`) })]),
+        ]),
+        exportLink(s),
+      ]),
+    );
+  }
+  let findings = area.findings;
+  let cut = 0;
+  if (key === 'links') ({ findings, cut } = filteredLinks(s, findings));
+  if (key === 'security') out.push(headerBlock(s));
+  if (!findings.length && area.findings.length) out.push(el('p', { className: 'sc-empty', textContent: t('sc.noMatch') }));
+  else if (!findings.length) out.push(el('p', { className: s.status === 'running' ? 'sc-empty' : 'audit-ok', textContent: s.status === 'running' ? t('sc.wait') : t(`sa.none.${key}`) }));
+  for (const level of LEVELS) {
+    const group = findings.filter((f) => f.level === level);
+    if (!group.length) continue;
+    out.push(
+      el('section', { className: `sa-group ${level}` }, [
+        el('h4', {}, [el('span', { className: `sa-dot ${level}` }), t(`sa.group.${level}`), el('span', { className: 'count', textContent: String(group.length) })]),
+        el('p', { className: 'sc-note', textContent: t(`sa.groupNote.${level}`) }),
+        ...group.map((f) => findingCard(s, f)),
+      ]),
+    );
+  }
+  if (cut) out.push(more(cut, ui.limit));
+  if (key === 'links') {
+    if (s.links.counts.fail + s.links.counts.warn > s.links.problems.length) out.push(el('p', { className: 'modal-note', textContent: t('sc.moreProblems') }));
+    const fine = s.links.counts.ok + s.links.counts.info;
+    if (fine && area.findings.length) out.push(el('p', { className: 'audit-ok sa-rest', textContent: t('sa.linksFine', { n: fine }) }));
+  }
+  if (area.passed.length) {
+    out.push(
+      el('details', { className: 'sa-passed' }, [
+        el('summary', {}, [el('span', { className: 'sa-dot pass' }), t('sa.passed', { n: area.passed.length })]),
+        el('ul', {}, area.passed.map((p) => el('li', {}, [el('span', { textContent: p.label }), p.value ? el('small', { textContent: p.value }) : null, p.body || null]))),
+      ]),
+    );
+  }
+  return el('div', { className: 'sa-area' }, out.filter(Boolean));
 }
 
-/** One row per check across the pages: worst level, an example, on how many pages, and which. */
-function checkTable(s, rows, view) {
-  const checks = [...rows].sort((a, b) => rank(a) - rank(b));
-  const total = (c) => c.counts.fail + c.counts.warn + c.counts.info + c.counts.pass;
-  return el(
-    'div',
-    { className: 'sc-sec-list' },
-    checks.map((c) => {
-      const level = c.counts.fail ? 'fail' : c.counts.warn ? 'warn' : c.counts.info ? 'info' : 'pass';
-      const bad = c.counts.fail || c.counts.warn ? c.counts.fail + c.counts.warn : level === 'info' ? c.counts.info : c.counts.pass;
-      const value = c.sample ? view.value(c.sample) : '';
-      const examples = c.sample?.examples || [];
-      const pages = c.counts.fail || c.counts.warn ? [...(c.pages.fail || []), ...(c.pages.warn || [])] : c.pages.info || [];
-      return el('div', { className: `sc-sec-row ${level}` }, [
-        el('span', { className: `lvl ${level}`, textContent: t(`level.${level}`) }),
-        el('div', {}, [
-          el('div', { className: 'audit-check-label', textContent: view.label(c) }),
-          value ? el('div', { className: 'audit-check-value', textContent: value }) : null,
-          examples.length ? el('ul', { className: 'audit-check-value' }, examples.slice(0, 6).map((x) => el('li', { textContent: view.example(c, x) }))) : null,
-        ]),
-        el('div', { className: 'sc-sec-pages' }, [
-          el('div', { textContent: t('sc.secOn', { n: bad, total: total(c) }) }),
-          pages.length ? el('button', { type: 'button', className: 'btn small ghost', textContent: t('sc.secPages'), onclick: () => openCheckPages(s, c, pages, view) }) : null,
-        ]),
-      ]);
-    }),
-  );
+/** The links the filter leaves, at most ui.limit in all; `cut`: how many there are when some are not drawn. */
+function filteredLinks(s, findings) {
+  const only = ui.page === '' ? null : Number(ui.page);
+  let left = ui.limit;
+  let total = 0;
+  const out = [];
+  for (const f of findings) {
+    if (f.anchors) {
+      const anchors = f.anchors.filter((u) => (only === null || u === only) && matches(s.pages[u].url));
+      if (anchors.length) out.push({ ...f, anchors, count: anchors.reduce((n, u) => n + s.pages[u].links.anchors, 0) });
+      continue;
+    }
+    const links = f.links.filter((l) => (only === null || l.pages.includes(only)) && matches(`${l.url} ${l.text || ''} ${l.finalUrl || ''}`));
+    total += links.length;
+    if (links.length && left > 0) out.push({ ...f, links: links.slice(0, left), count: links.length });
+    left -= links.length;
+  }
+  return { findings: out, cut: total > ui.limit ? total : 0 };
+}
+
+/** One finding: what is wrong, why it matters, and what to do about it. */
+function findingCard(s, f) {
+  const many = s.pages.length > 1;
+  const meta = [f.count > 1 && f.links ? t('sa.links', { n: f.count }) : '', many && f.pages ? t('sc.secOn', { n: f.pages, total: f.total }) : ''].filter(Boolean).join(' · ');
+  const found = [f.value, ...(f.examples || [])].filter(Boolean);
+  const body = typeof f.body === 'function' ? f.body() : f.body;
+  const card = el('article', { className: `sa-find ${f.level}`, tabIndex: -1 }, [
+    el('header', {}, [
+      el('div', {}, [el('h5', { textContent: f.title }), f.sub ? el('small', { textContent: t('sa.check', { name: f.sub }) }) : null]),
+      el('div', { className: 'sa-find-side' }, [
+        f.gain ? el('span', { className: 'sa-gain', textContent: t('sa.gain', { n: f.gain }), title: t('sa.gainTitle', { n: f.gain }) }) : null,
+        meta ? el('small', { textContent: meta }) : null,
+        many && f.show ? el('button', { type: 'button', className: 'btn small ghost', textContent: t('sa.showPages'), onclick: f.show }) : null,
+      ]),
+    ]),
+    el('dl', {}, [
+      ...(found.length ? [el('dt', { textContent: t('sa.found') }), el('dd', { className: 'sa-found' }, found.length === 1 ? [found[0]] : [el('ul', {}, found.map((x) => el('li', { textContent: x })))])] : []),
+      ...(f.key
+        ? [
+            el('dt', { textContent: t('sa.why') }),
+            el('dd', { textContent: t(`adv.${f.key}.why`) }),
+            el('dt', { className: 'sa-do', textContent: t('sa.do') }),
+            el('dd', { className: 'sa-do' }, [
+              el('p', {}, [t(`adv.${f.key}.fix`), f.learn ? ' ' : null, f.learn ? el('a', { href: f.learn, target: '_blank', rel: 'noopener', textContent: t('audit.learn') }) : null]),
+              f.code ? codeBlock(f.code) : null,
+            ]),
+          ]
+        : []),
+    ]),
+    f.links ? el('ul', { className: 'link-list' }, f.links.map((l) => linkRow(l, many ? { pages: (x) => linkPages(s, x) } : {}))) : null,
+    f.anchors ? el('ul', { className: 'link-list' }, f.anchors.map((u) => el('li', { className: 'link-row' }, [el('div', { className: 'link-main' }, [pageLink(s, u), el('small', { className: 'link-pages', textContent: t('sa.links', { n: s.pages[u].links.anchors }) })])]))) : null,
+    body || null,
+  ]);
+  card.dataset.id = f.id;
+  return card;
+}
+
+const linkPages = (s, l) =>
+  el('small', {
+    className: 'link-pages',
+    textContent: t('sc.onPages', { n: l.pageCount, list: l.pages.slice(0, 6).map((u) => pathOf(s.pages[u]?.url || '')).join(', ') + (l.pageCount > 6 ? ', …' : '') }),
+  });
+
+/** Lines to copy. Without https:// (a team server on the local network) browsers offer no clipboard: select by hand then. */
+function codeBlock(text) {
+  const copy =
+    navigator.clipboard && window.isSecureContext
+      ? el('button', { type: 'button', className: 'btn small', textContent: t('sa.copy'), onclick: () => navigator.clipboard.writeText(text).then(() => toast(t('sa.copied'), 'info'), (err) => toast(String(err))) })
+      : null;
+  return el('div', { className: 'sa-code' }, [el('pre', {}, [el('code', { textContent: text })]), copy]);
+}
+
+/** The missing security headers together, as settings for the server. */
+function headerBlock(s) {
+  const checks = s.security.checks.map((c) => ({ ...c.sample, id: c.id, level: levelOf(c) }));
+  if (!headerSnippet(checks, ui.server)) return null;
+  const slot = el('div');
+  const choose = el('div', { className: 'sc-modes', role: 'group' });
+  const fill = () => {
+    choose.replaceChildren(
+      ...[['apache', 'Apache (.htaccess)'], ['nginx', 'Nginx']].map(([id, label]) =>
+        el('button', {
+          type: 'button',
+          textContent: label,
+          ariaPressed: String(ui.server === id),
+          onclick: () => {
+            ui.server = id;
+            fill();
+          },
+        }),
+      ),
+    );
+    slot.replaceChildren(codeBlock(headerSnippet(checks, ui.server)));
+  };
+  fill();
+  const box = el('details', { className: 'sa-headers', open: ui.headers }, [el('summary', { textContent: t('sa.headers') }), el('p', { className: 'sc-note', textContent: t('sa.headersNote') }), choose, slot]);
+  box.addEventListener('toggle', () => (ui.headers = box.open));
+  return box;
 }
 
 /** A page of the run as a link that opens its details. */
@@ -958,30 +1261,22 @@ function pageLink(s, u, onBefore) {
   });
 }
 
-function robotsView(r) {
+function robotsText(r) {
   const n = (r.sitemaps || []).length;
-  let text;
-  if (r.error) text = t('sc.robotsError', { error: r.error });
-  else if (r.status === 404 || r.status === 410) text = t('sc.robotsMissing', { status: r.status });
-  else if (r.status >= 500) text = t('sc.robotsServer', { status: r.status });
-  else if (r.status >= 400) text = t('sc.robotsHttp', { status: r.status });
-  else if (r.blocksAll) text = t('sc.robotsAll');
-  else text = t('sc.robotsOk', { rules: (r.text || '').split(/\r?\n/).filter((l) => /^\s*(dis)?allow\s*:/i.test(l)).length, maps: n });
-  const parts = [el('div', { className: 'audit-check-label', textContent: t('sc.robots', { origin: r.origin.replace(/^https?:\/\//, '') }) }), el('div', { className: 'audit-check-value', textContent: text })];
-  if (r.status && r.status < 400) {
-    if (n) parts.push(el('ul', { className: 'audit-check-value' }, r.sitemaps.map((m) => el('li', { textContent: `Sitemap: ${m}` }))));
-    else parts.push(el('div', { className: 'audit-check-value', textContent: t('sc.robotsNoMaps') }));
-  }
-  if (r.text) parts.push(el('details', { className: 'sc-robots-text' }, [el('summary', { textContent: t('sc.robotsText') }), el('pre', { textContent: r.text + (r.truncated ? '\n…' : '') })]));
-  return el('div', { className: `sc-sec-row ${r.level}` }, [el('span', { className: `lvl ${r.level}`, textContent: t(`level.${r.level}`) }), el('div', {}, parts), el('div')]);
+  if (r.error) return t('sc.robotsError', { error: r.error });
+  if (r.status === 404 || r.status === 410) return t('sc.robotsMissing', { status: r.status });
+  if (r.status >= 500) return t('sc.robotsServer', { status: r.status });
+  if (r.status >= 400) return t('sc.robotsHttp', { status: r.status });
+  if (r.blocksAll) return t('sc.robotsAll');
+  return t('sc.robotsOk', { rules: (r.text || '').split(/\r?\n/).filter((l) => /^\s*(dis)?allow\s*:/i.test(l)).length, maps: n });
 }
 
-function dupSection(s, key, title) {
-  const d = s.seo.duplicates[key];
-  if (!d.total) return [];
+const robotsFile = (r) => (r.text ? el('details', { className: 'sc-robots-text' }, [el('summary', { textContent: t('sc.robotsText') }), el('pre', { textContent: r.text + (r.truncated ? '\n…' : '') })]) : null);
+
+/** The titles or descriptions more than one page uses, with those pages. */
+function dupList(s, d) {
   const rows = d.groups.map((g) =>
-    el('li', { className: 'link-row warn' }, [
-      el('span', { className: 'lvl warn', textContent: t('level.warn') }),
+    el('li', { className: 'link-row' }, [
       el('div', { className: 'link-main' }, [
         el('div', { className: 'link-what' }, [el('strong', { textContent: g.value }), el('small', { textContent: t('sc.dupPages', { n: g.pageCount }) })]),
         ...g.pages.map((u) => pageLink(s, u)),
@@ -989,56 +1284,25 @@ function dupSection(s, key, title) {
       ]),
     ]),
   );
-  return [el('h5', { className: 'links-sub', textContent: title }), el('ul', { className: 'link-list sc-dups' }, rows), d.total > d.groups.length ? el('p', { className: 'modal-note', textContent: t('sc.dupMore', { n: d.groups.length }) }) : null];
+  return el('div', {}, [
+    el('ul', { className: 'link-list sc-dups' }, rows),
+    d.total > d.groups.length ? el('p', { className: 'modal-note', textContent: t('sc.dupMore', { n: d.groups.length }) }) : null,
+    el('p', { className: 'sc-note', textContent: t('sc.dupNote') }),
+  ]);
 }
 
-function seoTab(s) {
-  const out = [];
-  if (s.seo.robots.length) out.push(el('div', { className: 'sc-sec-list' }, s.seo.robots.map(robotsView)));
-  const dups = [...dupSection(s, 'title', t('sc.dupTitle')), ...dupSection(s, 'description', t('sc.dupDesc'))];
-  if (dups.length) out.push(...dups, el('p', { className: 'modal-note', textContent: t('sc.dupNote') }));
-  else if (s.seo.checks.length && s.status !== 'running') out.push(el('p', { className: 'audit-ok', textContent: t('sc.dupNone') }));
-  if (s.seo.checks.length) out.push(el('h5', { className: 'links-sub', textContent: t('sc.seoChecks') }), checkTable(s, s.seo.checks, SEO_VIEW));
-  else out.push(el('p', { className: 'sc-empty', textContent: s.status === 'running' ? t('sc.wait') : t('sc.seoNone') }));
-  return el('div', {}, out.filter(Boolean));
+/** Where one accessibility rule is broken, on one of the pages. */
+function axeExample(s, r) {
+  if (!r.sample) return null;
+  return el('details', { className: 'sa-example' }, [
+    el('summary', { textContent: s.pages.length > 1 ? t('sc.a11yExample', { url: pathOf(s.pages[r.sample.u]?.url || '') }) : t('sa.example') }),
+    el(
+      'ol',
+      { className: 'audit-nodes' },
+      r.sample.nodes.map((n) => el('li', {}, [el('div', { className: 'audit-node-head' }, [el('code', { textContent: n.target })]), el('pre', { textContent: n.html }), n.summary ? el('small', { textContent: n.summary }) : null])),
+    ),
+  ]);
 }
-
-function a11yTab(s) {
-  const { rules, pages } = s.a11y;
-  const total = pages.issues + pages.clean;
-  if (!rules.length) return el('p', { className: total && s.status !== 'running' ? 'audit-ok' : 'sc-empty', textContent: !total ? (s.status === 'running' ? t('sc.wait') : t('sc.a11yNone')) : s.status === 'running' ? t('sc.wait') : t('sc.a11yClean') });
-  return el(
-    'div',
-    {},
-    rules.map((r) => {
-      const sample = r.sample;
-      return el('details', { className: 'audit-v' }, [
-        el('summary', {}, [
-          el('span', { className: `impact ${r.impact}`, textContent: t(`impact.${r.impact}`) }),
-          el('span', { className: 'audit-v-title', textContent: r.help }),
-          el('small', { textContent: t('sc.a11yOn', { n: r.pageCount, total, elements: r.elements }) }),
-        ]),
-        el('p', {}, [`${r.description} `, el('a', { href: r.helpUrl, target: '_blank', rel: 'noopener', textContent: t('audit.learn') }), ` · ${r.id}${r.tags.length ? ` · ${r.tags.join(', ')}` : ''}`]),
-        sample ? el('small', { className: 'muted', textContent: t('sc.a11yExample', { url: pathOf(s.pages[sample.u]?.url || '') }) }) : null,
-        sample
-          ? el(
-              'ol',
-              { className: 'audit-nodes' },
-              sample.nodes.map((n) => el('li', {}, [el('div', { className: 'audit-node-head' }, [el('code', { textContent: n.target })]), el('pre', { textContent: n.html }), n.summary ? el('small', { textContent: n.summary }) : null])),
-            )
-          : null,
-        el('button', {
-          type: 'button',
-          className: 'btn small ghost',
-          textContent: t('sc.secPages'),
-          onclick: () => openPageList(s, { title: t('sc.pagesWith', { check: r.help }), items: r.pages.map((u) => ({ u, level: r.impact === 'critical' || r.impact === 'serious' ? 'fail' : 'warn' })), more: r.pageCount > r.pages.length ? 'a11y.csv' : null }),
-        }),
-      ]);
-    }),
-  );
-}
-
-const rank = (c) => (c.counts.fail ? 0 : c.counts.warn ? 1 : c.counts.info ? 2 : 3);
 
 function pageNote(p, s) {
   if (p.status === 'pending' || p.status === 'running' || p.status === 'cancelled') return t(`sc.page.${p.status}`);

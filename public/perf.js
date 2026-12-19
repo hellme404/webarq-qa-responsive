@@ -6,6 +6,7 @@
 
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
+import { icon, iconText } from './icons.js';
 import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
 import { initLoad, renderLoad } from './loadtest.js';
@@ -366,21 +367,25 @@ function draw() {
 function header(lead = t('pf.lead')) {
   const tools = segmented(
     [
-      ['lighthouse', 'Lighthouse'],
-      ['load', t('pf.tool.load')],
+      ['lighthouse', 'Lighthouse', 'gauge'],
+      ['load', t('pf.tool.load'), 'load'],
     ],
     tool,
     (k) => (setTool(k), renderPerf()),
   );
   tools.classList.add('pf-tools');
-  return el('div', { className: 'sc-head' }, [el('div', { className: 'pf-title' }, [el('h2', { textContent: t('pf.title') }), tools]), el('p', { textContent: lead })]);
+  return el('div', { className: 'sc-head has-ico' }, [
+    icon('gauge'),
+    el('div', {}, [el('div', { className: 'pf-title' }, [el('h2', { textContent: t('pf.title') }), tools]), el('p', { textContent: lead })]),
+  ]);
 }
 
+/** One choice out of a few, as buttons. options: [key, label, icon name (optional)] */
 const segmented = (options, value, onPick) =>
   el(
     'div',
     { className: 'sc-modes', role: 'group' },
-    options.map(([key, label]) => el('button', { type: 'button', textContent: label, ariaPressed: String(value === key), onclick: () => onPick(key) })),
+    options.map(([key, label, ico]) => el('button', { type: 'button', ariaPressed: String(value === key), onclick: () => onPick(key) }, ico ? iconText(ico, label) : label)),
   );
 
 /* ---------- Setup ---------- */
@@ -389,11 +394,11 @@ function drawSetup() {
   view = null;
   const redraw = () => (saveForm(), drawSetup());
   const modes = segmented(
-    ['single', 'list', 'sitemap'].map((m) => [m, t(`sc.mode.${m}`)]),
+    ['single', 'list', 'sitemap'].map((m) => [m, t(`sc.mode.${m}`), m]),
     form.mode,
     (m) => ((form.mode = m), redraw()),
   );
-  const start = el('button', { type: 'button', className: 'btn primary', textContent: t('pf.start') });
+  const start = el('button', { type: 'button', className: 'btn primary has-ico' }, iconText('play', t('pf.start')));
   const estimate = el('span', { className: 'sc-note' });
   const fields = [];
 
@@ -405,7 +410,7 @@ function drawSetup() {
       update();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
-    fields.push(el('div', { className: 'sc-row' }, [input]));
+    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('globe'), input])]));
     if (!form.url) setTimeout(() => input.focus(), 0);
   } else if (form.mode === 'sitemap') {
     const sm = el('input', { type: 'text', className: 'sc-input', value: form.sitemap, placeholder: t('sc.sitemapPh'), spellcheck: false });
@@ -433,7 +438,7 @@ function drawSetup() {
         read.textContent = t('sc.readSitemap');
       }
     });
-    fields.push(el('div', { className: 'sc-row' }, [sm, read]));
+    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-url' }, [icon('sitemap'), sm]), read]));
     setTimeout(() => sm.focus(), 0);
   } else {
     const area = el('textarea', { value: form.urls, placeholder: t('sc.listPh'), spellcheck: false, rows: 7 });
@@ -454,22 +459,22 @@ function drawSetup() {
   };
   const profile = pick(
     t('pf.profile'),
-    ['mobile', 'desktop', 'both'].map((p) => [p, t(`pf.profile.${p}`)]),
+    ['mobile', 'desktop', 'both'].map((p) => [p, t(`pf.profile.${p}`), p]),
     form.profile,
     (p) => ((form.profile = p), redraw()),
   );
   const repeat = pick(
     t('pf.repeat'),
     [
-      [1, t('pf.repeat1')],
-      [3, t('pf.repeat3')],
+      [1, t('pf.repeat1'), 'once'],
+      [3, t('pf.repeat3'), 'repeat'],
     ],
     form.repeat === 3 ? 3 : 1,
     (n) => ((form.repeat = n), redraw()),
   );
   const compare = el('select', { ariaLabel: t('pf.compare') });
   compare.addEventListener('change', () => (form.compareWith = compare.value));
-  const compareField = field(t('pf.compare'), compare, t('pf.compareTitle'));
+  const compareField = field(t('pf.compare'), el('div', { className: 'sc-url' }, [icon('compare'), compare]), t('pf.compareTitle'));
   /** The earlier measurements of the site typed above; nothing to choose from, no field. */
   function fillCompare() {
     const site = hostOf(originOf(urls()[0]) || '', '');
@@ -513,7 +518,7 @@ function drawSetup() {
     } catch (err) {
       toast(err.message);
       start.disabled = false;
-      start.textContent = t('pf.start');
+      start.replaceChildren(...iconText('play', t('pf.start')));
     }
   });
 
@@ -538,7 +543,7 @@ function drawSetup() {
         options,
         el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [estimate, loginsNote]), start]),
       ]),
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('pf.history') }), historyBox]),
+      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('pf.history'))), historyBox]),
     ]),
   );
   update();
@@ -662,7 +667,7 @@ function buildResults(s) {
         el('div', { className: 'sc-filter' }, [filter, el('label', { className: 'toggle' }, [only, el('span', { textContent: t('pf.onlyProblems') })]), csv, zip]),
         body,
       ]),
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('pf.history') }), historyBox]),
+      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('pf.history'))), historyBox]),
     ]),
   );
   fillHistory(historyBox);

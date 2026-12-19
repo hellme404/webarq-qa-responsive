@@ -136,18 +136,21 @@ Hasil batch screenshot, Audit Situs, Lighthouse modul Performa, dan load test **
   - link logout, hapus (`delete`, `remove`, `hapus`), unsubscribe, dan tambah ke keranjang tidak pernah direquest atau di-crawl, supaya login tester tidak terputus dan data situs tidak berubah. Di hasil, link ini tampil sebagai Info "tidak direquest";
   - batas request link sama dengan cek link biasa (6 bersamaan, 2 per situs), dan 2 halaman dibuka bersamaan.
 - **Hasil:**
-  - kartu ringkasan: halaman dicek, link rusak, link perlu dicek, link ke staging/lokal, #anchor tanpa target, halaman dengan masalah security, halaman dengan masalah SEO, judul/description yang dipakai lebih dari satu halaman, halaman yang tersembunyi dari mesin pencari, halaman dengan masalah aksesibilitas serius;
-  - **Link bermasalah**: tiap link sekali beserta halaman tempat link itu muncul, dengan saringan teks, level, dan halaman;
-  - **Security header** per cek untuk seluruh situs (mis. "Content-Security-Policy · tidak ada · 40 dari 40 halaman"), karena header biasanya sama di semua halaman. Tombol **Halaman** menampilkan halaman mana saja yang bermasalah;
+  - **Yang harus diperbaiki dulu**: jumlah masalah dan maksimal lima temuan terpenting dari semua bagian. Klik satu temuan untuk langsung ke penjelasannya;
+  - **kartu per bagian** (sekaligus tab): Link, Security header, SEO & konten, Aksesibilitas, dan Halaman (bila lebih dari satu), masing-masing dengan pertanyaan yang dijawabnya dan jumlah masalah;
+  - **nilai 0–100** untuk Security header, SEO & konten, dan Aksesibilitas ([public/site-score.js](public/site-score.js)): 90 ke atas baik, 50–89 perlu perbaikan, di bawah 50 kurang. Cara hitungnya dijelaskan di tiap tab, dan tiap temuan menunjukkan berapa poin yang didapat bila diperbaiki (`+9 poin`). Yang opsional, `noindex`, dan `robots.txt` tidak mengurangi nilai. Nilai ini buatan tool ini, bukan nilai Lighthouse atau securityheaders.com;
+  - **rekomendasi per temuan** ([public/site-advice.js](public/site-advice.js)): apa yang ditemukan, kenapa penting, dan apa yang sebaiknya ditambah, dengan contoh kode yang bisa disalin. Urutannya **Perbaiki sekarang**, **Sebaiknya ditambah atau diperbaiki**, **Opsional**; yang sudah lolos dilipat di bawah. Tab Security header juga menyediakan semua header yang kurang sekaligus untuk Apache atau Nginx;
+  - **Link**: link bermasalah dikelompokkan menurut penyebabnya, tiap link sekali beserta halaman tempat link itu muncul, dengan saringan teks dan halaman;
+  - **Security header** per cek untuk seluruh situs (mis. "Content-Security-Policy · tidak ada · 40 dari 40 halaman"), karena header biasanya sama di semua halaman. Tombol **Lihat halaman** menampilkan halaman mana saja yang bermasalah;
   - **SEO & konten**:
     - `robots.txt` tiap situs: diblokir seluruhnya (`Disallow: /`), tidak ada, atau error 5xx (Google lalu tidak meng-crawl apa pun), beserta sitemap yang dicantumkan dan isi filenya;
     - **judul dan meta description yang sama** di lebih dari satu halaman (huruf besar/kecil dan spasi tidak dihitung), dengan daftar halamannya. Halaman yang canonical-nya menunjuk ke halaman lain tidak dihitung, karena halaman itu menyatakan dirinya salinan;
     - cek per halaman untuk seluruh situs, seperti di tab Security header: title, meta description, H1, `lang`, canonical, noindex (meta `robots` **dan** header `X-Robots-Tag`), diblokir `robots.txt`, canonical ke halaman lain, **alamat staging/lokal di canonical, hreflang, `og:url`, atau `og:image`**, Open Graph, Twitter card, hreflang, alt gambar, link tanpa teks, JSON-LD, favicon, mixed content, meta viewport. Cek responsif (scroll ke samping, teks kecil) tetap di panel Audit per perangkat;
     - noindex dan blokir `robots.txt` memang benar di situs staging; catatan di tab mengingatkan untuk memastikan keduanya hilang di situs live. Canonical yang menunjuk ke path yang sama di domain live (`staging.contoh.com/a` → `www.contoh.com/a`) dianggap normal;
-  - **Aksesibilitas**: aturan axe-core (WCAG 2.2 A/AA + best practice) untuk seluruh situs, urut dari dampak terberat lalu jumlah halaman, dengan jumlah elemen, contoh elemen dari satu halaman, dan tombol **Halaman**;
+  - **Aksesibilitas**: aturan axe-core (WCAG 2.2 A/AA + best practice) untuk seluruh situs, urut dari dampak terberat lalu jumlah halaman, dengan jumlah elemen, contoh elemen dari satu halaman, dan tombol **Lihat halaman**;
   - **Halaman**: status HTTP, chip security, link, SEO (plus tanda *tersembunyi* untuk noindex/robots.txt), dan aksesibilitas, kedalaman crawl. Klik satu baris untuk detail lengkap (semua cek security, semua link, #anchor, semua cek SEO, semua pelanggaran axe);
   - halaman yang rusak (4xx/5xx) tidak dicek lagi karena sudah tercatat sebagai link rusak, dan redirect ke halaman yang sudah ada (`/promo` → `/produk`) dicek sekali saja.
-- **Ekspor CSV** di tiap tab: `links.csv` di tab Link bermasalah, `security.csv` di tab Security header, `seo.csv` di tab SEO & konten (satu baris per halaman: title, description, berapa halaman lain yang memakai judul/description yang sama, H1, canonical, robots, robots.txt, hreflang, daftar masalah), `a11y.csv` di tab Aksesibilitas (satu baris per halaman dan aturan), `pages.csv` di tab Halaman. CSV berisi semua baris, bukan hanya yang lolos saringan.
+- **Ekspor CSV** di tiap tab: `links.csv` di tab Link, `security.csv` di tab Security header, `seo.csv` di tab SEO & konten (satu baris per halaman: title, description, berapa halaman lain yang memakai judul/description yang sama, H1, canonical, robots, robots.txt, hreflang, daftar masalah), `a11y.csv` di tab Aksesibilitas (satu baris per halaman dan aturan), `pages.csv` di tab Halaman. CSV berisi semua baris, bukan hanya yang lolos saringan.
 - **Riwayat**: hasil disimpan di server (lihat [Riwayat hasil](#riwayat-hasil)) dan tampil di **Pengecekan sebelumnya**. Pengecekan tetap berjalan walau modul atau tab ditutup, dan hasil terakhir dibuka lagi otomatis.
 
 ## Modul Performa
@@ -459,9 +462,10 @@ File utama:
 - [public/app.js](public/app.js): UI, pane perangkat, penerusan input, log
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
-- [public/sitecheck.js](public/sitecheck.js): halaman modul Audit Situs
+- [public/sitecheck.js](public/sitecheck.js), [public/site-advice.js](public/site-advice.js), [public/site-score.js](public/site-score.js): halaman modul Audit Situs, rekomendasi per temuan (EN dan ID), dan perhitungan nilai 0–100
 - [public/perf.js](public/perf.js), [public/loadtest.js](public/loadtest.js), [public/scenario.js](public/scenario.js), [public/jmx.js](public/jmx.js): halaman modul Performa, tab Lighthouse dan Load test, editor skenario load test, import test plan JMeter
 - [public/mobile.js](public/mobile.js), [public/mobile-lab.js](public/mobile-lab.js), [public/mobile-tests.js](public/mobile-tests.js), [public/mobile-strings.js](public/mobile-strings.js): halaman modul Aplikasi Mobile
+- [public/icons.js](public/icons.js): ikon garis untuk form Audit Situs dan Performa
 - [public/dom.js](public/dom.js): helper DOM, toast dan dialog
 - [tests/](tests/): unit test dan smoke test (`npm test`)
 - [Dockerfile](Dockerfile), [docker-compose.yml](docker-compose.yml), [.env.example](.env.example): server tim

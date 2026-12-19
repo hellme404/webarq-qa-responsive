@@ -19,6 +19,8 @@ import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitec
 import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
 import { newStats, record, mergeStats, percentile, statsView, stopReason, planFrom, encodeStats, decodeStats, verdictOf, contentTypeFor, LOAD_LIMITS } from '../server/loadtest.js';
 import { explainVerdict, errorKind } from '../public/load-verdict.js';
+import { ADVICE_STRINGS, ADVICE_KEYS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, a11yAdvice } from '../public/site-advice.js';
+import { securityScore, seoScore, a11yScore, scoreLevel } from '../public/site-score.js';
 import { readJmx, parseXml, csvWithHeader, JMX_FUNCTIONS } from '../public/jmx.js';
 import { fill, refsOf, isVarName, parseJsonPath, jsonPathValues, parseJsonCheck, valueText, parseStatusList, statusIn, parseCsv, newJar, storeCookies, cookieHeader, cookieValue, maskText, maskHeaders, maskResponseHeaders, shownValue, runRegex, MASK, FUNCTIONS } from '../server/scenario.js';
 import { createStore, openStores, historySettings } from '../server/store.js';
@@ -1142,4 +1144,92 @@ test('accessibility totals: rules by impact, then by pages; pages with serious i
   assert.equal(t.rules[0].sample.u, 0);
   assert.deepEqual(a11yBrief(pages[0].a11y), { state: 'done', rules: 2, elements: 5, worst: 'critical' });
   assert.deepEqual(a11yBrief(pages[3].a11y), { state: 'error', error: 'timeout' });
+});
+
+/* ---------- Site Audit: recommendations and scores ---------- */
+
+const auditRow = (id, level, n = 1, extra = {}) => ({ id, counts: { fail: 0, warn: 0, info: 0, pass: 0, [level]: n }, pages: {}, sample: { id, level, ...extra } });
+
+test('site advice: every finding has a title, a reason and a recommendation in both languages', () => {
+  for (const lang of ['en', 'id']) {
+    for (const key of ADVICE_KEYS) for (const part of ['title', 'why', 'fix']) assert.ok(ADVICE_STRINGS[lang][`adv.${key}.${part}`], `${lang} ${key} ${part}`);
+    assert.deepEqual(Object.entries(ADVICE_STRINGS[lang]).filter(([, v]) => /[{}]/.test(v)), [], 'i18n.js would fill in braces');
+  }
+});
+
+test('site advice: every check and rule the server knows leads to an existing text', () => {
+  const known = (a, what) => assert.ok(ADVICE_KEYS.includes(a?.key), `${what}: ${a?.key}`);
+  const served = (url) => analyzeSecurity({ url, chain: [{ url, status: 200, headers: {} }] }).checks.map((c) => c.id);
+  const ids = [...new Set([...served('http://a.test/'), ...served('https://a.test/'), 'https', 'httpRedirect', 'tls', 'hsts', 'csp', 'frame', 'nosniff', 'referrer', 'permissions', 'cookies', 'leak', 'cors'])];
+  for (const id of ids) for (const level of ['fail', 'warn', 'info']) known(securityAdvice({ id, level, value: null }), id);
+  for (const id of ['viewport', 'viewportZoom', 'title', 'description', 'h1', 'lang', 'canonical', 'robots', 'og', 'twitter', 'hreflang', 'imgAlt', 'linkText', 'structuredData', 'favicon', 'mixedContent', 'robotsTxt', 'canonicalOther', 'stagingMeta']) {
+    for (const level of ['fail', 'warn', 'info']) known(seoAdvice({ id, level, value: null }), id);
+  }
+  for (const id of ['button-name', 'label', 'color-contrast', 'region', 'a-rule-of-next-year']) known(a11yAdvice({ id }), id);
+});
+
+test('site advice: the recommendation fits what was found', () => {
+  assert.equal(securityAdvice({ id: 'hsts', level: 'warn', value: null }).key, 'sec.hsts');
+  assert.equal(securityAdvice({ id: 'hsts', level: 'warn', value: 'max-age=60' }).key, 'sec.hsts.short');
+  assert.equal(securityAdvice({ id: 'csp', level: 'warn', value: 'x', examples: ['unsafe_inline'] }).key, 'sec.csp.unsafe');
+  assert.equal(securityAdvice({ id: 'tls', level: 'fail', value: { error: 'CERT_HAS_EXPIRED' } }).key, 'sec.tls.expired');
+  assert.match(securityAdvice({ id: 'leak', level: 'warn', examples: ['server: nginx/1.18.0', 'x-powered-by: PHP/8.1'] }).code, /expose_php = Off[^]*server_tokens off/);
+  assert.equal(seoAdvice({ id: 'h1', level: 'warn', value: 3 }).key, 'seo.h1.many');
+  // Only the tags that are missing, with the values of the page, safe to paste.
+  assert.equal(seoAdvice({ id: 'og', level: 'fail', examples: ['og:title', 'og:url'] }, { url: 'https://a.test/x?utm=1', title: 'A "B" <C>' }).code, '<meta property="og:title" content="A &quot;B&quot; &lt;C>">\n<meta property="og:url" content="https://a.test/x">');
+  assert.equal(robotsAdvice({ status: 200, blocksAll: true }).key, 'seo.robotsfile.blocked');
+  assert.equal(robotsAdvice({ status: 503 }).key, 'seo.robotsfile.broken');
+  assert.equal(robotsAdvice({ status: 200, sitemaps: ['x'] }).key, null);
+});
+
+test('site advice: missing headers as settings for Apache and Nginx', () => {
+  const checks = [{ id: 'hsts', level: 'warn', value: null }, { id: 'nosniff', level: 'warn', value: null }, { id: 'frame', level: 'pass', value: 'DENY' }, { id: 'csp', level: 'warn', value: "script-src *", examples: ['wildcard'] }];
+  assert.equal(headerSnippet(checks, 'apache'), 'Header always set Strict-Transport-Security "max-age=31536000"\nHeader always set X-Content-Type-Options "nosniff"');
+  assert.match(headerSnippet(checks, 'nginx'), /^add_header Strict-Transport-Security "max-age=31536000" always;\n/);
+  assert.equal(headerSnippet(checks.slice(1), 'nginx'), null, 'one header alone is in its own recommendation');
+});
+
+test('site advice: problem links by what has to be done, broken ones first', () => {
+  const groups = groupLinks([
+    { url: 'a', level: 'warn', reasons: ['forbidden'] },
+    { url: 'b', level: 'fail', reasons: ['dns'] },
+    { url: 'c', level: 'fail', reasons: ['not_found', 'redirect'] },
+    { url: 'd', level: 'fail', reasons: ['not_found', 'staging'] },
+    { url: 'e', level: 'fail', reasons: ['CERT_HAS_EXPIRED'] },
+  ]);
+  assert.deepEqual(groups.map((g) => [g.id, g.links.length]), [['staging', 1], ['not_found', 1], ['tls', 1], ['network', 1], ['forbidden', 1]]);
+});
+
+test('site score: security', () => {
+  const ids = ['https', 'httpRedirect', 'tls', 'hsts', 'csp', 'frame', 'nosniff', 'referrer', 'permissions', 'cookies', 'leak', 'cors'];
+  const all = (change = {}) => ids.map((id) => change[id] || auditRow(id, 'pass'));
+  assert.equal(securityScore([]), null);
+  assert.deepEqual(securityScore(all()), { score: 100, gain: {} });
+  assert.equal(securityScore(all({ referrer: auditRow('referrer', 'info') })).score, 100, 'optional items cost nothing');
+  const weak = securityScore(all({ csp: auditRow('csp', 'warn', 1, { value: 'x' }) })).score;
+  const missing = securityScore(all({ csp: auditRow('csp', 'warn') }));
+  assert.ok(missing.score < weak && weak < 100);
+  assert.equal(missing.gain.csp, 100 - missing.score, 'fixing the only finding gives the full score');
+  assert.equal(securityScore(all({ tls: auditRow('tls', 'fail') })).score, 49, 'a problem to fix now is never "needs work"');
+});
+
+test('site score: SEO ignores what is right on staging, counts duplicates', () => {
+  const pages = { fail: 0, warn: 0, pass: 4 };
+  const none = { title: { groups: [] }, description: { groups: [] } };
+  const checks = [auditRow('title', 'pass', 4), auditRow('robots', 'warn', 4), auditRow('robotsTxt', 'warn', 4)];
+  assert.equal(seoScore({ checks, pages, duplicates: none }).score, 100);
+  const dup = seoScore({ checks, pages, duplicates: { ...none, title: { groups: [{ pageCount: 2 }] } } });
+  assert.ok(dup.score < 100);
+  assert.equal(dup.gain.dupTitle, 100 - dup.score);
+  assert.equal(seoScore({ checks: [], pages: { fail: 0, warn: 0, pass: 0 }, duplicates: none }), null);
+});
+
+test('site score: accessibility', () => {
+  const pages = { issues: 1, clean: 3 };
+  assert.equal(a11yScore({ rules: [], pages: { issues: 0, clean: 0 } }), null);
+  assert.equal(a11yScore({ rules: [], pages }).score, 100);
+  const minor = a11yScore({ rules: [{ id: 'a', impact: 'minor', pageCount: 1 }], pages }).score;
+  assert.ok(minor < 100 && minor >= 90);
+  assert.equal(a11yScore({ rules: [{ id: 'a', impact: 'serious', pageCount: 1 }], pages }).score, 89, 'a serious problem is never "good"');
+  assert.deepEqual([90, 89, 50, 49].map(scoreLevel), ['good', 'fair', 'fair', 'poor']);
 });
