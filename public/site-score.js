@@ -11,7 +11,8 @@
  */
 
 const SECURITY = { https: 25, httpRedirect: 10, tls: 15, hsts: 10, csp: 15, frame: 10, nosniff: 5, referrer: 3, permissions: 2, cookies: 10, leak: 5, cors: 5 };
-// Not here: noindex and robots.txt (right on a staging site), and what is only optional.
+// Not here: noindex, nofollow and robots.txt (right on a staging site), sitemap.xml (one per site, not
+// per page), and what is only optional.
 const SEO = { title: 15, description: 10, h1: 10, lang: 5, canonical: 8, viewport: 10, viewportZoom: 10, og: 8, imgAlt: 10, linkText: 8, mixedContent: 8, stagingMeta: 10, favicon: 3, structuredData: 3 };
 const DUPLICATES = { dupTitle: 8, dupDescription: 5 };
 const IMPACT = { critical: 0.25, serious: 0.15, moderate: 0.05, minor: 0.02 };

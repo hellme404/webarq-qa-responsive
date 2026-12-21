@@ -1,16 +1,20 @@
 /* SEO & content and accessibility of a whole site, for the Site Audit module (server/sitecheck.js).
  *
  * The checks inside one page are the audit panel's (server/audit.js, run without the responsive
- * ones). This file adds what needs the server or more than one page: robots.txt, the X-Robots-Tag
+ * ones). This file adds what needs the server or more than one page: robots.txt, sitemap.xml, the X-Robots-Tag
  * header, a staging address left in the canonical / hreflang / Open Graph tags, a canonical that
  * points at another page, titles and descriptions used on more than one page, and axe results per
- * rule across pages. Everything here is pure except fetchRobots. */
+ * rule across pages. Everything here is pure except fetchRobots and fetchSitemaps. */
 
+import zlib from 'node:zlib';
 import { isStagingHost } from './links.js';
 
 const MAX_ROBOTS_BYTES = 500 * 1024; // what Google reads of a robots.txt
 const ROBOTS_TEXT_KEPT = 4000; // shown in the report
 const IMPACT_RANK = { critical: 0, serious: 1, moderate: 2, minor: 3 };
+const MAX_SITEMAPS = 50; // files read per site
+const MAX_SITEMAP_URLS = 50_000;
+const MAX_SITEMAP_BYTES = 50 * 1024 * 1024; // the sitemap protocol's own limit, unpacked
 const LEVEL_RANK = { fail: 3, warn: 2, info: 1, pass: 0 };
 
 /* ---------------- robots.txt ---------------- */
@@ -105,7 +109,156 @@ export async function fetchRobots(request, origin) {
   }
 }
 
+/* ---------------- sitemap.xml ---------------- */
+
+const xmlText = (s) => s.replace(/&(amp|lt|gt|quot|apos);/g, (_, e) => ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[e]);
+
+/** One sitemap file → { kind: 'index'|'urls'|'feed', locs }; null when it is not a sitemap. */
+export function parseSitemap(text) {
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  const root = s.match(/<(?:\w+:)?(urlset|sitemapindex|rss|feed)\b/i)?.[1].toLowerCase();
+  if (root === 'urlset' || root === 'sitemapindex') {
+    const locs = [...s.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]]+?)\s*(?:\]\]>)?\s*<\/loc>/gi)].map((m) => xmlText(m[1]));
+    return { kind: root === 'urlset' ? 'urls' : 'index', locs };
+  }
+  if (root) return { kind: 'feed', locs: [] }; // RSS and Atom are allowed too, but only list what is new
+  const lines = s.split(/\r?\n/).map((l) => l.trim()).filter(Boolean); // a plain list of addresses
+  return lines.length && lines.every((l) => /^https?:\/\/\S+$/i.test(l)) ? { kind: 'urls', locs: lines } : null;
+}
+
+/** The same page on the live and the staging host, with or without a final slash. */
+const pathKey = (url) => {
+  try {
+    const u = new URL(url);
+    let path = u.pathname;
+    try {
+      path = decodeURI(path);
+    } catch {
+      /* keep it encoded */
+    }
+    return (path.replace(/\/+$/, '') || '/') + u.search;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * What the report says about the sitemap of one site.
+ * @param {{ origin: string, listed?: boolean, files?: string[], failed?: object[], urls?: string[], partial?: boolean }} r
+ *   files: the sitemaps read; failed: [{ url, status, error }]; partial: not every address is known
+ */
+export function sitemapReport({ origin, listed = false, files = [], failed = [], urls = [], partial = false }) {
+  const site = hostOf(origin).replace(/^www\./, '');
+  const others = urls.filter((u) => hostOf(u).replace(/^www\./, '') !== site);
+  // The sitemap of a staging site normally names the live domain.
+  const foreign = isStagingHost(hostOf(origin)) ? [] : others;
+  const staging = foreign.filter((u) => isStagingHost(hostOf(u)));
+  const rest = foreign.filter((u) => !isStagingHost(hostOf(u)));
+  return {
+    origin,
+    url: files[0] || failed[0]?.url || `${origin}/sitemap.xml`,
+    state: files.length ? 'found' : failed.length ? 'broken' : 'missing',
+    listed,
+    files: files.length,
+    urls: urls.length,
+    partial,
+    failed: failed.slice(0, 10),
+    failedCount: failed.length,
+    staging: { n: staging.length, examples: staging.slice(0, 5) },
+    otherHost: { n: rest.length, examples: rest.slice(0, 5) },
+  };
+}
+
+/**
+ * Read the sitemaps of a site: those robots.txt names, otherwise /sitemap.xml and /sitemap_index.xml.
+ * @returns {Promise<{ report: object, has: (url: string) => boolean }>} `has`: is this page in it?
+ */
+export async function fetchSitemaps(request, origin, listed = [], { stopped = () => false } = {}) {
+  const files = [];
+  const failed = [];
+  const urls = new Set();
+  const seen = new Set();
+  let partial = false;
+
+  const read = async (url, named) => {
+    let status = null;
+    try {
+      const res = await request.get(url, { timeout: 15_000, maxRedirects: 5, failOnStatusCode: false });
+      status = res.status();
+      let body = res.ok() ? await res.body() : null;
+      if (body?.[0] === 0x1f && body[1] === 0x8b) body = zlib.gunzipSync(body, { maxOutputLength: MAX_SITEMAP_BYTES });
+      const map = body && parseSitemap(body.toString('utf8'));
+      if (map) return { url, map };
+      // Nobody promised a sitemap at this address: a 404, or the site's own "not found" page, is no error.
+      if (!named && (body || status === 404 || status === 410)) return null;
+      return { url, status, error: body ? 'not_sitemap' : null };
+    } catch (err) {
+      return { url, status, error: String(err?.message || err).split('\n')[0].slice(0, 200) };
+    }
+  };
+
+  const readAll = async (start, named) => {
+    let queue = start.map((url) => ({ url, named }));
+    while (queue.length && !stopped()) {
+      const room = MAX_SITEMAPS - files.length - failed.length;
+      const fresh = queue.filter(({ url }) => !seen.has(url) && seen.add(url));
+      if (fresh.length > room) partial = true;
+      queue = [];
+      const batch = fresh.slice(0, Math.max(0, room));
+      for (let i = 0; i < batch.length && !stopped(); i += 4) {
+        for (const r of await Promise.all(batch.slice(i, i + 4).map((x) => read(x.url, x.named)))) {
+          if (!r) continue;
+          if (!r.map) {
+            failed.push(r);
+            partial = true;
+            continue;
+          }
+          files.push(r.url);
+          if (r.map.kind === 'feed') partial = true;
+          else if (r.map.kind === 'index') queue.push(...r.map.locs.map((url) => ({ url, named: true })));
+          else
+            for (const u of r.map.locs) {
+              if (urls.size < MAX_SITEMAP_URLS) urls.add(u);
+              else partial = true;
+            }
+        }
+      }
+    }
+  };
+
+  const absolute = listed.flatMap((u) => {
+    try {
+      const url = new URL(u, origin);
+      return /^https?:$/.test(url.protocol) ? [url.href] : [];
+    } catch {
+      return [];
+    }
+  });
+  await readAll(absolute, true);
+  if (!files.length) await readAll([`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`], false);
+  const keys = new Set([...urls].map(pathKey));
+  return { report: sitemapReport({ origin, listed: listed.length > 0, files, failed, urls: [...urls], partial: partial || stopped() }), has: (url) => keys.has(pathKey(url)) };
+}
+
+/** Crawled pages against the sitemap: hidden pages it lists, and pages for search engines it leaves out. */
+export function sitemapPages(report, pages) {
+  const own = pages.filter((p) => p.seo?.state === 'done' && typeof p.inSitemap === 'boolean' && hostOf(p.finalUrl || p.url) === hostOf(report.origin));
+  return {
+    hidden: own.filter((p) => p.inSitemap && isHidden(p.seo)).map((p) => p.u),
+    // With part of the sitemap unread, "not in it" would be a guess.
+    absent: report.partial || !report.urls ? [] : own.filter((p) => !p.inSitemap && !isHidden(p.seo) && !p.seo.facts.canonicalOther).map((p) => p.u),
+    pages: own.length,
+  };
+}
+
 /* ---------------- One page ---------------- */
+
+/** "googlebot: noindex, max-snippet:-1" → ['noindex', 'max-snippet:-1']: the rules, without the crawler's name. */
+const robotsWords = (value) =>
+  String(value || '')
+    .toLowerCase()
+    .split(',')
+    .map((w) => w.trim().replace(/^[\w-]+\s*:\s*(?=(noindex|nofollow|index|follow)$)/, ''));
 
 /** Same page, on any host: a staging page's canonical normally names the live domain. */
 const samePage = (a, b) => {
@@ -138,16 +291,27 @@ export function pageSeo(seo, { url, headers = {}, rules = null }) {
   const facts = { ...seo.facts };
   const byId = (id) => checks.find((c) => c.id === id);
 
+  // "none" is short for "noindex, nofollow".
+  const tag = robotsWords(facts.robots);
+  if (tag.includes('none') && byId('robots')) Object.assign(byId('robots'), { level: 'warn', value: facts.robots });
+
   // noindex can also come from the server, in the X-Robots-Tag header.
   const header = headers['x-robots-tag'];
   if (header) {
     facts.robotsHeader = String(header).slice(0, 200);
-    if (/\b(noindex|none)\b/i.test(header)) {
+    if (robotsWords(header).some((w) => w === 'none' || /\bnoindex\b/.test(w))) {
       const robots = byId('robots');
       const value = [robots?.value, `X-Robots-Tag: ${facts.robotsHeader}`].filter(Boolean).join(', ');
       if (robots) Object.assign(robots, { level: 'warn', value });
       else checks.push({ id: 'robots', level: 'warn', value });
     }
+  }
+
+  // nofollow: search engines do not go on to the pages this one links to.
+  if (byId('robots')) {
+    const says = (value) => robotsWords(value).some((w) => w === 'none' || /\bnofollow\b/.test(w));
+    const from = [says(facts.robots) && facts.robots, says(header) && `X-Robots-Tag: ${facts.robotsHeader}`].filter(Boolean);
+    checks.push(from.length ? { id: 'follow', level: 'warn', value: from.join(', ') } : { id: 'follow', level: 'pass' });
   }
 
   // robots.txt keeps search engines away from this page.

@@ -404,6 +404,9 @@ function lighthouseSection(pane) {
   return el('section', { className: 'audit-section lh' }, parts);
 }
 
+/** Lighthouse writes milliseconds as "md" in Indonesian; the rest of this tool, and developers, write "ms". */
+const msText = (s) => String(s ?? '').replace(/(\d)(\s*)md\b/g, '$1$2ms');
+
 /** Scores, metrics and what to fix of one Lighthouse summary. Also used by the Performa module. */
 export function lighthouseResult(pane, r) {
   const time = new Date(r.at).toLocaleTimeString(document.documentElement.lang || undefined, { hour: '2-digit', minute: '2-digit' });
@@ -418,10 +421,10 @@ export function lighthouseResult(pane, r) {
     el(
       'div',
       { className: 'lh-metrics' },
-      r.metrics.map((m) => el('div', { className: `lh-metric ${lhMetricClass(m.score)}` }, [el('small', { textContent: m.title }), el('strong', { textContent: m.value || '–' })])),
+      r.metrics.map((m) => el('div', { className: `lh-metric ${lhMetricClass(m.score)}` }, [el('small', { textContent: m.title }), el('strong', { textContent: msText(m.value) || '–' })])),
     ),
   );
-  const list = (items) => el('ul', { className: 'lh-list' }, items.map((i) => el('li', { className: lhMetricClass(i.score) }, [el('span', { textContent: i.title }), i.value ? el('small', { textContent: i.value }) : null])));
+  const list = (items) => el('ul', { className: 'lh-list' }, items.map((i) => el('li', { className: lhMetricClass(i.score) }, [el('span', { textContent: i.title }), i.value ? el('small', { textContent: msText(i.value) }) : null])));
   if (r.performance.length) out.push(el('details', { className: 'audit-v', open: true }, [el('summary', {}, [el('span', { className: 'audit-v-title', textContent: t('lh.fixFirst') }), el('small', { textContent: String(r.performance.length) })]), list(r.performance)]));
   for (const cat of ['accessibility', 'best-practices', 'seo']) {
     const items = r.issues[cat] || [];

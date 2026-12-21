@@ -5,11 +5,12 @@
  * or closes the tab; the last one is picked up again from sessionStorage. */
 
 import { t, addStrings, getLang } from './i18n.js';
-import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
+import { el, toast, openModal, serverFetch, historyList, keepFresh, hostOf } from './dom.js';
 import { icon, iconText } from './icons.js';
 import { resultHero, barTrack } from './result-parts.js';
 import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
+import { reportButton, reportPart, partId, dataUrl } from './report-html.js';
 import { initLoad, renderLoad } from './loadtest.js';
 
 export const PERF_ICON =
@@ -53,6 +54,14 @@ addStrings({
     'pf.comparedWith': ({ time }) => `Compared with the measurement of ${time}`,
     'pf.zip': 'ZIP (CSV + reports)',
     'pf.new': 'New measurement',
+    'pf.reportTitle': 'Performance report',
+    'pf.items': 'Details per measurement',
+    'pf.itemsLead': 'What Lighthouse measured on each page, and what to fix first.',
+    'pf.overChip': '{value} · limit {limit}',
+    'pf.fullReport': 'Save the full Lighthouse report of this page',
+    'pf.fullInZip': 'The full Lighthouse reports are in the ZIP export of the tool.',
+    'pf.notMeasured': ({ n, total }) => `The speed could not be measured in ${n} of ${total} measurement${total === 1 ? '' : 's'}`,
+    'pf.notMeasuredNote': 'There is no performance score, LCP, CLS or TBT for these, so this report says nothing about their speed. The other scores do count. Measure again before drawing conclusions.',
     'pf.stat.over': 'below the limits',
     'pf.stat.regress': 'fell 10+ points',
     'pf.res.median': 'median of 3 runs',
@@ -96,10 +105,8 @@ addStrings({
     'pf.detail': 'Lighthouse',
     'pf.device': ({ device, w, h }) => `${device} · ${w}×${h}`,
     'pf.runs': ({ list }) => `Performance of the 3 runs: ${list} (the median is shown)`,
-    'pf.overTitle': 'Below the limits',
-    'pf.overRow': ({ what, value, limit }) => `${what}: ${value} (limit ${limit})`,
+    'pf.overTitle': 'Misses the limit',
     'pf.regressTitle': 'Fell since the earlier measurement',
-    'pf.regressRow': ({ what, before, after }) => `${what}: ${before} → ${after}`,
     'pf.withinLimits': 'Within all limits.',
     'pf.openReport': 'Open the full report',
     'pf.downloadReport': 'Download report',
@@ -146,6 +153,14 @@ addStrings({
     'pf.comparedWith': ({ time }) => `Dibandingkan dengan pengukuran ${time}`,
     'pf.zip': 'ZIP (CSV + laporan)',
     'pf.new': 'Pengukuran baru',
+    'pf.reportTitle': 'Laporan Performance',
+    'pf.items': 'Detail tiap pengukuran',
+    'pf.itemsLead': 'Hasil ukur Lighthouse di setiap halaman, dan apa yang perlu diperbaiki lebih dulu.',
+    'pf.overChip': '{value} · batas {limit}',
+    'pf.fullReport': 'Simpan laporan Lighthouse lengkap halaman ini',
+    'pf.fullInZip': 'Laporan Lighthouse lengkap ada di ekspor ZIP di alat ini.',
+    'pf.notMeasured': 'Kecepatan tidak berhasil diukur di {n} dari {total} pengukuran',
+    'pf.notMeasuredNote': 'Skor performa, LCP, CLS, dan TBT untuk pengukuran ini kosong, jadi laporan ini belum bisa menyimpulkan apa pun soal kecepatannya. Skor lainnya tetap berlaku. Ukur ulang sebelum mengambil kesimpulan.',
     'pf.stat.over': 'di bawah batas',
     'pf.stat.regress': 'turun 10+ poin',
     'pf.res.median': 'median dari 3 run',
@@ -189,10 +204,8 @@ addStrings({
     'pf.detail': 'Lighthouse',
     'pf.device': ({ device, w, h }) => `${device} · ${w}×${h}`,
     'pf.runs': ({ list }) => `Performa dari 3 run: ${list} (yang tampil adalah median)`,
-    'pf.overTitle': 'Di bawah batas',
-    'pf.overRow': ({ what, value, limit }) => `${what}: ${value} (batas ${limit})`,
+    'pf.overTitle': 'Belum memenuhi batas',
     'pf.regressTitle': 'Turun sejak pengukuran sebelumnya',
-    'pf.regressRow': ({ what, before, after }) => `${what}: ${before} → ${after}`,
     'pf.withinLimits': 'Memenuhi semua batas.',
     'pf.openReport': 'Buka laporan lengkap',
     'pf.downloadReport': 'Unduh laporan',
@@ -215,6 +228,7 @@ let ctx = { root: null, visible: () => false, badge: () => {}, show: () => {} };
 let current = null; // latest summary from the server
 let history = [];
 let historyInfo = null; // how long the server keeps results
+let fillSetup = null; // fills the history of the form on screen
 let pollTimer = null;
 let ticker = null;
 let view = null; // the results skeleton, built once per measurement
@@ -292,6 +306,7 @@ export function initPerf(c) {
     header,
     segmented,
   });
+  keepFresh(refreshHistory, () => ctx.visible() && tool === 'lighthouse');
   const id = sessionStorage.getItem(SESSION_KEY);
   if (id) load(id, { quiet: true });
 }
@@ -378,13 +393,16 @@ function setTool(next) {
   view = null;
 }
 
+/** Read the history again. The list is filled in place: drawing the whole form would lose what is being typed. */
 function refreshHistory() {
   api('/perfs')
     .then((res) => {
+      const same = JSON.stringify([res.checks, res.history]) === JSON.stringify([history, historyInfo]);
       history = res.checks;
       historyInfo = res.history || null;
-      if (ctx.visible() && !current) draw();
-      else if (view?.history) fillHistory(view.history);
+      if (same) return;
+      if (current) view?.history && fillHistory(view.history);
+      else fillSetup?.();
     })
     .catch(() => {});
 }
@@ -548,6 +566,7 @@ function drawSetup() {
       ui.problems = false;
       updateBadge();
       draw();
+      refreshHistory(); // the new one on top
       schedulePoll();
     } catch (err) {
       toast(err.message);
@@ -567,6 +586,10 @@ function drawSetup() {
   }
 
   const historyBox = el('div', { className: 'sc-history' });
+  fillSetup = () => {
+    fillHistory(historyBox);
+    fillCompare();
+  };
   fillHistory(historyBox);
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
@@ -666,6 +689,7 @@ function buildResults(s) {
     draw();
     refreshHistory();
   });
+  const report = reportButton(() => perfReport(current));
   const csv = el('a', { className: 'btn small ghost sc-export', href: `/api/perf/${s.id}/lighthouse.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: 'lighthouse.csv' }), download: '' });
   const zip = el('a', { className: 'btn small ghost', href: `/api/perf/${s.id}/zip`, textContent: t('pf.zip'), download: '' });
 
@@ -678,7 +702,7 @@ function buildResults(s) {
       ['history', timeLabel(s.createdAt)],
       ...(s.compare ? [['compare', t('pf.comparedWith', { time: timeLabel(s.compare.createdAt) })]] : []),
     ],
-    actions: [cancel, again],
+    actions: [cancel, report, again],
   });
   const issues = el('div', { className: 'pf-issues' });
   hero.box.append(issues);
@@ -700,7 +724,7 @@ function buildResults(s) {
 
   const body = el('div', { className: 'pf-table-wrap' });
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), hero, now: hero.status, issues, profiles, cancel, again, zip, body, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), hero, now: hero.status, issues, profiles, limits, cancel, again, report, zip, body, history: historyBox, sig: {}, measured: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
@@ -725,6 +749,7 @@ function drawResults() {
   v.hero.set(outcome(s));
   v.cancel.hidden = s.status !== 'running';
   v.again.hidden = s.status === 'running';
+  v.report.hidden = s.status === 'running' || !s.items.some((it) => it.scores);
   v.zip.hidden = !s.items.some((it) => it.scores);
   const state = [s.status, s.done, s.current?.i];
   const once = (key, sig, fill) => {
@@ -733,7 +758,14 @@ function drawResults() {
   };
   once('top', state, () => {
     v.issues.replaceChildren(...issueRows(s));
-    v.profiles.replaceChildren(...s.profiles.map((p) => profileCard(s, p)));
+    v.profiles.replaceChildren(
+      ...s.profiles.map((p) => {
+        const n = s.items.filter((it) => it.profile === p && it.scores).length;
+        const arrived = v.measured[p] === 0 && n > 0; // the first scores while someone is watching: fill the charts
+        v.measured[p] = n;
+        return profileCard(s, p, { arrived });
+      }),
+    );
   });
   once('table', [ui, state], () => v.body.replaceChildren(table(s)));
 }
@@ -758,7 +790,9 @@ function outcome(s) {
   };
 }
 
-const placeText = (it) => `${pathOf(it.url)} · ${t(`pf.profile.${it.profile}`)}`;
+/** "/about", or the name of the site for its home page. */
+const pageName = (url) => ((path) => (path === '/' ? hostOf(url, url) : path))(pathOf(url) || url);
+const placeText = (it) => `${pageName(it.url)} · ${t(`pf.profile.${it.profile}`)}`;
 
 /** Every limit that is missed somewhere: what it is, the worst value, and what to do about it. */
 function issueRows(s) {
@@ -769,7 +803,7 @@ function issueRows(s) {
     el('h4', { textContent: t('pf.res.improve') }),
     ...rows.map(({ id, hits }) => {
       const worst = hits[0];
-      return el('button', { type: 'button', className: 'pf-issue', title: t('pf.res.open'), onclick: () => openItem(current, worst.it.i) }, [
+      const row = el('button', { type: 'button', className: 'pf-issue', title: t('pf.res.open'), onclick: () => openItem(current, worst.it.i) }, [
         el('span', { className: 'pf-issue-value' }, [el('strong', { textContent: limitText(id, worst.value) }), el('small', { textContent: t('lt.meter.limit', { limit: limitText(id, worst.limit) }) })]),
         el('span', { className: 'pf-issue-text' }, [
           el('strong', { textContent: t(`pf.name.${id}`) }),
@@ -778,6 +812,8 @@ function issueRows(s) {
         ]),
         icon('next'),
       ]);
+      row.dataset.to = partId('item', worst.it.i);
+      return row;
     }),
   ];
 }
@@ -785,8 +821,12 @@ function issueRows(s) {
 const RING = { good: 'good', avg: 'fair', bad: 'poor', na: 'none' };
 const scoreRing = (score, big = false) => el('span', { className: `sa-ring ${RING[scoreClass(score)]}${big ? ' big' : ''}`, style: `--p:${score ?? 0}` }, [el('strong', { textContent: score ?? '–' })]);
 
-/** The four scores and three metrics of the phone or the desktop; with more pages, their average. */
-function profileCard(s, p) {
+/**
+ * The four scores and three metrics of the phone or the desktop; with more pages, their average.
+ * While the first page is measured the charts move, and they fill when its scores `arrived`.
+ */
+function profileCard(s, p, { arrived = false } = {}) {
+  const busy = s.items.some((it) => it.profile === p && it.status === 'running');
   const done = s.items.filter((it) => it.profile === p && it.scores);
   const mean = (k) => {
     const vals = done.map((it) => it.metrics[k]).filter((x) => typeof x === 'number');
@@ -799,11 +839,20 @@ function profileCard(s, p) {
     const top = Math.max(limit / 0.6, (value ?? 0) * 1.02);
     return el('li', { className: value === null ? '' : value > limit ? 'fail' : 'pass', title: t(`pf.about.${k}`) }, [el('span', { textContent: t(`pf.name.${k}`) }), barTrack((value ?? 0) / top, limit / top), el('b', { textContent: metricText(k, value) })]);
   };
-  return el('section', { className: 'sc-card pf-profile-card' }, [
-    el('h3', {}, [...iconText(p, t(`pf.profile.${p}`)), el('small', { textContent: done.length > 1 ? t('pf.res.average', { n: done.length }) : done.length ? '' : t('pf.res.waiting') })]),
+  const state = [done.length > 1 ? t('pf.res.average', { n: done.length }) : '', busy ? t('pf.item.running') : done.length ? '' : t('pf.res.waiting')].filter(Boolean).join(' · ');
+  return el('section', { className: `sc-card pf-profile-card${busy && !done.length ? ' measuring' : ''}${arrived ? ' arrived' : ''}`, ariaBusy: String(busy) }, [
+    el('h3', {}, [...iconText(p, t(`pf.profile.${p}`)), busy ? spinner() : null, el('small', { textContent: state })].filter(Boolean)),
     el('div', { className: 'pf-rings' }, CATS.map((c, n) => el('div', { className: n ? '' : 'main' }, [scoreRing(score(c), !n), el('span', { textContent: t(`lh.cat.${c}`) })]))),
     el('ul', { className: 'pf-metrics' }, METRIC_KEYS.map(metric)),
   ]);
+}
+
+const spinner = () => el('i', { className: 'spinner pf-spin', ariaHidden: 'true' });
+
+function openButton(it) {
+  const b = el('button', { type: 'button', className: 'icon-btn sm', title: t('pf.res.open'), ariaLabel: `${t('pf.res.open')}: ${placeText(it)}` }, icon('next'));
+  b.dataset.to = partId('item', it.i); // where the HTML report has it
+  return b;
 }
 
 const isProblem = (it) => it.over?.length || it.regress?.length || it.status === 'error';
@@ -848,17 +897,24 @@ function table(s) {
           ...METRIC_KEYS.map((k) =>
             el('td', { className: `num pf-metric${overIds.has(k) ? ' over' : ''}` }, [el('span', { textContent: metricText(k, it.metrics[k]) }), delta(it.metrics[k], it.before?.metrics?.[k], k)].filter(Boolean)),
           ),
-          el('td', { className: 'pf-open' }, el('button', { type: 'button', className: 'icon-btn sm', title: t('pf.res.open'), ariaLabel: `${t('pf.res.open')}: ${placeText(it)}` }, icon('next'))),
+          el('td', { className: 'pf-open' }, openButton(it)),
         ]
-      : [el('td', { className: `pf-state ${it.status}`, colSpan: CATS.length + METRIC_KEYS.length + 1, textContent: it.status === 'error' ? `${t('pf.item.error')}: ${it.error || ''}` : t(`pf.item.${it.status}`) })];
-    const path = pathOf(it.url) || it.url;
+      : it.status === 'running'
+        ? [...CATS, ...METRIC_KEYS].map(() => el('td', { className: 'num' }, [el('i', { className: 'pf-wait', ariaHidden: 'true' })])).concat(el('td'))
+        : [el('td', { className: `pf-state ${it.status}`, colSpan: CATS.length + METRIC_KEYS.length + 1, textContent: it.status === 'error' ? `${t('pf.item.error')}: ${it.error || ''}` : t(`pf.item.${it.status}`) })];
     const tr = el('tr', { className: first ? 'pf-first' : '' }, [
-      first && el('td', { className: 'sc-url', rowSpan: next < 0 ? rows.length - n : next - n }, [el('strong', { textContent: path === '/' ? hostOf(it.url, it.url) : path }), el('small', { textContent: it.url })]),
-      el('td', { className: 'pf-profile' }, el('span', {}, iconText(it.profile, t(`pf.profile.${it.profile}`)))),
+      first && el('td', { className: 'sc-url', rowSpan: next < 0 ? rows.length - n : next - n }, [el('strong', { textContent: pageName(it.url) }), el('small', { textContent: it.url })]),
+      el('td', { className: 'pf-profile' }, [
+        el('span', {}, iconText(it.profile, t(`pf.profile.${it.profile}`))),
+        it.status === 'running' ? el('small', {}, [spinner(), t('pf.item.running')]) : null,
+      ].filter(Boolean)),
       ...cells,
     ]);
     // The button in the last cell does the same for the keyboard: its click ends up here too.
-    if (it.scores) tr.addEventListener('click', () => openItem(s, it.i));
+    if (it.scores) {
+      tr.dataset.to = partId('item', it.i);
+      tr.addEventListener('click', () => openItem(s, it.i));
+    }
     else tr.classList.add('static');
     return tr;
   });
@@ -869,7 +925,7 @@ function table(s) {
 
 async function openItem(s, i) {
   const it = s.items[i];
-  const m = openModal({ title: `${t('pf.detail')} · ${pathOf(it.url)} · ${t(`pf.profile.${it.profile}`)}`, className: 'audit-modal bchk-modal' });
+  const m = openModal({ title: placeText(it), className: 'audit-modal bchk-modal' });
   m.body.replaceChildren(el('p', { className: 'modal-note', textContent: t('sc.loading') }));
   let d;
   try {
@@ -879,24 +935,85 @@ async function openItem(s, i) {
     return;
   }
   const href = `/api/perf/${s.id}/report/${i}`;
-  const out = [
+  m.body.replaceChildren(
+    itemDetails(
+      d,
+      el('div', { className: 'audit-tools lh-actions' }, [
+        el('a', { className: 'btn small', href, target: '_blank', rel: 'noopener', textContent: t('pf.openReport') }),
+        el('a', { className: 'btn small ghost', href: `${href}?download=1`, textContent: t('pf.downloadReport') }),
+      ]),
+    ),
+  );
+}
+
+/** One measurement in full; `actions`: how to get at Lighthouse's own report. */
+function itemDetails(d, actions) {
+  const over = d.over || [];
+  // The three metrics with a limit, written as everywhere else in this module (Lighthouse rounds them its own way).
+  const metrics = d.result.metrics.map((m) => (METRIC_OF[m.id] && typeof m.numeric === 'number' ? { ...m, value: metricText(METRIC_OF[m.id], m.numeric) } : m));
+  const parts = lighthouseResult({ currentUrl: null }, { ...d.result, metrics });
+  const lists = parts.filter((x) => x.classList.contains('audit-v'));
+  const main = d.result.performance.length ? lists.slice(0, 1) : [];
+  const rest = lists.slice(main.length);
+  const chip = (what, text) => el('li', {}, [el('strong', { textContent: what }), el('span', { textContent: text })]);
+  const meta = [
     el('div', { className: 'sc-detail-meta' }, [
       el('a', { href: d.url, target: '_blank', rel: 'noopener noreferrer', textContent: d.url }),
       d.finalUrl && d.finalUrl !== d.url ? el('span', { textContent: t('sc.finalUrl', { url: d.finalUrl }) }) : null,
       el('span', { textContent: t('pf.device', { device: d.device.name, w: d.device.viewport.width, h: d.device.viewport.height }) }),
       d.runScores ? el('span', { textContent: t('pf.runs', { list: d.runScores.join(', ') }) }) : null,
     ]),
-    el('div', { className: 'audit-tools lh-actions' }, [
-      el('a', { className: 'btn small', href, target: '_blank', rel: 'noopener', textContent: t('pf.openReport') }),
-      el('a', { className: 'btn small ghost', href: `${href}?download=1`, textContent: t('pf.downloadReport') }),
-    ]),
-  ];
-  if (d.over?.length) {
-    out.push(el('h4', { textContent: t('pf.overTitle') }), el('ul', { className: 'lh-list pf-over-list' }, d.over.map((o) => el('li', { className: 'bad' }, [el('span', { textContent: t('pf.overRow', { what: whatText(o.id), value: limitText(o.id, o.value), limit: limitText(o.id, o.limit) }) })]))));
-  } else out.push(el('p', { className: 'audit-ok', textContent: t('pf.withinLimits') }));
-  if (d.regress?.length) {
-    out.push(el('h4', { textContent: t('pf.regressTitle') }), el('ul', { className: 'lh-list pf-over-list' }, d.regress.map((x) => el('li', { className: 'bad' }, [el('span', { textContent: t('pf.regressRow', { what: whatText(x.id), before: x.before, after: x.after }) })]))));
+    actions,
+  ].filter(Boolean);
+  return el('div', { className: 'pf-detail lh' }, [
+    el('div', { className: 'pf-detail-head' }, meta),
+    ...parts.filter((x) => !lists.includes(x) && !x.classList.contains('lh-meta')),
+    over.length
+      ? el('div', { className: 'pf-misses' }, [el('h4', { textContent: t('pf.overTitle') }), el('ul', {}, over.map((o) => chip(whatText(o.id), t('pf.overChip', { value: limitText(o.id, o.value), limit: limitText(o.id, o.limit) }))))])
+      : el('p', { className: 'audit-ok', textContent: t('pf.withinLimits') }),
+    d.regress?.length ? el('div', { className: 'pf-misses' }, [el('h4', { textContent: t('pf.regressTitle') }), el('ul', {}, d.regress.map((x) => chip(whatText(x.id), `${x.before} → ${x.after}`)))]) : null,
+    lists.length ? el('div', { className: `pf-lists${main.length && rest.length ? ' two' : ''}` }, [main.length ? el('div', {}, main) : null, rest.length ? el('div', {}, rest) : null].filter(Boolean)) : null,
+    parts.find((x) => x.classList.contains('lh-meta')),
+  ].filter(Boolean));
+}
+
+const METRIC_OF = { 'largest-contentful-paint': 'lcp', 'cumulative-layout-shift': 'cls', 'total-blocking-time': 'tbt' };
+
+/* ---------- The HTML report ---------- */
+
+const REPORT_FILES = 10; // Lighthouse's own reports (about 1 MB each) put into the file
+
+/** The cards, the table and the details of every measurement, one under the other: for saveReport(). */
+async function perfReport(s) {
+  const done = s.items.filter((it) => it.scores);
+  const embed = done.length <= REPORT_FILES;
+  const details = [];
+  for (const it of done) {
+    const [d, file] = await Promise.all([api(`/perf/${s.id}/item/${it.i}`), embed ? dataUrl(`/api/perf/${s.id}/report/${it.i}`, 'text/html') : null]);
+    const link = file ? el('a', { className: 'btn small rp-file', href: file, download: `lighthouse-${hostOf(it.url)}-${it.profile}-${it.i}.html`, textContent: t('pf.fullReport') }) : null;
+    const head = el('summary', {}, [
+      ...iconText(it.profile, placeText(it)),
+      el('span', { className: 'rp-scores' }, CATS.map((c) => el('span', { className: `rp-score ${scoreClass(it.scores[c])}` }, [el('small', { textContent: t(`lh.cat.${c}`) }), el('b', { textContent: it.scores[c] ?? '–' })]))),
+    ]);
+    head.dataset.title = placeText(it); // of the dialog a row opens
+    details.push(el('details', { className: 'rp-item rp-card', id: partId('item', it.i), open: done.length <= 2 }, [head, itemDetails(d, link)]));
   }
-  out.push(el('section', { className: 'audit-section lh' }, lighthouseResult({ currentUrl: null }, d.result)));
-  m.body.replaceChildren(...out.filter(Boolean));
+  const blind = done.filter((it) => typeof it.scores.performance !== 'number').length;
+  const warning = blind ? el('section', { className: 'sc-card sa-first warn' }, [el('h3', { textContent: t('pf.notMeasured', { n: blind, total: done.length }) }), el('p', { className: 'sc-note', textContent: t('pf.notMeasuredNote') })]) : null;
+  const kept = { ...ui };
+  Object.assign(ui, { filter: '', problems: false });
+  const all = table(s);
+  Object.assign(ui, kept);
+  return {
+    kind: 'performance',
+    title: t('pf.reportTitle'),
+    url: s.items[0].url,
+    time: timeLabel(s.createdAt),
+    about: s.profiles.map((p) => t(`pf.profile.${p}`)).join(' + '),
+    top: [warning, view.hero.box, view.profiles],
+    parts: [
+      reportPart('table', t('pf.res.table'), t('pf.res.tableLead'), [all, view.limits.cloneNode(true)]),
+      reportPart('details', t('pf.items'), t('pf.itemsLead'), [embed ? null : el('p', { className: 'modal-note', textContent: t('pf.fullInZip') }), ...details]),
+    ],
+  };
 }

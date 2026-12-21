@@ -40,6 +40,7 @@ const PATHS = {
   // Actions and the rest
   next: '<path d="M9 6l6 6-6 6"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
+  download: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4.5 20h15"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 1.8"/>',
 };
 

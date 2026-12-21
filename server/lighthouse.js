@@ -108,7 +108,9 @@ async function runJob(job) {
     acceptInsecureCerts: true, // staging servers often use self-signed certs
     defaultViewport: null,
     // --no-sandbox: what Playwright uses too (the sandbox needs privileges a container lacks).
-    args: ['--no-sandbox', '--ignore-certificate-errors', '--disable-dev-shm-usage', '--no-first-run'],
+    // No spare renderer: a page that must open in a new process (Cross-Origin-Opener-Policy) would
+    // start in one the trace does not watch yet, and Lighthouse then finds no start (NO_NAVSTART).
+    args: ['--no-sandbox', '--ignore-certificate-errors', '--disable-dev-shm-usage', '--no-first-run', '--disable-features=SpareRendererForSitePerProcess'],
   });
   job.browser = browser;
   if (job.state === 'cancelled') await browser.close().catch(() => {});

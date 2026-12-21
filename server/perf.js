@@ -82,9 +82,10 @@ export function overLimits(result, limits = LIMITS) {
   return over;
 }
 
-/** The run with the median performance score (of 2, the lower one). */
+/** The run with the median performance score (of 2, the lower one). A run without one only counts when no run has it. */
 export function medianRun(results) {
-  const sorted = [...results].sort((a, b) => (a.scores?.performance ?? -1) - (b.scores?.performance ?? -1));
+  const measured = results.filter((r) => typeof r.scores?.performance === 'number');
+  const sorted = (measured.length ? measured : [...results]).sort((a, b) => (a.scores?.performance ?? -1) - (b.scores?.performance ?? -1));
   return sorted[Math.floor((sorted.length - 1) / 2)];
 }
 

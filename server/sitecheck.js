@@ -5,10 +5,11 @@
  * agent) so links added by scripts are found too. Links are checked from the server through one
  * shared checker (every URL once per run, at most LINK_PER_HOST requests at a time per site); the
  * security headers come from an ordinary request per page (server/security.js). SEO and axe run in
- * the open page (server/audit.js); robots.txt, duplicates across pages and the totals are in
+ * the open page (server/audit.js); robots.txt, sitemap.xml, duplicates across pages and the totals are in
  * server/seo.js. Finished checks are saved like batches (server/store.js). */
 
 import crypto from 'node:crypto';
+import { request as playwrightRequest } from 'playwright';
 import { resolveDevice } from './devices.js';
 import { openDevicePage, credentialsFor, sanitizeAuthList, sanitizeStorageState, normalizeUrl, CodedError } from './session.js';
 import { createProbe } from './probe.js';
@@ -16,7 +17,7 @@ import { checkSecurity } from './security.js';
 import { collectLinksInPage, createLinkChecker, checkCollectedLinks, isUnsafeLink, MAX_LINKS_PER_PAGE } from './links.js';
 import { createStore, keepMs } from './store.js';
 import { auditForSite, AXE_VERSION } from './audit.js';
-import { fetchRobots, pageSeo, seoLevel, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from './seo.js';
+import { fetchRobots, fetchSitemaps, sitemapPages, pageSeo, seoLevel, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from './seo.js';
 
 export const MAX_PAGES = Math.max(1, Math.min(2000, Number(process.env.SITECHECK_MAX_PAGES || 500)));
 const PAGE_CONCURRENCY = Math.max(1, Number(process.env.SITECHECK_CONCURRENCY || 2)); // pages rendered at once
@@ -26,7 +27,7 @@ const DEFAULT_DEVICE = 'desktop-1440';
 
 // Running checks in memory, finished ones on disk. Passwords, cookies and the live crawl state
 // (browser pages, link checker, pending requests) are not saved.
-const SAVED = ['id', 'status', 'createdAt', 'finishedAt', 'mode', 'start', 'startKey', 'maxPages', 'checks', 'locale', 'userAgent', 'pages', 'skipped', 'robots'];
+const SAVED = ['id', 'status', 'createdAt', 'finishedAt', 'mode', 'start', 'startKey', 'maxPages', 'checks', 'locale', 'userAgent', 'pages', 'skipped', 'robots', 'sitemaps'];
 const store = createStore('sitecheck', {
   entry: (j) => {
     const s = totals(j);
@@ -44,12 +45,20 @@ const store = createStore('sitecheck', {
     };
   },
   toDisk: (j) => ({ ...pick(j, SAVED), device: pick(j.device, ['id', 'name', 'viewport', 'category']) }),
-  fromDisk: (data) => ({ robots: [], ...data, cancelled: false }),
+  fromDisk: (data) => ({ robots: [], sitemaps: [], ...data, cancelled: false }),
 });
 
 const httpError = (status, code, params, message) => Object.assign(new CodedError(code, params, message), { status });
 const firstLine = (err) => String(err?.message || err).split('\n')[0].slice(0, 300);
 const isAbort = (err) => err?.name === 'AbortError' || /cancelled|aborted/i.test(String(err?.message));
+
+const originOf = (url) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return null;
+  }
+};
 
 /* ---------------- Crawl scope ---------------- */
 
@@ -130,6 +139,8 @@ export function createSiteCheck(body = {}) {
     skipped: 0, // pages found by the crawl past maxPages
     robots: [], // robots.txt of each site in the run (SEO)
     robotsReq: new Map(), // origin → pending fetchRobots
+    sitemaps: [], // sitemap.xml of each site in the run (SEO)
+    inSitemap: new Map(), // origin → is this page in its sitemap?
     work: [],
     abort: new AbortController(),
     cancelled: false,
@@ -195,6 +206,10 @@ async function run(job) {
   await Promise.all(Array.from({ length: PAGE_CONCURRENCY }, worker));
   for (const p of job.pages) if (p.status === 'pending') p.status = 'cancelled';
   await Promise.allSettled(job.work);
+  for (const p of job.pages) {
+    const has = p.seo?.state === 'done' && job.inSitemap.get(originOf(p.finalUrl));
+    if (has) p.inSitemap = has(p.finalUrl);
+  }
   job.status = job.cancelled ? 'cancelled' : 'done';
   job.finishedAt = Date.now();
   await store.finish(job);
@@ -315,23 +330,38 @@ async function auditVisit(job, tab, page, response) {
 
 /** robots.txt of a page's site, fetched once per run and origin (with the crawl's login). */
 async function robotsOf(job, tab, url) {
-  let origin;
-  try {
-    origin = new URL(url).origin;
-  } catch {
-    return null;
-  }
+  const origin = originOf(url);
+  if (!origin) return null;
   if (!job.robotsReq.has(origin)) {
     if (job.robotsReq.size >= 10) return null; // a list of many sites: the first ten
     job.robotsReq.set(
       origin,
       fetchRobots(tab.context().request, origin).then((r) => {
         job.robots.push({ origin, ...r });
+        job.work.push(readSitemaps(job, origin, r.sitemaps));
         return r;
       }),
     );
   }
   return job.robotsReq.get(origin);
+}
+
+/** The sitemap of a site, next to the crawl: with its own connection, since the pages' browsers come and go. */
+async function readSitemaps(job, origin, listed) {
+  const ctx = await playwrightRequest.newContext({
+    ignoreHTTPSErrors: true,
+    userAgent: job.userAgent,
+    httpCredentials: credentialsFor(job.auth, origin),
+    storageState: job.storageState,
+  });
+  try {
+    const { report, has } = await fetchSitemaps(ctx, origin, listed, { stopped: () => job.cancelled });
+    if (job.cancelled) return;
+    job.sitemaps.push(report);
+    if (report.state === 'found') job.inSitemap.set(origin, has);
+  } finally {
+    await ctx.dispose().catch(() => {});
+  }
 }
 
 /* ---------------- Read / cancel ---------------- */
@@ -465,6 +495,11 @@ export function summary(j) {
           description: { groups: t.seo.duplicates.description.slice(0, GROUPS_SHOWN).map(groupView), total: t.seo.duplicates.description.length, pages: t.seo.duplicates.description.reduce((n, g) => n + g.pages.length, 0) },
         },
         robots: (j.robots || []).map((r) => pick(r, ['origin', 'url', 'status', 'error', 'level', 'blocksAll', 'sitemaps', 'text', 'truncated'])),
+        sitemaps: (j.sitemaps || []).map((r) => {
+          const x = sitemapPages(r, j.pages);
+          const list = (us) => ({ pages: us.slice(0, 50), total: us.length });
+          return { ...r, hidden: list(x.hidden), absent: list(x.absent), compared: x.pages };
+        }),
       },
     }),
     ...(j.checks.a11y && {
@@ -547,7 +582,7 @@ export function securityCsv(j) {
 
 /** One row per page: its title, description, headings and indexing, the SEO problems, and the pages it shares a title or description with. */
 export function seoCsv(j) {
-  const head = ['page', 'http_status', 'title', 'title_length', 'title_shared_with', 'description', 'description_length', 'description_shared_with', 'h1_count', 'h1', 'canonical', 'robots', 'robots_txt', 'lang', 'hreflang', 'problems', 'to_check', 'error'];
+  const head = ['page', 'http_status', 'title', 'title_length', 'title_shared_with', 'description', 'description_length', 'description_shared_with', 'h1_count', 'h1', 'canonical', 'robots', 'robots_txt', 'in_sitemap', 'lang', 'hreflang', 'problems', 'to_check', 'error'];
   const lines = [head.join(',')];
   const t = seoTotals(j.pages);
   const sharedWith = (groups) => {
@@ -560,7 +595,7 @@ export function seoCsv(j) {
   for (const p of j.pages) {
     if (!p.seo) continue;
     if (p.seo.state !== 'done') {
-      lines.push([p.url, p.http ?? '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', p.seo.error || p.seo.state].map(csv).join(','));
+      lines.push([p.url, p.http ?? '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', p.seo.error || p.seo.state].map(csv).join(','));
       continue;
     }
     const f = p.seo.facts;
@@ -581,6 +616,7 @@ export function seoCsv(j) {
         f.canonical || '',
         [f.robots, f.robotsHeader && `X-Robots-Tag: ${f.robotsHeader}`].filter(Boolean).join(', '),
         f.robotsTxt || '',
+        typeof p.inSitemap === 'boolean' ? (p.inSitemap ? 'yes' : 'no') : '',
         f.lang || '',
         (f.hreflang || []).map((h) => `${h.lang} ${h.href}`).join(' | '),
         ids('fail'),

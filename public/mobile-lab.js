@@ -112,6 +112,25 @@ export async function startAgain(serial) {
   m.redraw();
 }
 
+/**
+ * Start a phone by hand. When there is no room for it, the phone that is on the longest makes place.
+ * The server refuses to turn off a phone that a tester on another computer or an automatic test is using.
+ */
+async function startByHand(body) {
+  const start = () => m.api('/mobile/virtual', { body });
+  try {
+    return await start();
+  } catch (err) {
+    if (err.code !== 'mb_virtual_full') throw err;
+    lab = await m.api('/mobile/lab');
+    const old = lab.phones.filter((p) => p.model !== body.model || p.api !== body.api).sort((a, b) => a.at - b.at)[0];
+    if (!old) throw err;
+    toast(t('mb.lab.makeRoom', { phone: `${old.title} · Android ${old.android}` }), 'info');
+    await m.api(`/mobile/virtual/${encodeURIComponent(old.name)}?take=1`, { method: 'DELETE' });
+    return start();
+  }
+}
+
 /** Run something on a click, then look at the server again. */
 const act = (label, fn, cls, props = {}) =>
   Object.assign(
@@ -140,11 +159,11 @@ export function labPanel() {
   if (!lab) return [el('div', { className: 'sc-card' }, [lead(t('mb.loading'))])];
   return [
     opening && openingCard(),
+    lab.phones.length > 0 && runningCard(),
     result && resultCard(),
     apkCard(),
     phonesCard(),
     runCard(),
-    lab.phones.length > 0 && runningCard(),
     historyCard(),
   ].filter(Boolean);
 }
@@ -363,7 +382,7 @@ function runCard() {
   const hand = act(
     t('mb.lab.openApp'),
     async () => {
-      setOpening((await m.api('/mobile/virtual', { body: { ...phones[0], apk: pick.apk, fast: pick.fast } })).name);
+      setOpening((await startByHand({ ...phones[0], apk: pick.apk, fast: pick.fast })).name);
       m.top();
     },
     'primary',
@@ -400,7 +419,7 @@ function runCard() {
   ]);
 }
 
-/** Phones that run now: each takes memory, so they can be stopped. */
+/** Phones that run now, on top so nobody misses them: each takes memory, so they can be stopped. */
 function runningCard() {
   const auto = result?.status === 'running' ? result.phones.find((p) => ['starting', 'testing'].includes(p.state))?.serial : null;
   return card(
@@ -409,10 +428,11 @@ function runningCard() {
       el('div', { className: 'mb-row' }, [
         el('div', { className: 'mb-row-main' }, [el('strong', { textContent: `${p.title} · Android ${p.android}` }), el('small', { textContent: p.state === 'starting' ? t('mb.lab.booting', { t: clock(Date.now() - p.at) }) : p.serial })]),
         el('span', { className: `mb-state ${p.state === 'ready' ? 'ok' : 'wait'}`, textContent: t(p.serial === auto ? 'mb.lab.inTest' : `mb.lab.state.${p.state}`) }),
-        p.state === 'ready' && btn(t(p.serial === auto ? 'mb.lab.watch' : 'mb.use'), () => m.open(p.serial), 'small primary'),
-        p.serial !== auto && p.state !== 'stopping' && act(t('mb.lab.stopPhone'), () => (setOpening(null), m.api(`/mobile/virtual/${encodeURIComponent(p.name)}`, { method: 'DELETE' })), 'small'),
+        p.state === 'ready' && btn(t(p.serial === auto ? 'mb.lab.watch' : 'mb.use'), () => m.open(p.serial), 'primary'),
+        p.serial !== auto && p.state !== 'stopping' && act(t('mb.lab.stopPhone'), () => (setOpening(null), m.api(`/mobile/virtual/${encodeURIComponent(p.name)}`, { method: 'DELETE' })), 'mb-off'),
       ]),
     ),
+    'mb-active',
   );
 }
 

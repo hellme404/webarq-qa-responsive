@@ -4,12 +4,13 @@
  * module or closes the tab; the last one is picked up again from sessionStorage. */
 
 import { t, addStrings, getLang } from './i18n.js';
-import { el, toast, openModal, serverFetch, historyList, hostOf } from './dom.js';
+import { el, toast, openModal, serverFetch, historyList, keepFresh, hostOf } from './dom.js';
 import { icon, iconText } from './icons.js';
 import { loadAuth, startExtras, originOf } from './logins.js';
 import { securityChecks, securityHead, secValue, netError, linkRow, anchorRows } from './checks.js';
 import { checkView, checkValue, violationView, IMPACT_ORDER } from './audit.js';
-import { ADVICE_STRINGS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, a11yAdvice, impactLevel } from './site-advice.js';
+import { ADVICE_STRINGS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, sitemapAdvice, a11yAdvice, impactLevel } from './site-advice.js';
+import { reportButton, reportPart, partId } from './report-html.js';
 import { securityScore, seoScore, a11yScore, scoreLevel } from './site-score.js';
 
 export const SITECHECK_ICON =
@@ -64,7 +65,6 @@ addStrings({
     'sc.runningLinks': 'Checking links… {done} / {total}',
     'sc.done': ({ n }) => `Done: ${n} page${n === 1 ? '' : 's'} checked`,
     'sc.cancelled': ({ n }) => `Cancelled: ${n} page${n === 1 ? '' : 's'} checked`,
-    'sc.meta': '{start} · {mode} · {time}',
     'sc.metaCrawl': 'crawl, at most {n} pages',
     'sc.metaList': 'list of pages',
     'sc.skipped': ({ n }) => `The crawl found ${n} more page${n === 1 ? '' : 's'} past the limit; they were not checked. Run again with a higher limit to include them.`,
@@ -96,7 +96,7 @@ addStrings({
     'sa.score': 'Score {n} of 100 · {level}',
     'sa.how': 'How is this score worked out?',
     'sa.how.security': 'Every check has a weight: HTTPS counts most, then the certificate and the script rules (CSP), then the other headers. What passes counts in full, what is weak counts half, what is missing counts nothing, averaged over the pages. Optional items cost no points. With something under "Fix now" the score is never above 49. From 90 is good, from 50 needs work.',
-    'sa.how.seo': 'Every check has a weight: the title counts most, then the description, the main heading, the phone settings and picture descriptions. What passes counts in full, what is weak counts half, what is wrong or missing counts nothing, averaged over the pages. Optional items, noindex and robots.txt cost no points, because hiding a staging site is right. From 90 is good, from 50 needs work.',
+    'sa.how.seo': 'Every check has a weight: the title counts most, then the description, the main heading, the phone settings and picture descriptions. What passes counts in full, what is weak counts half, what is wrong or missing counts nothing, averaged over the pages. Optional items, noindex, nofollow, robots.txt and sitemap.xml cost no points, because hiding a staging site is right. From 90 is good, from 50 needs work.',
     'sa.how.a11y': 'Starts at 100. Every broken rule takes off a part: up to 25% for a critical one, 15% for a serious one, 5% for a moderate one and 2% for a minor one, less when only some pages have it. With a critical or serious problem the score is never above 89. An automatic check finds only part of the problems, so also try the page with the keyboard.',
     'sa.gain': '+{n} points',
     'sa.gainTitle': 'Fixing only this raises the score by {n} points',
@@ -116,8 +116,27 @@ addStrings({
     'sa.why': 'Why it matters',
     'sa.do': 'Recommendation',
     'sa.showPages': 'Show pages',
+    'sa.reportTitle': 'Site Audit report',
+    'sa.onThese': ({ n }) => `On ${n === 1 ? 'this page' : `these ${n} pages`}`,
+    'sa.perPage': 'Details per page',
+    'sa.perPageLead': 'Every check of every page, for whoever fixes it. Open a page to see it.',
+    'sa.perPageCut': 'Only the first {n} of {total} pages; the exports in the tool have all of them.',
     'sa.example': 'Show the elements',
     'sa.axe': '{help} · {impact} · {elements}',
+    'sa.facts': 'Sitemap, index / follow and CSP',
+    'sa.fact.sitemap': 'sitemap.xml',
+    'sa.fact.index': 'Index / follow',
+    'sa.fact.csp': 'CSP (script rules)',
+    'sa.fact.there': 'Present',
+    'sa.fact.allowed': 'Allowed',
+    'sa.fact.absent': 'Missing',
+    'sa.fact.look': 'Needs a look',
+    'sa.fact.unknown': 'Not checked',
+    'sa.fact.unknownNote': 'This result has no data about it. Run a new check to see it.',
+    'sa.fact.tag': 'Robots tag: {value}',
+    'sa.fact.noTag': 'No robots tag, so search engines may index the page and follow its links.',
+    'sa.fact.cspOk': 'It limits which scripts may run.',
+    'sa.fact.onPages': '{title} · {n} of {total} pages',
     'sa.passed': ({ n }) => `${n} check${n === 1 ? '' : 's'} passed`,
     'sa.copy': 'Copy',
     'sa.copied': 'Copied',
@@ -150,6 +169,15 @@ addStrings({
     'sc.dupPages': ({ n }) => `${n} pages`,
     'sc.dupMore': 'Only the first {n} are listed here; seo.csv has every page.',
     'sc.a11yExample': 'Example from {url}',
+    'sc.sitemap': 'sitemap.xml · {origin}',
+    'sc.sitemapOk': ({ urls, files }) => `${urls} page${urls === 1 ? '' : 's'} listed in ${files} sitemap file${files === 1 ? '' : 's'}`,
+    'sc.sitemapNone': 'No sitemap at /sitemap.xml or /sitemap_index.xml, and robots.txt names none.',
+    'sc.sitemapNot': '{url}: this is not a sitemap',
+    'sc.sitemapHttp': '{url}: HTTP {status}',
+    'sc.sitemapError': '{url}: {error}',
+    'sc.sitemapHosts': ({ n }) => `${n} address${n === 1 ? '' : 'es'}, for example:`,
+    'sc.sitemapPages': '{n} of {total} checked pages',
+    'chk.follow': 'Links may be followed (no nofollow)',
     'chk.robotsTxt': 'Not blocked by robots.txt',
     'chk.canonicalOther': 'Canonical points to another page',
     'chk.stagingMeta': 'No staging address in canonical, hreflang or Open Graph',
@@ -231,7 +259,6 @@ addStrings({
     'sc.runningLinks': 'Mengecek link… {done} / {total}',
     'sc.done': 'Selesai: {n} halaman dicek',
     'sc.cancelled': 'Dibatalkan: {n} halaman dicek',
-    'sc.meta': '{start} · {mode} · {time}',
     'sc.metaCrawl': 'crawl, maksimal {n} halaman',
     'sc.metaList': 'daftar halaman',
     'sc.skipped': ({ n }) => `Crawl menemukan ${n} halaman lagi di luar batas; halaman itu tidak dicek. Jalankan lagi dengan batas lebih besar untuk menyertakannya.`,
@@ -263,7 +290,7 @@ addStrings({
     'sa.score': 'Nilai {n} dari 100 · {level}',
     'sa.how': 'Bagaimana nilai ini dihitung?',
     'sa.how.security': 'Tiap cek punya bobot: HTTPS paling besar, lalu sertifikat dan aturan script (CSP), lalu header lainnya. Yang lolos dihitung penuh, yang lemah setengah, yang tidak ada nol, dirata-rata untuk semua halaman. Yang opsional tidak mengurangi nilai. Selama masih ada isi di "Perbaiki sekarang", nilainya paling tinggi 49. Mulai 90 baik, mulai 50 perlu perbaikan.',
-    'sa.how.seo': 'Tiap cek punya bobot: judul paling besar, lalu description, judul utama (H1), pengaturan layar HP, dan keterangan gambar. Yang lolos dihitung penuh, yang lemah setengah, yang salah atau tidak ada nol, dirata-rata untuk semua halaman. Yang opsional, noindex, dan robots.txt tidak mengurangi nilai, karena menyembunyikan situs staging memang benar. Mulai 90 baik, mulai 50 perlu perbaikan.',
+    'sa.how.seo': 'Tiap cek punya bobot: judul paling besar, lalu description, judul utama (H1), pengaturan layar HP, dan keterangan gambar. Yang lolos dihitung penuh, yang lemah setengah, yang salah atau tidak ada nol, dirata-rata untuk semua halaman. Yang opsional, noindex, nofollow, robots.txt, dan sitemap.xml tidak mengurangi nilai, karena menyembunyikan situs staging memang benar. Mulai 90 baik, mulai 50 perlu perbaikan.',
     'sa.how.a11y': 'Dimulai dari 100. Tiap aturan yang dilanggar mengurangi sebagian: sampai 25% untuk yang kritis, 15% untuk yang serius, 5% untuk yang sedang, dan 2% untuk yang ringan, lebih sedikit bila hanya terjadi di beberapa halaman. Selama ada masalah kritis atau serius, nilainya paling tinggi 89. Cek otomatis hanya menemukan sebagian masalah, jadi coba juga halamannya dengan keyboard.',
     'sa.gain': '+{n} poin',
     'sa.gainTitle': 'Memperbaiki ini saja menaikkan nilai {n} poin',
@@ -283,8 +310,27 @@ addStrings({
     'sa.why': 'Kenapa penting',
     'sa.do': 'Rekomendasi',
     'sa.showPages': 'Lihat halaman',
+    'sa.reportTitle': 'Laporan Site Audit',
+    'sa.onThese': ({ n }) => `Di ${n} halaman ini`,
+    'sa.perPage': 'Rincian per halaman',
+    'sa.perPageLead': 'Semua pengecekan di setiap halaman, untuk yang memperbaiki. Buka satu halaman untuk melihat isinya.',
+    'sa.perPageCut': 'Hanya {n} halaman pertama dari {total}; ekspor di alat ini memuat semuanya.',
     'sa.example': 'Lihat elemennya',
     'sa.axe': '{help} · {impact} · {elements}',
+    'sa.facts': 'Sitemap, index / follow, dan CSP',
+    'sa.fact.sitemap': 'sitemap.xml',
+    'sa.fact.index': 'Index / follow',
+    'sa.fact.csp': 'CSP (aturan script)',
+    'sa.fact.there': 'Ada',
+    'sa.fact.allowed': 'Diizinkan',
+    'sa.fact.absent': 'Tidak ada',
+    'sa.fact.look': 'Perlu dicek',
+    'sa.fact.unknown': 'Belum dicek',
+    'sa.fact.unknownNote': 'Hasil ini belum punya datanya. Jalankan cek baru untuk melihatnya.',
+    'sa.fact.tag': 'Tag robots: {value}',
+    'sa.fact.noTag': 'Tidak ada tag robots, jadi mesin pencari boleh mengindeks halaman dan mengikuti link-nya.',
+    'sa.fact.cspOk': 'Sudah membatasi script yang boleh jalan.',
+    'sa.fact.onPages': '{title} · {n} dari {total} halaman',
     'sa.passed': '{n} cek sudah lolos',
     'sa.copy': 'Salin',
     'sa.copied': 'Tersalin',
@@ -317,6 +363,15 @@ addStrings({
     'sc.dupPages': '{n} halaman',
     'sc.dupMore': 'Hanya {n} pertama yang ditampilkan di sini; seo.csv berisi semua halaman.',
     'sc.a11yExample': 'Contoh dari {url}',
+    'sc.sitemap': 'sitemap.xml · {origin}',
+    'sc.sitemapOk': '{urls} halaman tercantum di {files} file sitemap',
+    'sc.sitemapNone': 'Tidak ada sitemap di /sitemap.xml maupun /sitemap_index.xml, dan robots.txt tidak mencantumkannya.',
+    'sc.sitemapNot': '{url}: ini bukan sitemap',
+    'sc.sitemapHttp': '{url}: HTTP {status}',
+    'sc.sitemapError': '{url}: {error}',
+    'sc.sitemapHosts': '{n} alamat, contohnya:',
+    'sc.sitemapPages': '{n} dari {total} halaman yang dicek',
+    'chk.follow': 'Link boleh diikuti (tanpa nofollow)',
     'chk.robotsTxt': 'Tidak diblokir robots.txt',
     'chk.canonicalOther': 'Canonical menunjuk ke halaman lain',
     'chk.stagingMeta': 'Tidak ada alamat staging di canonical, hreflang, atau Open Graph',
@@ -365,9 +420,11 @@ let ctx = { root: null, devices: () => [], visible: () => false, badge: () => {}
 let current = null; // latest summary from the server
 let history = [];
 let historyInfo = null; // how long the server keeps results
+let fillSetup = null; // fills the history of the form on screen
 let pollTimer = null;
 let view = null; // the results skeleton, built once per check
 const ui = { tab: 'links', filter: '', page: '', limit: LIST_LIMIT, server: 'apache', headers: false };
+let reporting = false; // drawing for the HTML report: nothing can be clicked there, so everything is written out
 const form = loadForm();
 
 function loadForm() {
@@ -424,6 +481,7 @@ const parseUrls = (text) =>
  */
 export function initSiteCheck(c) {
   ctx = { ...ctx, ...c };
+  keepFresh(refreshHistory, ctx.visible);
   const id = sessionStorage.getItem(SESSION_KEY);
   if (id) load(id, { quiet: true });
 }
@@ -497,13 +555,16 @@ function updateBadge() {
   ctx.badge(current?.status === 'running' ? `${current.pagesDone}/${current.pages.length}` : null);
 }
 
+/** Read the history again. The list is filled in place: drawing the whole form would lose what is being typed. */
 function refreshHistory() {
   api('/sitechecks')
     .then((res) => {
+      const same = JSON.stringify([res.checks, res.history]) === JSON.stringify([history, historyInfo]);
       history = res.checks;
       historyInfo = res.history || null;
-      if (ctx.visible() && !current) draw();
-      else if (view?.history) fillHistory(view.history);
+      if (same) return;
+      if (current) view?.history && fillHistory(view.history);
+      else fillSetup?.();
     })
     .catch(() => {});
 }
@@ -651,6 +712,7 @@ function drawSetup() {
       ui.limit = LIST_LIMIT;
       updateBadge();
       draw();
+      refreshHistory(); // the new one on top
       schedulePoll();
     } catch (err) {
       toast(err.message);
@@ -672,7 +734,8 @@ function drawSetup() {
   }
 
   const historyBox = el('div', { className: 'sc-history' });
-  fillHistory(historyBox);
+  fillSetup = () => fillHistory(historyBox);
+  fillSetup();
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
@@ -732,8 +795,11 @@ function statusText(s) {
 
 function buildResults(s) {
   const bar = el('span', { className: 'batch-bar-fill' });
-  const status = el('strong');
-  const meta = el('span', { className: 'sc-meta' });
+  const badge = el('span', { className: 'sc-badge', ariaHidden: 'true' });
+  const status = el('h3');
+  const site = s.start.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const chips = [['globe', site], s.mode === 'crawl' ? ['crawl', t('sc.metaCrawl', { n: s.maxPages })] : ['list', t('sc.metaList')], ['history', timeLabel(s.createdAt)]];
+  const meta = el('div', { className: 'rs-chips' }, chips.map(([ico, text]) => el('span', { title: text }, [icon(ico), el('span', { textContent: text })])));
   const cancel = el('button', { type: 'button', className: 'btn small', textContent: t('sc.cancel') });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true;
@@ -748,21 +814,25 @@ function buildResults(s) {
     draw();
     refreshHistory();
   });
+  const report = reportButton(() => siteReport(current));
+  report.classList.add('small');
   const skip = el('p', { className: 'sc-skip' });
+  const facts = el('section', { className: 'sa-facts', ariaLabel: t('sa.facts'), hidden: true });
   const first = el('section', { className: 'sc-card sa-first', hidden: true });
   const tabs = el('div', { className: 'sa-tabs', role: 'tablist', ariaLabel: t('sa.tabsLabel') });
   const tools = el('div', { className: 'sc-filter' });
   const body = el('div', { role: 'tabpanel' });
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), bar, status, meta, cancel, again, skip, first, tabs, tools, body, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), bar, badge, status, cancel, again, report, skip, facts, first, tabs, tools, body, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       header(),
       el('section', { className: 'sc-card sc-progress' }, [
-        el('div', { className: 'sc-progress-top' }, [status, meta, el('div', { className: 'sc-actions' }, [cancel, again])]),
+        el('div', { className: 'sc-progress-top' }, [badge, el('div', { className: 'sc-progress-text' }, [status, meta]), el('div', { className: 'sc-actions' }, [report, cancel, again])]),
         el('div', { className: 'batch-bar' }, bar),
         skip,
       ]),
+      facts,
       first,
       tabs,
       el('section', { className: 'sc-card' }, [tools, body]),
@@ -778,21 +848,23 @@ function drawResults() {
   const v = view;
   const work = s.pages.length + s.links.todo;
   v.bar.style.width = `${work ? ((s.pagesDone + s.links.done) / work) * 100 : 0}%`;
-  v.bar.parentElement.classList.toggle('done', s.status !== 'running');
+  v.bar.parentElement.hidden = s.status !== 'running'; // full, it says nothing the title does not
+  v.bar.parentElement.classList.toggle('running', s.status === 'running');
   v.status.textContent = statusText(s);
-  v.meta.textContent = t('sc.meta', {
-    start: s.start.replace(/^https?:\/\//, ''),
-    mode: s.mode === 'crawl' ? t('sc.metaCrawl', { n: s.maxPages }) : t('sc.metaList'),
-    time: timeLabel(s.createdAt),
-  });
+  if (v.badge.dataset.status !== s.status) {
+    v.badge.dataset.status = s.status;
+    v.badge.className = `sc-badge ${s.status}`;
+    v.badge.replaceChildren(s.status === 'running' ? spinner() : icon(s.status === 'done' ? 'check' : 'cross'));
+  }
   v.cancel.hidden = s.status !== 'running';
-  v.again.hidden = s.status === 'running';
+  v.again.hidden = v.report.hidden = s.status === 'running';
   v.skip.textContent = s.skipped ? t('sc.skipped', { n: s.skipped }) : '';
   v.skip.hidden = !s.skipped;
   const areas = areasOf(s);
   fillTabs(v.tabs, s, areas);
+  fillFacts(v.facts, s, areas);
   fillFirst(v.first, s, areas);
-  const sig = JSON.stringify([ui, s.status, s.pagesDone, s.links.done, s.links.counts, s.security.pages, s.seo?.pages, s.a11y?.pages, s.seo?.robots?.length, s.pages.length]);
+  const sig = JSON.stringify([ui, s.status, s.pagesDone, s.links.done, s.links.counts, s.security.pages, s.seo?.pages, s.a11y?.pages, s.seo?.robots?.length, s.seo?.sitemaps?.length, s.pages.length]);
   if (v.sig.body !== sig) {
     v.sig.body = sig;
     fillTab(s, areas);
@@ -800,7 +872,7 @@ function drawResults() {
 }
 
 /* What was found, per area: the same list feeds the cards, "Fix first" and the open tab. A finding:
- * { id, level, key, title, sub, value, examples, code, gain, pages, total, show, body } */
+ * { id, level, key, title, sub, value, examples, code, gain, pages, total, where, body } */
 
 const levelOf = (c) => (c.counts.fail ? 'fail' : c.counts.warn ? 'warn' : c.counts.info ? 'info' : 'pass');
 
@@ -830,7 +902,7 @@ function checkFinding(s, c, view, advice, gain) {
     gain: gain?.[c.id],
     pages: n,
     total,
-    show: pages.length ? () => openCheckPages(s, c, pages, view) : null,
+    where: pages.length ? checkPages(c, pages, view) : null,
   };
 }
 
@@ -853,7 +925,7 @@ function checkArea(s, checks, view, adviceOf, scored) {
   return {
     score: scored?.score ?? null,
     findings: rows.map((c) => checkFinding(s, c, view, adviceOf(c), scored?.gain)),
-    passed: checks.filter((c) => levelOf(c) === 'pass').map((c) => ({ label: view.label(c), value: c.sample ? view.value(c.sample) : '' })),
+    passed: checks.filter((c) => levelOf(c) === 'pass').map((c) => ({ id: c.id, label: view.label(c), value: c.sample ? view.value(c.sample) : '' })),
     ready: checks.length > 0,
   };
 }
@@ -864,8 +936,15 @@ function seoArea(s) {
   for (const r of s.seo.robots) {
     const a = robotsAdvice(r);
     const label = t('sc.robots', { origin: r.origin.replace(/^https?:\/\//, '') });
-    if (!a.key) area.passed.push({ label, value: robotsText(r), body: robotsFile(r) });
+    if (!a.key) area.passed.push({ id: `robots:${r.origin}`, label, value: robotsText(r), body: robotsFile(r) });
     else area.findings.push({ id: `robots:${r.origin}`, level: a.level, key: a.key, title: t(`adv.${a.key}.title`), sub: label, value: robotsText(r), code: a.code, body: robotsFile(r) });
+  }
+  for (const r of s.seo.sitemaps || []) {
+    const label = t('sc.sitemap', { origin: r.origin.replace(/^https?:\/\//, '') });
+    const problems = sitemapAdvice(r);
+    // Only optional advice: the sitemap itself is fine, so it is under what passed too.
+    if (!problems.some((a) => a.level !== 'info')) area.passed.push({ id: `sitemap:ok:${r.origin}`, label, value: t('sc.sitemapOk', { urls: r.urls, files: r.files }) });
+    for (const a of problems) area.findings.push({ id: `sitemap:${a.id}:${r.origin}`, level: a.level, key: a.key, title: t(`adv.${a.key}.title`), sub: label, code: a.code, ...sitemapFound(r, a.id) });
   }
   for (const [id, key] of [['dupTitle', 'title'], ['dupDescription', 'description']]) {
     const d = s.seo.duplicates[key];
@@ -895,7 +974,7 @@ function a11yArea(s) {
         total,
         learn: r.helpUrl,
         body: () => axeExample(s, r),
-        show: () => openPageList(s, { title: t('sc.pagesWith', { check: r.help }), items: r.pages.map((u) => ({ u, level: impactLevel(r.impact) })), more: r.pageCount > r.pages.length ? 'a11y.csv' : null }),
+        where: { title: t('sc.pagesWith', { check: r.help }), items: r.pages.map((u) => ({ u, level: impactLevel(r.impact) })), more: r.pageCount > r.pages.length ? 'a11y.csv' : null },
       };
     }),
   };
@@ -948,27 +1027,105 @@ function fillTabs(box, s, areas) {
       const todo = a.fail || a.warn ? t('sa.todo', { f: a.fail, w: a.warn }) : a.ready ? t('sa.fine') : running ? t('sc.wait') : t('sa.noResult');
       status = score === null ? todo : `${t(`sa.level.${level}`)} · ${todo}`;
     }
-    return { key, level, mark, status };
+    const busy = running && key !== 'pages';
+    if (busy) mark.classList.add('busy');
+    return { key, level, mark, status, busy };
   });
-  const sig = JSON.stringify([cards.map((c) => [c.key, c.level, c.mark.textContent, c.status]), ui.tab, getLang()]);
+  const sig = JSON.stringify([cards.map((c) => [c.key, c.level, c.mark.textContent, c.status, c.busy]), ui.tab, getLang()]);
   if (box.dataset.sig === sig) return;
   box.dataset.sig = sig;
+  box.classList.toggle('arrived', !!view.running && !running); // the scores come in while someone is watching: fill the rings
+  view.running = running;
+  keepTurning(box);
   const focused = box.contains(document.activeElement);
   box.replaceChildren(
-    ...cards.map(({ key, level, mark, status }) =>
-      el('button', { type: 'button', role: 'tab', className: `sa-tab ${key}`, ariaSelected: String(ui.tab === key), onclick: () => switchTab(key) }, [
+    ...cards.map(({ key, level, mark, status, busy }) =>
+      jump(partId(key), { type: 'button', role: 'tab', className: `sa-tab ${key}`, ariaSelected: String(ui.tab === key), onclick: () => switchTab(key) }, [
         mark,
-        el('span', { className: 'sa-tab-text' }, [el('strong', { textContent: t(`sc.tab.${key}`) }), el('span', { className: 'sa-ask', textContent: t(`sa.ask.${key}`) }), el('small', { textContent: status })]),
+        el('span', { className: 'sa-tab-text' }, [el('strong', { textContent: t(`sc.tab.${key}`) }), el('span', { className: 'sa-ask', textContent: t(`sa.ask.${key}`) }), el('small', {}, busy ? [spinner(), status] : [status])]),
       ]),
     ),
   );
   if (focused) box.querySelector('[aria-selected="true"]')?.focus();
 }
 
+const spinner = () => el('i', { className: 'spinner pf-spin', ariaHidden: 'true' });
+
+/** What is drawn again while results come in goes on turning where it was, instead of starting over (4.8 s: whole turns of every animation). */
+const keepTurning = (box) => box.style.setProperty('--sync', `-${Math.round(performance.now() % 4800)}ms`);
+
+/** While an area has nothing to show yet: the shape of the findings to come. */
+const skeleton = () =>
+  el('div', { className: 'sa-skeleton' }, [
+    el('p', { className: 'sc-empty' }, [spinner(), t('sc.wait')]),
+    ...[62, 48, 55].map((w) => el('div', { className: 'sa-find', ariaHidden: 'true' }, [w, 88, 74].map((x) => el('i', { className: 'sa-bone', style: `width:${x}%` })))),
+  ]);
+
+/** A button that opens a part of the results; in the report it is a link to that part. */
+function jump(to, props, children) {
+  const b = el('button', props, children);
+  b.dataset.to = to;
+  return b;
+}
+
 function switchTab(key) {
   ui.tab = key;
   ui.limit = LIST_LIMIT;
   drawResults();
+}
+
+/* What everybody asks about first, so it is always in sight, also when it is fine:
+ * can search engines find the site, and is there a policy for scripts */
+
+/** [{ id, level, state, text, area, to }]; `to`: the finding or the passed check with the rest of it. */
+function factsOf(s, areas) {
+  const out = [];
+  const isBad = (f) => f.level === 'fail' || f.level === 'warn';
+  const unknown = (id) => ({ id, level: 'info', state: 'unknown', text: t('sa.fact.unknownNote') });
+  const spread = (f) => (f.total > 1 ? t('sa.fact.onPages', { title: f.title, n: f.pages, total: f.total }) : f.title);
+  const { seo, security } = areas;
+  if (seo) {
+    const maps = s.seo.sitemaps || [];
+    const bad = seo.findings.find((f) => f.id.startsWith('sitemap:') && isBad(f)); // the worst is first
+    if (bad) out.push({ id: 'sitemap', level: bad.level, state: bad.id.startsWith('sitemap:missing:') ? 'absent' : 'look', text: bad.title, area: 'seo', to: bad.id });
+    else if (maps.length) {
+      const sum = (key) => maps.reduce((n, r) => n + r[key], 0);
+      out.push({ id: 'sitemap', level: 'pass', state: 'there', text: t('sc.sitemapOk', { urls: sum('urls'), files: sum('files') }), area: 'seo', to: `sitemap:ok:${maps[0].origin}` });
+    } else out.push(unknown('sitemap'));
+
+    const hidden = ['robots', 'robotsTxt', 'follow'].map((id) => seo.findings.find((f) => f.id === id && isBad(f))).find(Boolean);
+    const robots = s.seo.checks.find((c) => c.id === 'robots');
+    if (hidden) out.push({ id: 'index', level: hidden.level, state: 'look', text: spread(hidden), area: 'seo', to: hidden.id });
+    else if (robots) out.push({ id: 'index', level: 'pass', state: 'allowed', text: robots.sample?.value ? t('sa.fact.tag', { value: robots.sample.value }) : t('sa.fact.noTag'), area: 'seo', to: 'robots' });
+    else out.push(unknown('index'));
+  }
+  if (security) {
+    const bad = security.findings.find((f) => f.id === 'csp');
+    const csp = s.security.checks.find((c) => c.id === 'csp');
+    if (bad) out.push({ id: 'csp', level: bad.level, state: csp.sample?.value ? 'look' : 'absent', text: spread(bad), area: 'security', to: 'csp' });
+    else if (csp) out.push({ id: 'csp', level: 'pass', state: 'there', text: t('sa.fact.cspOk'), area: 'security', to: 'csp' });
+    else out.push(unknown('csp'));
+  }
+  return out;
+}
+
+function fillFacts(box, s, areas) {
+  const facts = s.status === 'running' ? [] : factsOf(s, areas);
+  box.hidden = !facts.length;
+  const sig = JSON.stringify([s.id, getLang(), facts]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.replaceChildren(
+    ...facts.map((f) => {
+      const inside = [
+        el('small', { textContent: t(`sa.fact.${f.id}`) }),
+        el('strong', {}, [el('span', { className: `sa-dot ${f.level}` }), t(`sa.fact.${f.state}`)]),
+        el('span', { textContent: f.text }),
+      ];
+      const className = `sa-fact ${f.level}`;
+      return f.to ? jump(partId(f.area, f.to), { type: 'button', className, onclick: () => jumpTo(f.area, f.to) }, inside) : el('div', { className }, inside);
+    }),
+  );
 }
 
 /* "Fix first": the worst findings of all areas together */
@@ -997,7 +1154,7 @@ function fillFirst(box, s, areas) {
             {},
             first.map((f) =>
               el('li', {}, [
-                el('button', { type: 'button', className: 'sa-first-row', onclick: () => jumpTo(f.area, f.id) }, [
+                jump(partId(f.area, f.id), { type: 'button', className: 'sa-first-row', onclick: () => jumpTo(f.area, f.id) }, [
                   el('span', { className: `sa-dot ${f.level}`, title: t(`sa.group.${f.level}`) }),
                   el('span', { className: 'sa-first-title', textContent: f.count > 1 ? `${f.title} (${f.count})` : f.title }),
                   el('small', { textContent: t(`sc.tab.${f.area}`) }),
@@ -1014,8 +1171,10 @@ function fillFirst(box, s, areas) {
 function jumpTo(area, id) {
   ui.filter = ui.page = '';
   switchTab(area);
-  const row = [...view.body.querySelectorAll('.sa-find')].find((x) => x.dataset.id === id);
+  const row = [...view.body.querySelectorAll('.sa-find, .sa-passed li')].find((x) => x.dataset.id === id);
   if (!row) return;
+  const closed = row.closest('.sa-passed');
+  if (closed) closed.open = true;
   row.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
   row.classList.add('flash');
   row.focus({ preventScroll: true });
@@ -1059,6 +1218,7 @@ function fillTab(s, areas) {
   const input = tools.querySelector('input');
   if (input && input.value !== ui.filter) input.value = ui.filter;
   if (pageSel && pageSel.value !== ui.page) pageSel.value = ui.page;
+  keepTurning(body);
   body.replaceChildren(ui.tab === 'pages' ? pagesTab(s) : areaTab(s, ui.tab, areas[ui.tab]));
 }
 
@@ -1098,7 +1258,7 @@ const SEO_VIEW = { label: (c) => t(`chk.${c.id}`), value: (c) => checkValue(c), 
 
 /** One area: its score, the findings under how urgent they are, and what is fine already. */
 function areaTab(s, key, area) {
-  if (!area.ready) return el('p', { className: 'sc-empty', textContent: s.status === 'running' ? t('sc.wait') : t('sa.noResult') });
+  if (!area.ready) return s.status === 'running' ? skeleton() : el('p', { className: 'sc-empty', textContent: t('sa.noResult') });
   const out = [];
   if (hasScore(s, area)) {
     out.push(
@@ -1118,7 +1278,7 @@ function areaTab(s, key, area) {
   if (key === 'links') ({ findings, cut } = filteredLinks(s, findings));
   if (key === 'security') out.push(headerBlock(s));
   if (!findings.length && area.findings.length) out.push(el('p', { className: 'sc-empty', textContent: t('sc.noMatch') }));
-  else if (!findings.length) out.push(el('p', { className: s.status === 'running' ? 'sc-empty' : 'audit-ok', textContent: s.status === 'running' ? t('sc.wait') : t(`sa.none.${key}`) }));
+  else if (!findings.length) out.push(s.status === 'running' ? skeleton() : el('p', { className: 'audit-ok', textContent: t(`sa.none.${key}`) }));
   for (const level of LEVELS) {
     const group = findings.filter((f) => f.level === level);
     if (!group.length) continue;
@@ -1140,11 +1300,18 @@ function areaTab(s, key, area) {
     out.push(
       el('details', { className: 'sa-passed' }, [
         el('summary', {}, [el('span', { className: 'sa-dot pass' }), t('sa.passed', { n: area.passed.length })]),
-        el('ul', {}, area.passed.map((p) => el('li', {}, [el('span', { textContent: p.label }), p.value ? el('small', { textContent: p.value }) : null, p.body || null]))),
+        el('ul', {}, area.passed.map((p) => passedRow(key, p, [el('span', { textContent: p.label }), p.value ? el('small', { textContent: p.value }) : null, p.body || null]))),
       ]),
     );
   }
   return el('div', { className: 'sa-area' }, out.filter(Boolean));
+}
+
+function passedRow(area, p, children) {
+  const li = el('li', { tabIndex: -1 }, children);
+  li.dataset.id = p.id;
+  if (reporting) li.id = partId(area, p.id);
+  return li;
 }
 
 /** The links the filter leaves, at most ui.limit in all; `cut`: how many there are when some are not drawn. */
@@ -1179,7 +1346,7 @@ function findingCard(s, f) {
       el('div', { className: 'sa-find-side' }, [
         f.gain ? el('span', { className: 'sa-gain', textContent: t('sa.gain', { n: f.gain }), title: t('sa.gainTitle', { n: f.gain }) }) : null,
         meta ? el('small', { textContent: meta }) : null,
-        many && f.show ? el('button', { type: 'button', className: 'btn small ghost', textContent: t('sa.showPages'), onclick: f.show }) : null,
+        many && f.where ? el('button', { type: 'button', className: 'btn small ghost', textContent: t('sa.showPages'), onclick: () => openPageList(s, f.where) }) : null,
       ]),
     ]),
     el('dl', {}, [
@@ -1199,8 +1366,10 @@ function findingCard(s, f) {
     f.links ? el('ul', { className: 'link-list' }, f.links.map((l) => linkRow(l, many ? { pages: (x) => linkPages(s, x) } : {}))) : null,
     f.anchors ? el('ul', { className: 'link-list' }, f.anchors.map((u) => el('li', { className: 'link-row' }, [el('div', { className: 'link-main' }, [pageLink(s, u), el('small', { className: 'link-pages', textContent: t('sa.links', { n: s.pages[u].links.anchors }) })])]))) : null,
     body || null,
+    reporting && many && f.where ? el('details', { className: 'sa-example rp-where' }, [el('summary', { textContent: t('sa.onThese', { n: f.where.items.length }) }), ...pageRows(s, f.where)]) : null,
   ]);
   card.dataset.id = f.id;
+  if (reporting) card.id = partId(ui.tab, f.id);
   return card;
 }
 
@@ -1223,11 +1392,13 @@ function codeBlock(text) {
 function headerBlock(s) {
   const checks = s.security.checks.map((c) => ({ ...c.sample, id: c.id, level: levelOf(c) }));
   if (!headerSnippet(checks, ui.server)) return null;
+  const servers = [['apache', 'Apache (.htaccess)'], ['nginx', 'Nginx']];
+  if (reporting) return el('details', { className: 'sa-headers', open: true }, [el('summary', { textContent: t('sa.headers') }), el('p', { className: 'sc-note', textContent: t('sa.headersNote') }), ...servers.flatMap(([id, label]) => [el('h4', { textContent: label }), codeBlock(headerSnippet(checks, id))])]);
   const slot = el('div');
   const choose = el('div', { className: 'sc-modes', role: 'group' });
   const fill = () => {
     choose.replaceChildren(
-      ...[['apache', 'Apache (.htaccess)'], ['nginx', 'Nginx']].map(([id, label]) =>
+      ...servers.map(([id, label]) =>
         el('button', {
           type: 'button',
           textContent: label,
@@ -1269,6 +1440,19 @@ function robotsText(r) {
   if (r.status >= 400) return t('sc.robotsHttp', { status: r.status });
   if (r.blocksAll) return t('sc.robotsAll');
   return t('sc.robotsOk', { rules: (r.text || '').split(/\r?\n/).filter((l) => /^\s*(dis)?allow\s*:/i.test(l)).length, maps: n });
+}
+
+/** What was found, for one problem of sitemapAdvice(): its text and examples, or the pages it is about. */
+function sitemapFound(r, id) {
+  if (id === 'missing') return { value: t('sc.sitemapNone') };
+  if (id === 'empty') return { value: r.url };
+  if (id === 'broken') return { examples: r.failed.map((x) => (x.error === 'not_sitemap' ? t('sc.sitemapNot', { url: x.url }) : x.error ? t('sc.sitemapError', { url: x.url, error: x.error }) : t('sc.sitemapHttp', { url: x.url, status: x.status }))) };
+  if (id === 'staging' || id === 'otherHost') return { value: t('sc.sitemapHosts', { n: r[id].n }), examples: r[id].examples };
+  const { pages, total } = r[id];
+  return {
+    value: t('sc.sitemapPages', { n: total, total: r.compared }),
+    where: { title: t(`adv.seo.sitemap.${id}.title`), items: pages.map((u) => ({ u, level: id === 'absent' ? 'info' : 'warn' })), more: total > pages.length ? 'seo.csv' : null },
+  };
 }
 
 const robotsFile = (r) => (r.text ? el('details', { className: 'sc-robots-text' }, [el('summary', { textContent: t('sc.robotsText') }), el('pre', { textContent: r.text + (r.truncated ? '\n…' : '') })]) : null);
@@ -1369,6 +1553,7 @@ function pagesTab(s) {
       s.checks.a11y ? el('td', {}, [a11yChip(p)].filter(Boolean)) : null,
       s.mode === 'crawl' ? el('td', { className: 'num', textContent: String(p.depth) }) : null,
     ].filter(Boolean));
+    tr.dataset.to = partId('page', p.u); // where the HTML report has it
     tr.addEventListener('click', () => openPage(s, p.u));
     return tr;
   });
@@ -1389,6 +1574,10 @@ async function openPage(s, u) {
     m.body.replaceChildren(el('p', { className: 'audit-error', textContent: err.message }));
     return;
   }
+  m.body.replaceChildren(...pageDetails(s, d));
+}
+
+function pageDetails(s, d) {
   const out = [
     el('div', { className: 'sc-detail-meta' }, [
       el('a', { href: d.url, target: '_blank', rel: 'noopener noreferrer', textContent: d.url }),
@@ -1442,27 +1631,72 @@ async function openPage(s, u) {
       if (d.a11y.incomplete) out.push(el('p', { className: 'modal-note', textContent: t('audit.incomplete', { n: d.a11y.incomplete }) }));
     }
   }
-  m.body.replaceChildren(...out.filter(Boolean));
+  return out.filter(Boolean);
 }
 
-/** The pages where one check is a problem (or info); each opens its details. */
-function openCheckPages(s, c, us, view) {
+/** The pages where one check is a problem (or info), for openPageList(). */
+function checkPages(c, us, view) {
   const level = (u) => (c.pages.fail?.includes(u) ? 'fail' : c.pages.warn?.includes(u) ? 'warn' : 'info');
   const shown = c.counts.fail || c.counts.warn ? c.counts.fail + c.counts.warn : c.counts.info;
-  openPageList(s, { title: t('sc.pagesWith', { check: view.label(c) }), items: us.map((u) => ({ u, level: level(u) })), more: shown > us.length ? view.file : null });
+  return { title: t('sc.pagesWith', { check: view.label(c) }), items: us.map((u) => ({ u, level: level(u) })), more: shown > us.length ? view.file : null };
 }
 
 /** A list of pages of the run with a level each; each opens its details. */
-function openPageList(s, { title, items, more: file }) {
-  const m = openModal({ title, className: 'audit-modal bchk-modal' });
-  m.body.replaceChildren(
+function openPageList(s, where) {
+  const m = openModal({ title: where.title, className: 'audit-modal bchk-modal' });
+  m.body.replaceChildren(...pageRows(s, where, () => m.close()));
+}
+
+function pageRows(s, { items, more: file }, onOpen) {
+  return [
     el(
       'ul',
       { className: 'link-list' },
       items.map(({ u, level }) =>
-        el('li', { className: `link-row ${level}` }, [el('span', { className: `lvl ${level}`, textContent: t(`level.${level}`) }), el('div', { className: 'link-main' }, [pageLink(s, u, () => m.close())])]),
+        el('li', { className: `link-row ${level}` }, [el('span', { className: `lvl ${level}`, textContent: t(`level.${level}`) }), el('div', { className: 'link-main' }, [pageLink(s, u, onOpen)])]),
       ),
     ),
     ...(file ? [el('p', { className: 'modal-note', textContent: t('sc.firstPages', { n: items.length, file }) })] : []),
-  );
+  ];
+}
+
+/* ---------- The HTML report ---------- */
+
+const REPORT_PAGES = 100; // pages with all their details in the report
+
+/** Everything the tabs show, one under the other, and the details of each page: for saveReport(). */
+async function siteReport(s) {
+  const pages = s.pages.slice(0, REPORT_PAGES);
+  const details = [];
+  for (let i = 0; i < pages.length; i += 8) details.push(...(await Promise.all(pages.slice(i, i + 8).map((p) => api(`/sitecheck/${s.id}/page/${p.u}`)))));
+  const kept = { ...ui };
+  reporting = true;
+  try {
+    Object.assign(ui, { filter: '', page: '', limit: Infinity });
+    const areas = areasOf(s);
+    const tabs = el('div', { className: 'sa-tabs' });
+    fillTabs(tabs, s, areas);
+    const facts = el('section', { className: 'sa-facts', ariaLabel: t('sa.facts') });
+    fillFacts(facts, s, areas);
+    const first = el('section');
+    fillFirst(first, s, areas);
+    const parts = Object.keys(areas).map((key) => ((ui.tab = key), reportPart(key, t(`sc.tab.${key}`), t(`sa.ask.${key}`), areaTab(s, key, areas[key]))));
+    ui.tab = 'pages';
+    if (s.pages.length > 1) parts.push(reportPart('pages', t('sc.tab.pages'), t('sa.ask.pages'), pagesTab(s)));
+    const cut = s.pages.length > pages.length ? el('p', { className: 'modal-note', textContent: t('sa.perPageCut', { n: pages.length, total: s.pages.length }) }) : null;
+    const page = (d, i) => el('details', { className: 'rp-item rp-pages', id: partId('page', pages[i].u), open: pages.length === 1 }, [el('summary', { textContent: d.url }), ...pageDetails(s, d)]);
+    parts.push(reportPart('details', t('sa.perPage'), t('sa.perPageLead'), [cut, ...details.map((d, i) => page(d, i))]));
+    return {
+      kind: 'site-audit',
+      title: t('sa.reportTitle'),
+      url: s.start,
+      time: timeLabel(s.createdAt),
+      about: [s.mode === 'crawl' ? t('sc.metaCrawl', { n: s.maxPages }) : t('sc.metaList'), statusText(s)].join(' · '),
+      top: [tabs, facts, first],
+      parts,
+    };
+  } finally {
+    reporting = false;
+    Object.assign(ui, kept);
+  }
 }

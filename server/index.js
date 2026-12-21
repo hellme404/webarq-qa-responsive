@@ -210,7 +210,7 @@ app.post(
     return { name: p.name, serial: p.serial };
   }),
 );
-app.delete('/api/mobile/virtual/:name', api((req) => mobile.stopVirtual(req.params.name)));
+app.delete('/api/mobile/virtual/:name', api((req) => mobile.stopVirtual(req.params.name, { take: req.query.take === '1' && fromHere(req) })));
 app.post(
   '/api/mobile/apks',
   api((req) => {
@@ -257,7 +257,7 @@ app.use('/fonts/plus-jakarta-sans', express.static(path.join(root, '..', 'node_m
 server.on('upgrade', (req, socket, head) => {
   const { pathname, searchParams } = new URL(req.url, 'http://localhost');
   if (pathname === '/ws/mobile' && authorized(req.headers.authorization) && sameOrigin(req)) {
-    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || '', /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '')));
+    wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || '', /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || ''), { here: fromHere(req), take: searchParams.get('take') === '1' }));
     return;
   }
   if (pathname !== '/ws' || !authorized(req.headers.authorization)) {
@@ -278,13 +278,19 @@ function sameOrigin(req) {
   }
 }
 
+/** A page on this computer itself, not one that comes in through a proxy. */
+function fromHere(req) {
+  return /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || '') && !req.headers['x-forwarded-for'];
+}
+
 /** One socket = one phone or emulator in use (see mobile.js). Commands: { id, cmd, args } → { t: 'reply', id, … }. */
-async function mobileSocket(ws, serial, local) {
+async function mobileSocket(ws, serial, local, { here, take }) {
   const json = (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj));
   const problem = (err) => ({ error: String(err?.message || err).split('\n')[0], code: err?.code, params: err?.params });
   const client = {
     json,
     local, // a page on this computer: size of the pictures does not matter
+    here,
     frame: (buf) => new Promise((resolve) => (ws.readyState === ws.OPEN ? ws.send(buf, { binary: true }, () => resolve()) : resolve())),
   };
   let session = null;
@@ -305,7 +311,7 @@ async function mobileSocket(ws, serial, local) {
     }
   });
   try {
-    session = await mobile.openSession(serial, client);
+    session = await mobile.openSession(serial, client, { take });
     if (ws.readyState !== ws.OPEN) session.detach(client); // the page was closed while the device was opening
   } catch (err) {
     json({ t: 'closed', ...problem(err) });

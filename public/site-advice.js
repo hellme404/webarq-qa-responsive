@@ -281,6 +281,12 @@ const TEXTS = {
     'noindex membuat halaman tidak muncul di hasil pencarian.',
     'Benar untuk staging, halaman terima kasih, atau login. Di halaman live yang harus ditemukan, hapus noindex dari tag robots dan header X-Robots-Tag.',
   ],
+  'seo.follow': [
+    'nofollow tells search engines not to go on to the pages this one links to, so those are found later or not at all.',
+    'On a live page, remove nofollow from the robots tag and from the X-Robots-Tag header. Without a robots tag the page already counts as index, follow.',
+    'nofollow meminta mesin pencari tidak melanjutkan ke halaman yang ditautkan dari sini, jadi halaman itu lebih lambat ditemukan atau tidak sama sekali.',
+    'Di halaman live, hapus nofollow dari tag robots dan header X-Robots-Tag. Tanpa tag robots pun halaman sudah dianggap index, follow.',
+  ],
   'seo.robotsTxt': [
     'robots.txt forbids search engines to read this page.',
     'Right for staging and admin pages. Otherwise remove the Disallow line that is shown here.',
@@ -394,6 +400,48 @@ const TEXTS = {
     'Add a line with the address of the sitemap.',
     'robots.txt tidak mencantumkan sitemap, jadi mesin pencari lebih lambat menemukan halaman baru.',
     'Tambahkan satu baris berisi alamat sitemap.',
+  ],
+  'seo.sitemap.missing': [
+    'A sitemap is the list of pages you want search engines to find. Without it they only find pages through links.',
+    'Have the CMS or the framework make a sitemap.xml with all public pages, and name it in robots.txt with the line below.',
+    'Sitemap adalah daftar halaman yang ingin ditemukan mesin pencari. Tanpa itu, halaman hanya ditemukan lewat link.',
+    'Minta CMS atau framework membuat sitemap.xml berisi semua halaman publik, lalu cantumkan di robots.txt dengan baris di bawah.',
+  ],
+  'seo.sitemap.broken': [
+    'Search engines cannot use a sitemap that does not open or is not valid XML.',
+    'Open each address shown here. It should answer with status 200 and a sitemap; remove it from robots.txt or from the sitemap index if it is no longer used.',
+    'Mesin pencari tidak bisa memakai sitemap yang tidak terbuka atau bukan XML yang benar.',
+    'Buka tiap alamat yang ditampilkan di sini. Harusnya menjawab status 200 dan berisi sitemap; bila sudah tidak dipakai, hapus dari robots.txt atau dari sitemap index.',
+  ],
+  'seo.sitemap.empty': [
+    'The sitemap opens, but there is no page in it.',
+    'Check the sitemap settings of the CMS: often the page types are not switched on, or the list was never made again.',
+    'Sitemap-nya terbuka, tetapi tidak ada satu pun halaman di dalamnya.',
+    'Periksa pengaturan sitemap di CMS: sering kali jenis halamannya belum diaktifkan, atau daftarnya belum dibuat ulang.',
+  ],
+  'seo.sitemap.staging': [
+    'The live site sends search engines to a staging or local address.',
+    'Set the address of the live site in the settings the sitemap is made with (often APP_URL or SITE_URL), then make the sitemap again.',
+    'Situs live mengarahkan mesin pencari ke alamat staging atau lokal.',
+    'Isi alamat situs live di pengaturan yang dipakai untuk membuat sitemap (biasanya APP_URL atau SITE_URL), lalu buat ulang sitemap-nya.',
+  ],
+  'seo.sitemap.otherHost': [
+    'Search engines normally skip addresses of another domain in a sitemap.',
+    'List only pages of this domain. If the site moved, make the sitemap again with the new address.',
+    'Mesin pencari biasanya melewati alamat domain lain di dalam sitemap.',
+    'Cantumkan hanya halaman dari domain ini. Bila situsnya pindah domain, buat ulang sitemap dengan alamat baru.',
+  ],
+  'seo.sitemap.hidden': [
+    'The sitemap asks search engines to visit these pages, while noindex or robots.txt keeps them out.',
+    'Decide per page: remove it from the sitemap, or remove the noindex or the Disallow line.',
+    'Sitemap meminta mesin pencari mengunjungi halaman ini, padahal noindex atau robots.txt melarangnya.',
+    'Tentukan per halaman: keluarkan dari sitemap, atau hapus noindex atau baris Disallow-nya.',
+  ],
+  'seo.sitemap.absent': [
+    'These pages were found through links but are not in the sitemap, so changes to them are noticed later.',
+    'Add the pages that matter. Leaving out filter, search and thank-you pages is fine.',
+    'Halaman ini ditemukan lewat link tetapi tidak ada di sitemap, jadi perubahannya lebih lambat diketahui mesin pencari.',
+    'Tambahkan halaman yang penting. Halaman filter, pencarian, dan terima kasih boleh tidak dicantumkan.',
   ],
 
   /* Accessibility (axe rules) */
@@ -530,6 +578,7 @@ const TITLES = {
   'seo.canonical.host': ['The canonical names another domain', 'Canonical menyebut domain lain'],
   'seo.canonicalOther': ['The canonical points to another page', 'Canonical menunjuk ke halaman lain'],
   'seo.robots': ['Hidden from search engines (noindex)', 'Disembunyikan dari mesin pencari (noindex)'],
+  'seo.follow': ['Search engines may not follow the links (nofollow)', 'Mesin pencari dilarang mengikuti link (nofollow)'],
   'seo.robotsTxt': ['Blocked by robots.txt', 'Diblokir robots.txt'],
   'seo.stagingMeta': ['Staging address left in the page tags', 'Alamat staging tertinggal di tag halaman'],
   'seo.og': ['No full preview when the link is shared', 'Pratinjau saat link dibagikan belum lengkap'],
@@ -549,6 +598,13 @@ const TITLES = {
   'seo.robotsfile.missing': ['There is no robots.txt', 'Tidak ada robots.txt'],
   'seo.robotsfile.broken': ['robots.txt cannot be read', 'robots.txt tidak bisa dibaca'],
   'seo.robotsfile.noMap': ['robots.txt does not name a sitemap', 'robots.txt tidak mencantumkan sitemap'],
+  'seo.sitemap.missing': ['There is no sitemap.xml', 'Tidak ada sitemap.xml'],
+  'seo.sitemap.broken': ['A sitemap cannot be read', 'Ada sitemap yang tidak bisa dibaca'],
+  'seo.sitemap.empty': ['The sitemap is empty', 'Sitemap kosong'],
+  'seo.sitemap.staging': ['Staging address in the sitemap', 'Ada alamat staging di sitemap'],
+  'seo.sitemap.otherHost': ['The sitemap lists another domain', 'Sitemap mencantumkan domain lain'],
+  'seo.sitemap.hidden': ['The sitemap lists pages hidden from search engines', 'Sitemap berisi halaman yang disembunyikan dari mesin pencari'],
+  'seo.sitemap.absent': ['Pages missing from the sitemap', 'Ada halaman yang belum masuk sitemap'],
   'a11y.names': ['Buttons or links without a name', 'Tombol atau link tanpa nama'],
   'a11y.forms': ['Form fields without a label', 'Kolom form tanpa label'],
   'a11y.images': ['Pictures without a good description', 'Gambar tanpa keterangan yang baik'],
@@ -724,6 +780,20 @@ export function robotsAdvice(r) {
   if (r.blocksAll) return { level: 'warn', key: 'seo.robotsfile.blocked', code: `User-agent: *\nDisallow:\n\n${map}` };
   if (!r.sitemaps?.length) return { level: 'info', key: 'seo.robotsfile.noMap', code: map };
   return { level: 'pass', key: null };
+}
+
+/** What is wrong with the sitemap of a site (sitemapReport in server/seo.js): [{ id, level, key, code? }], [] when it is fine. */
+export function sitemapAdvice(r) {
+  if (r.state === 'missing') return [{ id: 'missing', level: 'warn', key: 'seo.sitemap.missing', code: `Sitemap: ${r.origin}/sitemap.xml` }];
+  const out = [];
+  const add = (id, level) => out.push({ id, level, key: `seo.sitemap.${id}` });
+  if (r.failedCount) add('broken', 'warn');
+  if (r.state === 'found' && !r.urls && !r.partial) add('empty', 'warn');
+  if (r.staging?.n) add('staging', 'fail');
+  if (r.otherHost?.n) add('otherHost', 'warn');
+  if (r.hidden?.total) add('hidden', 'warn');
+  if (r.absent?.total) add('absent', 'info');
+  return out;
 }
 
 /* ---------------- Accessibility ---------------- */

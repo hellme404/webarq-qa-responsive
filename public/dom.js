@@ -173,6 +173,13 @@ export function historyList(box, { items, activeId, render, onOpen, onDelete, de
   box.replaceChildren(...(items.length ? rows : [el('p', { className: 'sc-empty', textContent: empty })]), ...(more ? [more] : []), ...(note ? [note] : []));
 }
 
+/** Keep a history list up to date while it is on screen: runs of another tab or tester show up too. */
+export function keepFresh(refresh, active) {
+  const run = () => !document.hidden && active() && refresh();
+  setInterval(run, 10_000);
+  document.addEventListener('visibilitychange', run);
+}
+
 export function download(href, name) {
   const a = el('a', { href, download: name });
   document.body.append(a);

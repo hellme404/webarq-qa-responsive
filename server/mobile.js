@@ -124,6 +124,7 @@ export async function listDevices() {
       ...d,
       ...(d.state === 'device' ? await describe(d.serial).catch(() => ({})) : {}),
       inUse: !!sessions.get(d.serial)?.client,
+      canTake: canTake(sessions.get(d.serial)), // by a page on this computer
     })),
   );
   const running = new Set(devices.map((d) => d.avd).filter(Boolean));
@@ -1366,9 +1367,15 @@ function startWanted(s) {
   s.startApp(app);
 }
 
-/** Use a device. A tester who reloads the page finds the session as it was left. */
-export async function openSession(serial, client) {
+/** Somebody on this computer looks at it: another page on this computer may take it over. Not from a tester elsewhere, or from an automatic test. */
+const canTake = (s) => !!s?.client?.here && !s.auto && !s.closed;
+const TAKEN = { code: 'mb_taken', error: 'This phone was opened in another tab.' };
+
+/** Use a device. A tester who reloads the page finds the session as it was left. `take`: also when another tab on this computer has it. */
+export async function openSession(serial, client, { take = false } = {}) {
   const inUse = () => mobileError(409, 'mb_in_use', {}, 'Another tester (or another tab) is using this device.');
+  // A new session, not the old one: the other tab may have lost the phone's screen.
+  if (take && client.here && canTake(sessions.get(serial))) await sessions.get(serial).close(TAKEN);
   const held = sessions.get(serial);
   if (held) {
     if (held.client || held.closed) throw inUse();
@@ -1413,12 +1420,12 @@ export async function openAuto(serial) {
   return start.finally(() => opening.delete(serial));
 }
 
-export async function stopVirtual(name) {
+export async function stopVirtual(name, { take = false } = {}) {
   const p = virtualPhones().find((x) => x.name === name);
   const s = p && sessions.get(p.serial);
   if (s?.auto) throw autoBusy();
-  if (s?.client) throw mobileError(409, 'mb_in_use', {}, 'Another tester (or another tab) is using this device.');
-  await s?.close();
+  if (s?.client && !(take && canTake(s))) throw mobileError(409, 'mb_in_use', {}, 'Another tester (or another tab) is using this device.');
+  await s?.close(s.client ? TAKEN : undefined);
   return stopPhone(name);
 }
 

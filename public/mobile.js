@@ -233,7 +233,7 @@ function deviceCards() {
     return el('div', { className: 'mb-row' }, [
       el('div', { className: 'mb-row-main' }, [el('strong', { textContent: d.name || d.avd || d.model || d.serial }), el('small', { textContent: about })]),
       el('span', { className: `mb-state ${ready && !d.inUse ? 'ok' : 'wait'}`, textContent: state }),
-      ready && Object.assign(btn(t('mb.use'), () => open(d.serial), 'primary small'), { disabled: d.inUse }),
+      ready && Object.assign(btn(t('mb.use'), () => open(d.serial), 'primary small'), { disabled: d.inUse && !d.canTake }),
     ]);
   });
   const avds =
@@ -298,7 +298,7 @@ function open(serial, { quiet = false, tries = 0 } = {}) {
   clearTimeout(listTimer);
   const d = (dev = { serial, ws: null, seq: 0, waiting: new Map(), ready: false, watching: true, problem: null, state: null, log: [], apps: null, cond: null, upload: null, videoBusy: false });
   sessionStorage.setItem(SESSION_KEY, serial);
-  const ws = (d.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/mobile?serial=${encodeURIComponent(serial)}`));
+  const ws = (d.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/mobile?serial=${encodeURIComponent(serial)}${quiet ? '' : '&take=1'}`));
   ws.binaryType = 'blob';
   const close = (problem) => {
     if (dev !== d) return;
@@ -445,9 +445,10 @@ async function paintOne(blob) {
   const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
   if (head[0] > 2) return paintShot(blob);
   const [kind, turned] = head;
-  const w = (head[2] << 8) | head[3];
   const h = (head[4] << 8) | head[5];
   const body = blob.slice(8);
+  // The emulator keeps the shape of the phone, so its picture can be a pixel narrower than asked (Galaxy S24, A55).
+  const w = kind === 1 ? body.size / 4 / h : (head[2] << 8) | head[3];
   const picture = kind === 1 ? new ImageData(new Uint8ClampedArray(await body.arrayBuffer()), w, h) : await createImageBitmap(body);
   if (dev !== d || !canvas) return;
   const draw = (to) => (kind === 1 ? to.putImageData(picture, 0, 0) : to.drawImage(picture, 0, 0));

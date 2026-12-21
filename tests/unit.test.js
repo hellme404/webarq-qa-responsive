@@ -19,12 +19,12 @@ import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitec
 import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
 import { newStats, record, mergeStats, percentile, statsView, stopReason, planFrom, encodeStats, decodeStats, verdictOf, contentTypeFor, LOAD_LIMITS } from '../server/loadtest.js';
 import { explainVerdict, errorKind } from '../public/load-verdict.js';
-import { ADVICE_STRINGS, ADVICE_KEYS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, a11yAdvice } from '../public/site-advice.js';
+import { ADVICE_STRINGS, ADVICE_KEYS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, sitemapAdvice, a11yAdvice } from '../public/site-advice.js';
 import { securityScore, seoScore, a11yScore, scoreLevel } from '../public/site-score.js';
 import { readJmx, parseXml, csvWithHeader, JMX_FUNCTIONS } from '../public/jmx.js';
 import { fill, refsOf, isVarName, parseJsonPath, jsonPathValues, parseJsonCheck, valueText, parseStatusList, statusIn, parseCsv, newJar, storeCookies, cookieHeader, cookieValue, maskText, maskHeaders, maskResponseHeaders, shownValue, runRegex, MASK, FUNCTIONS } from '../server/scenario.js';
 import { createStore, openStores, historySettings } from '../server/store.js';
-import { parseRobots, rulesFor, robotsRule, robotsAllows, robotsReport, pageSeo, duplicateGroups, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from '../server/seo.js';
+import { parseRobots, rulesFor, robotsRule, robotsAllows, robotsReport, parseSitemap, sitemapReport, fetchSitemaps, sitemapPages, pageSeo, duplicateGroups, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from '../server/seo.js';
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -526,6 +526,9 @@ test('medianRun and regressions', () => {
   assert.equal(medianRun(runs).scores.performance, 62);
   assert.equal(medianRun(runs.slice(0, 2)).scores.performance, 55, 'of two, the lower one');
   assert.equal(medianRun([runs[0]]).scores.performance, 70);
+  const failed = lhRun({ performance: null });
+  assert.equal(medianRun([failed, runs[0], failed]).scores.performance, 70, 'a run that measured nothing does not hide one that did');
+  assert.equal(medianRun([failed, failed]), failed);
   const before = lhRun({ performance: 80, accessibility: 95, seo: 90 });
   assert.deepEqual(regressions(lhRun({ performance: 70, accessibility: 86, seo: 100 }), before), [{ id: 'performance', before: 80, after: 70 }]);
   assert.deepEqual(regressions(lhRun({ performance: 71 }), before), [], '9 points is noise');
@@ -1077,6 +1080,80 @@ test('robots.txt: groups, Google precedence, wildcards, what a failed fetch mean
   assert.equal(robotsReport({ url: 'u', error: 'timeout' }).level, 'warn');
 });
 
+test('sitemap: what a file is, where it is looked for, what the report says', async () => {
+  assert.deepEqual(parseSitemap('<urlset><url><loc> https://a.com/?x=1&amp;y=2 </loc><image:image><image:loc>https://a.com/i.png</image:loc></image:image></url></urlset>'), { kind: 'urls', locs: ['https://a.com/?x=1&y=2'] });
+  assert.equal(parseSitemap('<sitemapindex><sitemap><loc><![CDATA[https://a.com/1.xml]]></loc></sitemap></sitemapindex>').kind, 'index');
+  assert.deepEqual(parseSitemap('https://a.com/\r\nhttps://a.com/b\n').locs, ['https://a.com/', 'https://a.com/b']);
+  assert.equal(parseSitemap('<!doctype html><title>Not found</title>'), null);
+  assert.equal(parseSitemap(''), null);
+
+  // A site as { address: body | status }; what is not there answers 404.
+  const site = (pages) => ({
+    asked: [],
+    async get(url) {
+      this.asked.push(url);
+      const x = pages[url] ?? 404;
+      if (x === 'down') throw new Error('connect ECONNREFUSED');
+      const status = typeof x === 'number' ? x : 200;
+      return { ok: () => status < 400, status: () => status, body: async () => Buffer.from(x) };
+    },
+  });
+  const O = 'https://www.a.com';
+  const set = (...urls) => `<urlset>${urls.map((u) => `<url><loc>${u}</loc></url>`).join('')}</urlset>`;
+  const ids = (r) => sitemapAdvice(r).map((a) => a.id);
+
+  // An index with one good file and one that is gone.
+  let req = site({ [`${O}/map.xml`]: zlib.gzipSync(`<sitemapindex><loc>${O}/1.xml</loc><loc>${O}/2.xml</loc><loc>${O}/map.xml</loc></sitemapindex>`), [`${O}/1.xml`]: set(`${O}/`, 'https://a.com/about/') });
+  let { report, has } = await fetchSitemaps(req, O, ['/map.xml']);
+  assert.deepEqual([report.state, report.files, report.urls, report.listed], ['found', 2, 2, true]);
+  assert.deepEqual(report.failed, [{ url: `${O}/2.xml`, status: 404, error: null }]);
+  assert.equal(report.otherHost.n, 0, 'with or without www is the same site');
+  assert.ok(has(`${O}/about`) && !has(`${O}/other`));
+  assert.equal(req.asked.length, 3, 'an index that names itself is read once');
+  assert.deepEqual(ids(report), ['broken']);
+
+  // Nothing listed: the usual addresses. A "not found" page with status 200 is not a broken sitemap; a server error is.
+  assert.equal((await fetchSitemaps(site({}), O)).report.state, 'missing');
+  assert.equal((await fetchSitemaps(site({ [`${O}/sitemap.xml`]: '<!doctype html>' }), O)).report.state, 'missing');
+  assert.equal((await fetchSitemaps(site({ [`${O}/sitemap.xml`]: 500 }), O)).report.state, 'broken');
+  assert.equal((await fetchSitemaps(site({ [`${O}/sitemap.xml`]: 'down' }), O)).report.failed[0].error, 'connect ECONNREFUSED');
+  assert.deepEqual(ids((await fetchSitemaps(site({}), O)).report), ['missing']);
+  assert.deepEqual(ids((await fetchSitemaps(site({ [`${O}/sitemap.xml`]: set() }), O)).report), ['empty']);
+  // robots.txt names a page that is not a sitemap: said, and the usual address still counts.
+  ({ report } = await fetchSitemaps(site({ [`${O}/old`]: '<html>', [`${O}/sitemap.xml`]: set(`${O}/`) }), O, [`${O}/old`]));
+  assert.deepEqual([report.state, report.failed[0].error], ['found', 'not_sitemap']);
+
+  // Addresses of another host; on a staging site the live domain is normal.
+  const mixed = [`${O}/`, 'https://staging.a.com/x', 'https://b.com/y'];
+  report = sitemapReport({ origin: O, files: ['f'], urls: mixed });
+  assert.deepEqual([report.staging.examples, report.otherHost.examples], [['https://staging.a.com/x'], ['https://b.com/y']]);
+  assert.deepEqual(sitemapAdvice(report).map((a) => a.level), ['fail', 'warn']);
+  assert.deepEqual(ids(sitemapReport({ origin: 'https://staging.a.com', files: ['f'], urls: [`${O}/`] })), []);
+
+  // Pages of the run: hidden but listed, and visible but left out (a copy is left out on purpose).
+  const page = (u, inSitemap, level = 'pass', facts = {}) => ({ u, url: `${O}/${u}`, inSitemap, seo: { state: 'done', checks: [{ id: 'robots', level }], facts } });
+  const pages = [page(0, true), page(1, true, 'warn'), page(2, false), page(3, false, 'warn'), page(4, false, 'pass', { canonicalOther: true }), { u: 5, url: `${O}/5`, http: 404 }];
+  report = sitemapReport({ origin: O, files: ['f'], urls: [`${O}/0`] });
+  assert.deepEqual(sitemapPages(report, pages), { hidden: [1], absent: [2], pages: 5 });
+  assert.deepEqual(sitemapPages({ ...report, partial: true }, pages).absent, [], 'part of the sitemap unread: no guess');
+});
+
+test('page SEO: nofollow and "none", in the tag and in the header', () => {
+  const seo = (robots, header) => {
+    const r = pageSeo({ checks: [{ id: 'robots', level: /noindex/i.test(robots || '') ? 'warn' : 'pass', value: robots }], facts: { robots } }, { url: 'https://www.example.com/a', headers: header ? { 'x-robots-tag': header } : {} });
+    return ['robots', 'follow'].map((id) => r.checks.find((c) => c.id === id).level).join(' ');
+  };
+  assert.equal(seo(null), 'pass pass', 'no tag means index, follow');
+  assert.equal(seo('index, follow, max-image-preview:none'), 'pass pass');
+  assert.equal(seo('index, nofollow'), 'pass warn');
+  assert.equal(seo('noindex, follow'), 'warn pass');
+  assert.equal(seo('none'), 'warn warn');
+  assert.equal(seo('index, follow', 'nofollow'), 'pass warn');
+  assert.equal(seo(null, 'googlebot: noindex'), 'warn pass');
+  assert.equal(seo(null, 'max-image-preview:none'), 'pass pass');
+  assert.equal(seo(null, 'none'), 'warn warn');
+});
+
 test('page SEO: header noindex, robots.txt, canonical to the live domain, staging addresses', () => {
   const base = (facts, checks = [{ id: 'robots', level: 'pass', value: null }]) => ({ checks, facts });
   const rules = [{ allow: false, path: '/private' }];
@@ -1162,7 +1239,7 @@ test('site advice: every check and rule the server knows leads to an existing te
   const served = (url) => analyzeSecurity({ url, chain: [{ url, status: 200, headers: {} }] }).checks.map((c) => c.id);
   const ids = [...new Set([...served('http://a.test/'), ...served('https://a.test/'), 'https', 'httpRedirect', 'tls', 'hsts', 'csp', 'frame', 'nosniff', 'referrer', 'permissions', 'cookies', 'leak', 'cors'])];
   for (const id of ids) for (const level of ['fail', 'warn', 'info']) known(securityAdvice({ id, level, value: null }), id);
-  for (const id of ['viewport', 'viewportZoom', 'title', 'description', 'h1', 'lang', 'canonical', 'robots', 'og', 'twitter', 'hreflang', 'imgAlt', 'linkText', 'structuredData', 'favicon', 'mixedContent', 'robotsTxt', 'canonicalOther', 'stagingMeta']) {
+  for (const id of ['viewport', 'viewportZoom', 'title', 'description', 'h1', 'lang', 'canonical', 'robots', 'og', 'twitter', 'hreflang', 'imgAlt', 'linkText', 'structuredData', 'favicon', 'mixedContent', 'robotsTxt', 'canonicalOther', 'stagingMeta', 'follow']) {
     for (const level of ['fail', 'warn', 'info']) known(seoAdvice({ id, level, value: null }), id);
   }
   for (const id of ['button-name', 'label', 'color-contrast', 'region', 'a-rule-of-next-year']) known(a11yAdvice({ id }), id);

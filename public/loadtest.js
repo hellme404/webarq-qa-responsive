@@ -6,9 +6,10 @@
 import { t, addStrings, getLang } from './i18n.js';
 import { icon, iconText } from './icons.js';
 import { resultHero, resultTile, barTrack, emptyNote } from './result-parts.js';
-import { el, toast, serverFetch, historyList, hostOf } from './dom.js';
+import { el, toast, serverFetch, historyList, keepFresh, hostOf } from './dom.js';
 import { loadAuth, startExtras, usesLogins } from './logins.js';
 import { explainVerdict } from './load-verdict.js';
+import { reportButton, reportPart } from './report-html.js';
 import { readJmx, csvWithHeader } from './jmx.js';
 import { requestEditor, dataEditor, trial, panel, scenarioState, scenarioBody, scenarioCount, fullUrl, newStep, openSample, failText, stepTitle, okChip, testData, setTestData } from './scenario.js';
 
@@ -110,6 +111,7 @@ addStrings({
     'lt.gaveUp': ({ n, total, tries, list }) => `${n} of ${total} users stopped after ${tries} tries: their "once per user" requests (such as logging in) kept failing, so the load was lower than asked. Check the test accounts of user ${list}.`,
     'lt.stop.internal': 'The test failed on the QA server',
     'lt.new': 'New load test',
+    'lt.reportTitle': 'Load test report',
     'lt.hint.blocked': 'Many 403 / 429 answers: a firewall or CDN (Cloudflare, Akamai) probably blocked the load, not the site itself. Ask for the QA server\'s IP or the user agent "WEBARQ-QA-LoadTest" to be allowed, or test the origin server directly.',
     'lt.hint.unavailable': 'Many 503 answers: the server (or its load balancer) refused work because it was overloaded.',
     'lt.verdict.pass': 'PASSED',
@@ -389,6 +391,7 @@ addStrings({
     'lt.gaveUp': ({ n, total, tries, list }) => `${n} dari ${total} pengguna berhenti setelah ${tries} kali coba: request "sekali per pengguna" (misalnya login) terus gagal, jadi bebannya lebih rendah dari yang diminta. Cek akun uji pengguna ${list}.`,
     'lt.stop.internal': 'Tes gagal di server QA',
     'lt.new': 'Load test baru',
+    'lt.reportTitle': 'Laporan load test',
     'lt.hint.blocked': 'Banyak jawaban 403 / 429: kemungkinan firewall atau CDN (Cloudflare, Akamai) yang memblokir beban, bukan situsnya. Minta agar IP server QA atau user agent "WEBARQ-QA-LoadTest" diizinkan, atau uji server origin langsung.',
     'lt.hint.unavailable': 'Banyak jawaban 503: server (atau load balancer-nya) menolak pekerjaan karena kelebihan beban.',
     'lt.verdict.pass': 'LULUS',
@@ -580,6 +583,7 @@ let ctx = { root: null, active: () => false, badge: () => {}, header: () => null
 let current = null;
 let history = [];
 let historyInfo = null; // how long the server keeps results
+let fillSetup = null; // fills the history of the form on screen
 let limits = null;
 let pollTimer = null;
 let view = null;
@@ -666,6 +670,7 @@ const numOrNull = (v) => (String(v ?? '').trim() === '' || !Number.isFinite(Numb
 
 export function initLoad(c) {
   ctx = { ...ctx, ...c };
+  keepFresh(refreshHistory, ctx.active);
   const id = sessionStorage.getItem(SESSION_KEY);
   if (id) load(id, { quiet: true });
   else refreshHistory();
@@ -726,14 +731,19 @@ function updateBadge() {
   ctx.badge(current?.status === 'running' ? `${current.elapsedSec}s` : null);
 }
 
+/** Read the history again. The list is filled in place: drawing the whole form would lose what is being typed. */
 function refreshHistory() {
   api('/loadtests')
     .then((res) => {
+      const same = JSON.stringify([res.tests, res.history]) === JSON.stringify([history, historyInfo]);
+      const first = !limits; // the form needs these
       history = res.tests;
       historyInfo = res.history || null;
       limits = res.limits;
-      if (ctx.active() && !current) draw();
-      else if (view?.history) fillHistory(view.history);
+      if (first && ctx.active() && !current) return draw();
+      if (same) return;
+      if (current) view?.history && fillHistory(view.history);
+      else fillSetup?.();
     })
     .catch(() => {});
 }
@@ -870,6 +880,7 @@ function drawSetup() {
       sessionStorage.setItem(SESSION_KEY, current.id);
       updateBadge();
       draw();
+      refreshHistory(); // the new one on top
       ctx.root.scrollTop = 0;
       schedulePoll();
     } catch (err) {
@@ -921,7 +932,8 @@ function drawSetup() {
   }
 
   const historyBox = el('div', { className: 'sc-history' });
-  fillHistory(historyBox);
+  fillSetup = () => fillHistory(historyBox);
+  fillSetup();
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
@@ -1100,6 +1112,7 @@ function buildResults(s) {
     },
     iconText('play', t('lt.new')),
   );
+  const report = reportButton(() => loadReport(current));
   const exportLink = (name) => el('a', { className: 'btn small ghost sc-export', href: `/api/loadtest/${s.id}/${name}.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: `${name}.csv` }), download: '' });
   const div = (className) => el('div', { className });
 
@@ -1111,7 +1124,7 @@ function buildResults(s) {
       [s.config.loops ? 'repeat' : 'clock', lengthText(s.config)],
       ['history', timeLabel(s.createdAt)],
     ],
-    actions: [cancel, again],
+    actions: [cancel, report, again],
   });
   const verdict = div('lt-verdict-box');
   const hints = div('lt-hints');
@@ -1146,7 +1159,7 @@ function buildResults(s) {
   };
 
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), hero, cancel, again, hints, verdict, tiles, tabs, panels, spread, charts, table, allCols, errors, samples, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), hero, cancel, again, report, hints, verdict, tiles, tabs, panels, spread, charts, table, allCols, errors, samples, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
@@ -1187,6 +1200,7 @@ function drawResults() {
   });
   v.cancel.hidden = !running;
   v.again.hidden = running;
+  v.report.hidden = running || !s.total.requests;
 
   const quit = s.gaveUp?.users || [];
   const notes = s.hints.map((h) => t(`lt.hint.${h}`));
@@ -1210,6 +1224,26 @@ function drawResults() {
     v.sig.samples = sampleSig;
     v.samples.replaceChildren(...(s.samples?.length ? sampleRows(s) : [emptyNote('clock', t('lt.res.nothing'))]));
   }
+}
+
+/** Everything but the sample requests (they hold what was sent and answered), for saveReport(). */
+function loadReport(s) {
+  const kept = ui.allCols;
+  ui.allCols = true;
+  const requests = aggregateTable(s);
+  ui.allCols = kept;
+  return {
+    kind: 'load-test',
+    title: t('lt.reportTitle'),
+    url: s.origin,
+    time: timeLabel(s.createdAt),
+    top: [view.hero.box, view.tiles],
+    parts: [
+      reportPart('chart', t('lt.spread'), t('lt.spreadLead'), [spreadView(s), el('div', { className: 'lt-charts' }, charts(s, 540))]),
+      reportPart('requests', t('lt.aggregate'), t('lt.aggregateLead'), requests),
+      reportPart('errors', t('lt.errors'), t('lt.errorsLead'), s.errors?.length ? errorsTable(s) : emptyNote('check', t('lt.res.noErrors'))),
+    ],
+  };
 }
 
 /** Under "passed or not": each limit as a meter, then what happened and what to do about it. */

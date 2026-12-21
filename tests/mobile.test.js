@@ -160,8 +160,8 @@ const json = async (url, init) => {
 const post = (url, body) => json(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 
 /** One tester's page. */
-async function use(serial = 'FAKE0001', headers = {}) {
-  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/mobile?serial=${encodeURIComponent(serial)}`, { headers });
+async function use(serial = 'FAKE0001', headers = {}, query = '') {
+  const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/mobile?serial=${encodeURIComponent(serial)}${query}`, { headers });
   const p = { ws, msgs: [], frames: [], state: null };
   const waiting = new Map();
   let n = 0;
@@ -214,6 +214,26 @@ test('another website may not drive the phone, and neither may a second tab', as
   await assert.rejects(a.call('constructor'), code('mb_command_failed'));
   await a.call('release');
   a.ws.close();
+});
+
+test('a tab that asks for it takes the phone over from another tab, not from another computer', async () => {
+  const a = await use();
+  assert.equal((await json('/api/mobile')).devices[0].canTake, true);
+  const far = await use('FAKE0001', { 'x-forwarded-for': '10.0.0.9' }, '&take=1');
+  assert.equal(far.msgs.find((m) => m.t === 'closed').code, 'mb_in_use');
+  const b = await use('FAKE0001', {}, '&take=1');
+  assert.ok(b.state, 'the new tab has the phone');
+  assert.equal(a.msgs.find((m) => m.t === 'closed').code, 'mb_taken');
+  await b.until(() => b.frames.length, 'its screen');
+  a.ws.close();
+  await b.call('release');
+  b.ws.close();
+  const c = await use('FAKE0001', { 'x-forwarded-for': '10.0.0.9' });
+  assert.equal((await json('/api/mobile')).devices[0].canTake, false);
+  const d = await use('FAKE0001', {}, '&take=1');
+  assert.equal(d.msgs.find((m) => m.t === 'closed').code, 'mb_in_use');
+  await c.call('release');
+  c.ws.close();
 });
 
 test('use an app: screen, install, evidence, conditions, performance, record and replay', async (t) => {

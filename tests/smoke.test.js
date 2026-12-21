@@ -14,9 +14,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CATEGORIES } from '../server/perf.js';
 import WebSocket from 'ws';
+import { chromium } from 'playwright';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 5300 + Math.floor(Math.random() * 400);
@@ -812,6 +813,13 @@ test('site audit: crawl a site (security, links, SEO, accessibility)', { timeout
   assert.equal(j.seo.robots[0].status, 200);
   assert.equal(j.seo.robots[0].blocksAll, false);
   assert.equal(j.seo.robots[0].sitemaps.length, 1);
+  // Its sitemap: an index in robots.txt, with a gzipped file.
+  assert.equal(j.seo.sitemaps.length, 1);
+  const map = j.seo.sitemaps[0];
+  assert.deepEqual([map.state, map.listed, map.files, map.urls > 0, map.failedCount], ['found', true, 2, true, 0]);
+  assert.equal(map.compared, 3, '/links, /about, /from-script');
+  assert.deepEqual([map.hidden.total, map.absent.total], [0, 0], '/about is listed; the two that are not are hidden from search engines');
+  assert.equal(j.seo.checks.find((c) => c.id === 'follow').counts.warn, 0);
   assert.equal(page('/links').seo.hidden, true, 'X-Robots-Tag: noindex');
   assert.equal(page('/from-script').seo.hidden, true, 'Disallow: /from-script');
   assert.equal(page('/about').seo.hidden, false);
@@ -844,6 +852,54 @@ test('site audit: crawl a site (security, links, SEO, accessibility)', { timeout
 });
 
 /* ---------- Batch + comparison ---------- */
+
+test('HTML report of a site audit and a measurement: one file that needs neither this server nor a network', { timeout: 120_000 }, async () => {
+  assert.ok(saved.sitecheck && saved.perf, 'run it with the site audit and performance tests');
+  const browser = await chromium.launch();
+  try {
+    for (const [mod, key, id, words] of [
+      ['sitecheck', 'wqa:sitecheck', saved.sitecheck, ['sitemap.xml', 'Index / follow', 'CSP (script rules)', 'Site Audit report', 'Details per page', '/links']],
+      ['perf', 'wqa:perf', saved.perf, ['Performance report', 'Best practices']],
+    ]) {
+      const context = await browser.newContext({ acceptDownloads: true });
+      const page = await context.newPage();
+      await page.addInitScript(([k, v]) => sessionStorage.setItem(k, v), [key, id]);
+      await page.goto(`${API}/#/${mod}`);
+      const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download report (HTML)' }).locator('visible=true').click()]);
+      const at = path.join(dataDir, file.suggestedFilename());
+      await file.saveAs(at);
+      const errors = [];
+      const reader = await (await browser.newContext({ offline: true })).newPage();
+      reader.on('pageerror', (e) => errors.push(e.message));
+      reader.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      await reader.goto(pathToFileURL(at).href);
+      const text = await reader.locator('body').innerText();
+      for (const w of words) assert.ok(text.includes(w), `${mod}: "${w}" is in the report`);
+      assert.deepEqual(errors, []);
+      const left = await reader.evaluate(() => ({
+        buttons: document.querySelectorAll('button').length,
+        toServer: [...document.querySelectorAll('[href], [src]')].map((x) => x.getAttribute('href') || x.getAttribute('src')).filter((u) => !/^(https?:|data:|#|mailto:|tel:)/.test(u)),
+        dead: [...document.querySelectorAll('a[href^="#"]')].filter((a) => !document.getElementById(decodeURIComponent(a.hash.slice(1)))).length,
+      }));
+      assert.deepEqual(left, { buttons: 0, toServer: [], dead: 0 }, mod);
+      // A row opens its details in a dialog; closed, they are back in their place.
+      const row = reader.locator('tr[data-to]').first();
+      const item = reader.locator('.rp-item').first();
+      const size = () => item.evaluate((x) => x.childNodes.length);
+      const full = await size();
+      await row.locator('td').nth(1).click();
+      assert.ok((await reader.locator('dialog.modal[open] .modal-body').innerText()).includes('http://127.0.0.1'), `${mod}: the details are in the dialog`);
+      assert.equal(await size(), 1);
+      await reader.keyboard.press('Escape');
+      await reader.locator('dialog').waitFor({ state: 'detached', timeout: 5000 });
+      assert.equal(await size(), full);
+      fs.rmSync(at);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
 
 test('batch with A vs B comparison and ZIP', { timeout: 180_000 }, async () => {
   let b = await json('/batch', {
