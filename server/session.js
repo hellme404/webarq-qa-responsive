@@ -268,6 +268,28 @@ export function engineOfError(err) {
 
 const RECOVER_LOOP_MS = 60_000; // a second engine failure within this window stops reopening the URL
 
+const within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+
+/* Run in the page (see setPaused): CSS and Web animations, videos, and what is drawn per animation frame. */
+function holdMotion() {
+  if (window.__wqaHeld) return;
+  const raf = window.requestAnimationFrame;
+  const held = { raf, waiting: [], animations: document.getAnimations().filter((a) => a.playState === 'running'), videos: [...document.querySelectorAll('video')].filter((v) => !v.paused) };
+  Object.defineProperty(window, '__wqaHeld', { value: held, configurable: true, enumerable: false });
+  held.animations.forEach((a) => a.pause());
+  held.videos.forEach((v) => v.pause());
+  window.requestAnimationFrame = (cb) => -held.waiting.push(cb);
+}
+function releaseMotion() {
+  const held = window.__wqaHeld;
+  if (!held) return;
+  delete window.__wqaHeld;
+  window.requestAnimationFrame = held.raf;
+  held.waiting.forEach((cb) => held.raf.call(window, cb));
+  held.animations.forEach((a) => a.playState === 'paused' && a.play());
+  held.videos.forEach((v) => v.play().catch(() => {}));
+}
+
 export class Session {
   /**
    * @param {{ sendJson: (obj: object) => void, sendFrame: (buf: Buffer) => Promise<void>, onIdle: () => void }} io
@@ -286,6 +308,7 @@ export class Session {
     this.lastActivity = Date.now();
     this.display = null; // on-screen size of the pane in device pixels, sent by the client
     this.wakePoll = null; // cuts the polling sleep short right after an input
+    this.paused = false; // the tester is in another module: no frames (see setPaused)
     this.idleTimer = setInterval(() => {
       if (this.page && Date.now() - this.lastActivity > IDLE_MS) this.io.onIdle();
     }, 30_000);
@@ -497,6 +520,7 @@ export class Session {
 
   startPolling(gen) {
     this.streamMode = 'poll';
+    if (this.paused) return;
     const token = (this.pollToken = Symbol('poll'));
     this.polling = true;
     this.pollLoop(gen, token);
@@ -515,6 +539,7 @@ export class Session {
     this.pollToken = null;
     this.streamMode = 'cast';
     this.castReason = reason;
+    if (this.paused) return;
     this.castSince = Date.now();
     const token = (this.castToken = Symbol('cast'));
     let last = null;
@@ -570,8 +595,34 @@ export class Session {
     return { width: Math.max(160, width), height: Math.max(160, height) };
   }
 
+  /**
+   * While another module of the page is open nobody sees this device: no frames, and the animations of
+   * the page stand still (drawing those takes more processor time than the frames). The page stays as
+   * it is, with its login and scroll position, and goes on when the tester comes back.
+   */
+  async setPaused(on) {
+    if (this.paused === on) return;
+    this.paused = on;
+    if (!this.page) return;
+    const still = Promise.all(this.page.frames().map((f) => f.evaluate(on ? holdMotion : releaseMotion).catch(() => {})));
+    if (!on) {
+      this.lastActivity = Date.now();
+      await within(still, 2000);
+      if (this.streamMode === 'poll') this.startPolling(this.generation);
+      else await this.restartStream().catch(() => {});
+      return;
+    }
+    this.polling = false;
+    this.pollToken = null;
+    this.castToken = null;
+    this.wakePoll?.();
+    if (this.streamMode === 'cast') await this.page.screencast.stop().catch(() => {});
+    if (this.streamMode === 'cdp') await this.cdp?.send('Page.stopScreencast').catch(() => {});
+    await within(still, 2000); // a page that is stuck must not hold up the next command
+  }
+
   async startScreencast() {
-    if (!this.cdp) return;
+    if (!this.cdp || this.paused) return;
     const { width, height } = this.frameSize();
     await this.cdp.send('Page.stopScreencast').catch(() => {});
     await this.cdp.send('Page.startScreencast', {
@@ -900,6 +951,8 @@ export class Session {
         return this.enqueue(() => this.screenshot(msg.fullPage, msg.purpose));
       case 'refresh':
         return this.enqueue(() => this.refreshFrame());
+      case 'pause':
+        return this.enqueue(() => this.setPaused(msg.on === true));
       case 'display':
         return this.enqueue(() => this.setDisplay(msg.width, msg.height));
       case 'set_auth':

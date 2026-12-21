@@ -7,11 +7,14 @@
  * not with the device's own engine or network conditions.
  *
  * Runs are queued (LIGHTHOUSE_CONCURRENCY, default 1): performance measured while other runs
- * compete for the CPU is not worth much. The full HTML report is kept in memory for an hour.
+ * compete for the CPU is not worth much. A tester's run from the audit panel goes ahead of the
+ * background runs of the Performa module (`background: true`). The full HTML report is kept in
+ * memory for an hour, or handed back with the result (`keepReport: false`) for the caller to keep.
  */
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import lighthouse, { desktopConfig } from 'lighthouse';
+import { screenEmulationMetrics, userAgents } from 'lighthouse/core/config/constants.js';
 import puppeteer from 'puppeteer-core';
 import { chromium } from 'playwright';
 
@@ -25,6 +28,13 @@ const MAX_REPORTS = 30;
 const CATEGORIES = ['performance', 'accessibility', 'best-practices', 'seo'];
 const METRICS = ['first-contentful-paint', 'largest-contentful-paint', 'total-blocking-time', 'cumulative-layout-shift', 'speed-index'];
 
+/** The phone and the desktop Lighthouse itself measures as, and PageSpeed Insights with it. */
+const standard = (id, name) => {
+  const { width, height, deviceScaleFactor } = screenEmulationMetrics[id];
+  return Object.freeze({ id: `lighthouse-${id}`, name, viewport: { width, height }, deviceScaleFactor, userAgent: userAgents[id] });
+};
+export const STANDARD_DEVICES = Object.freeze({ mobile: standard('mobile', 'Moto G Power'), desktop: standard('desktop', 'Desktop') });
+
 const queue = []; // jobs waiting for a slot
 let running = 0;
 const reports = new Map(); // id -> { html, at, name }
@@ -36,7 +46,9 @@ const reports = new Map(); // id -> { html, at, name }
  */
 export function requestLighthouse(job) {
   job.state = 'queued';
-  queue.push(job);
+  const firstBackground = job.background ? -1 : queue.findIndex((j) => j.background);
+  if (firstBackground < 0) queue.push(job);
+  else queue.splice(firstBackground, 0, job);
   announceQueue();
   pump();
   return { cancel: () => cancel(job) };
@@ -96,7 +108,9 @@ async function runJob(job) {
     acceptInsecureCerts: true, // staging servers often use self-signed certs
     defaultViewport: null,
     // --no-sandbox: what Playwright uses too (the sandbox needs privileges a container lacks).
-    args: ['--no-sandbox', '--ignore-certificate-errors', '--disable-dev-shm-usage', '--no-first-run'],
+    // No spare renderer: a page that must open in a new process (Cross-Origin-Opener-Policy) would
+    // start in one the trace does not watch yet, and Lighthouse then finds no start (NO_NAVSTART).
+    args: ['--no-sandbox', '--ignore-certificate-errors', '--disable-dev-shm-usage', '--no-first-run', '--disable-features=SpareRendererForSitePerProcess'],
   });
   job.browser = browser;
   if (job.state === 'cancelled') await browser.close().catch(() => {});
@@ -116,6 +130,7 @@ async function runJob(job) {
     });
     const res = await Promise.race([run, timeout]);
     if (!res?.lhr) throw new Error('Lighthouse returned no result');
+    if (job.keepReport === false) return summarize(res.lhr, { durationMs: Date.now() - started, html: String(Array.isArray(res.report) ? res.report[0] : res.report || '') });
     const id = keepReport(Array.isArray(res.report) ? res.report[0] : res.report, res.lhr);
     return summarize(res.lhr, { reportId: id, durationMs: Date.now() - started });
   } finally {
@@ -196,6 +211,7 @@ export function summarize(lhr, extra = {}) {
     id,
     title: plain(audits[id].title),
     value: audits[id].displayValue || '',
+    numeric: typeof audits[id].numericValue === 'number' ? audits[id].numericValue : null,
     score: audits[id].score,
   }));
   const failing = (category) =>

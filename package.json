@@ -11,6 +11,8 @@
     "setup:browsers": "playwright install chromium firefox webkit",
     "test": "node --test --test-concurrency=1 \"tests/*.test.js\"",
     "test:unit": "node --test tests/unit.test.js",
+    "demo:mobile": "node tests/mobile-demo.mjs",
+    "test:mobile": "node --test --test-concurrency=1 tests/mobile.test.js tests/mobile-lab.test.js",
     "test:smoke": "node --test --test-concurrency=1 tests/smoke.test.js"
   },
   "engines": {

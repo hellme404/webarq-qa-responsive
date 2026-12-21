@@ -1,5 +1,6 @@
 /* Shared views of the server-side page checks (server/security.js, server/links.js): the audit
- * modal shows them for one device's page, the batch window for every page of a batch. */
+ * modal shows them for one device's page, the Site Audit module (sitecheck.js) for every page
+ * of a check. */
 
 import { t, addStrings } from './i18n.js';
 import { el } from './dom.js';
@@ -74,6 +75,7 @@ addStrings({
     'reason.redirect': 'redirect',
     'reason.staging': 'staging or local address',
     'reason.missing_anchor': 'no element with this id',
+    'reason.not_followed': 'not requested (log out, delete or cart link)',
   },
   id: {
     'sec.title': 'Security header',
@@ -144,6 +146,7 @@ addStrings({
     'reason.redirect': 'redirect',
     'reason.staging': 'alamat staging atau lokal',
     'reason.missing_anchor': 'tidak ada elemen dengan id ini',
+    'reason.not_followed': 'tidak direquest (link logout, hapus, atau keranjang)',
   },
 });
 
