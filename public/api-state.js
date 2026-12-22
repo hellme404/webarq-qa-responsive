@@ -55,6 +55,8 @@ export async function call(path, { method = 'GET', body, signal } = {}) {
   const res = await serverFetch(`/api/apitest${path}`, { method, signal, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
+  // The page is newer than the server: files are read again on every visit, the server only when it starts.
+  if (res.status === 404 && !data.code) throw Object.assign(new Error(t('err.api_old_server')), { code: 'api_old_server', status: 404 });
   const key = `err.${data.code}`;
   const text = data.code && t(key, data.params) !== key ? t(key, data.params) : data.error || `HTTP ${res.status}`;
   throw Object.assign(new Error(text), { code: data.code, status: res.status });

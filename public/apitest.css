@@ -349,7 +349,7 @@ button.ap-meta { border: 0; background: none; padding: 0; cursor: pointer; text-
   .ap-side-btn { display: inline-grid; }
   .ap-side { position: absolute; inset: 0 auto 0 0; width: min(330px, 86vw); z-index: 8; background: var(--panel-solid); border-right: 1px solid var(--line-2); transform: translateX(-102%); visibility: hidden; transition: transform 0.16s, visibility 0.16s; box-shadow: var(--toast-shadow); }
   .ap.side-open .ap-side { transform: none; visibility: visible; }
-  .ap-env { width: 104px; flex: none; }
+  .ap-env { width: 104px; flex: none; margin-left: auto; }
   .ap-top > .ap-grow { flex: 0 1 0; }
   .ap-auth, .ap-script-grid, .ap-gql { grid-template-columns: minmax(0, 1fr); }
   .ap-snippets { max-height: 120px; }

@@ -6,6 +6,7 @@ addStrings({
   en: {
     'mod.api': 'API Testing',
     'err.api_gone': 'This is no longer on the server: somebody deleted it.',
+    'err.api_old_server': 'The server still runs an older version without API Testing. Stop it (Ctrl+C in its window) and start it again with npm start.',
     'err.api_conflict': 'Somebody else saved "{name}" in the meantime.',
     'err.api_bad_item': 'This is not a folder or a request.',
     'err.api_too_deep': 'Folders can be at most {max} levels deep.',
@@ -362,6 +363,7 @@ addStrings({
   id: {
     'mod.api': 'API Testing',
     'err.api_gone': 'Ini sudah tidak ada di server: ada yang menghapusnya.',
+    'err.api_old_server': 'Server masih menjalankan versi lama yang belum punya API Testing. Hentikan (Ctrl+C di jendelanya), lalu jalankan lagi dengan npm start.',
     'err.api_conflict': 'Orang lain sudah menyimpan "{name}" sementara itu.',
     'err.api_bad_item': 'Ini bukan folder atau request.',
     'err.api_too_deep': 'Folder paling dalam {max} tingkat.',
