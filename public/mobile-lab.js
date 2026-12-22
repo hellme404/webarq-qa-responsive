@@ -102,6 +102,15 @@ function openWhenReady() {
   }
 }
 
+/** Somebody wants to use a phone that is still starting: show how far it is and open it when it is ready. False: it is not starting. */
+export async function openLater(serial) {
+  lab = await m.api('/mobile/lab');
+  const p = lab.phones.find((x) => x.serial === serial && x.state === 'starting');
+  if (!p) return false;
+  setOpening(p.name);
+  return true;
+}
+
 /** The same phone with the same app, from the start: its screen was lost. */
 export async function startAgain(serial) {
   lab = await m.api('/mobile/lab');
@@ -172,9 +181,41 @@ export function labPanel() {
 function openingCard() {
   const p = lab.phones.find((x) => x.name === opening);
   return card(
-    t('mb.lab.openingTitle', { app: p?.app || '', phone: p ? `${p.title} · Android ${p.android}` : '' }),
-    [el('p', { className: 'mb-booting' }, [el('i', { className: 'spinner', ariaHidden: 'true' }), el('span', { textContent: p ? t('mb.lab.booting', { t: clock(Date.now() - p.at) }) : t('mb.loading') })]), lead(t('mb.lab.openingLead'))],
+    t(p?.app ? 'mb.lab.openingTitle' : 'mb.lab.openingPhone', { app: p?.app || '', phone: p ? `${p.title} · Android ${p.android}` : '' }),
+    [
+      ...(p?.boot ? bootProgress(p) : [el('p', { className: 'mb-booting' }, [el('i', { className: 'spinner', ariaHidden: 'true' }), el('span', { textContent: t('mb.loading') })])]),
+      lead(t(p?.app ? 'mb.lab.openingLead' : 'mb.lab.openingLeadPhone')),
+    ],
   );
+}
+
+const BOOT_STEPS = ['power', 'android', 'apps', 'calm'];
+/** How long still, as far as the start before this one tells. */
+const bootLeft = (b) => (b.late ? t('mb.boot.late') : b.leftMs < 5000 ? t('mb.boot.soon') : t(b.first ? 'mb.boot.leftFirst' : 'mb.boot.left', { t: clock(b.leftMs) }));
+function bootBar(p) {
+  const fill = el('span', { className: 'batch-bar-fill' });
+  fill.style.width = `${p.boot.pct}%`;
+  const bar = el('div', { className: 'batch-bar mb-boot-bar', role: 'progressbar' }, [fill]);
+  for (const [k, v] of Object.entries({ valuemin: 0, valuemax: 100, valuenow: p.boot.pct, label: t('mb.boot.label', { phone: p.title }) })) bar.setAttribute(`aria-${k}`, v);
+  return bar;
+}
+
+/** How far a phone is with starting: what the server sees happen, step by step. */
+function bootProgress(p) {
+  const now = BOOT_STEPS.indexOf(p.boot.step);
+  return [
+    el('div', { className: 'mb-boot-top' }, [el('strong', { textContent: `${p.boot.pct}%` }), el('span', { textContent: bootLeft(p.boot) }), el('small', { textContent: t('mb.boot.since', { t: clock(p.boot.ms) }) })]),
+    bootBar(p),
+    el(
+      'ol',
+      { className: 'mb-boot-steps' },
+      BOOT_STEPS.map((id, i) => {
+        const li = el('li', { className: i < now ? 'done' : i === now ? 'now' : '' }, [el('i', { ariaHidden: 'true', className: i === now ? 'spinner' : '', textContent: i < now ? '✓' : '' }), el('span', { textContent: t(`mb.boot.${id}`) })]);
+        if (i === now) li.setAttribute('aria-current', 'step');
+        return li;
+      }),
+    ),
+  ];
 }
 
 /* ---- 1. The app ---- */
@@ -426,7 +467,7 @@ function runningCard() {
     t('mb.lab.running'),
     lab.phones.map((p) =>
       el('div', { className: 'mb-row' }, [
-        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: `${p.title} · Android ${p.android}` }), el('small', { textContent: p.state === 'starting' ? t('mb.lab.booting', { t: clock(Date.now() - p.at) }) : p.serial })]),
+        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: `${p.title} · Android ${p.android}` }), el('small', { textContent: p.boot ? `${p.boot.pct}% · ${t(`mb.boot.${p.boot.step}`)} · ${bootLeft(p.boot)}` : p.serial }), p.boot && p.name !== opening && bootBar(p)]),
         el('span', { className: `mb-state ${p.state === 'ready' ? 'ok' : 'wait'}`, textContent: t(p.serial === auto ? 'mb.lab.inTest' : `mb.lab.state.${p.state}`) }),
         p.state === 'ready' && btn(t(p.serial === auto ? 'mb.lab.watch' : 'mb.use'), () => m.open(p.serial), 'primary'),
         p.serial !== auto && p.state !== 'stopping' && act(t('mb.lab.stopPhone'), () => (setOpening(null), m.api(`/mobile/virtual/${encodeURIComponent(p.name)}`, { method: 'DELETE' })), 'mb-off'),
