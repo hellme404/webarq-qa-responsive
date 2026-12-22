@@ -3,6 +3,7 @@
 
 import { t } from './i18n.js';
 import { el, toast, openModal, confirmDialog, historyList, download } from './dom.js';
+import { icon, iconText } from './icons.js';
 import { askSecrets } from './mobile-tests.js';
 
 let m = null; // given by mobile.js: { api, errorText, redraw(), visible(), open(serial), upload(), tests() }
@@ -20,6 +21,8 @@ const setFollow = (v) => ((follow = v), v ? sessionStorage.setItem(FOLLOW_KEY, J
 
 const PICK_KEY = 'wqa:mobile:lab';
 const CHECKS = ['dark', 'font', 'landscape', 'offline', 'explore'];
+const CHECK_ICON = { dark: 'moon', font: 'text', landscape: 'landscape', offline: 'offline', explore: 'crawl' };
+const CAN = { touch: 'touch', evidence: 'camera', conditions: 'sliders', perf: 'gauge', record: 'record' };
 const pick = { apk: null, models: ['pixel-8'], apis: ['34'], checks: [...CHECKS], test: '', fast: false, ...JSON.parse(localStorage.getItem(PICK_KEY) || '{}') };
 delete pick.phones; // from when every phone had a box for every version
 const keep = () => localStorage.setItem(PICK_KEY, JSON.stringify(pick));
@@ -34,9 +37,11 @@ export const labBadge = () => {
 const when = (ms) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const nf = (v, digits = 0) => v.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: digits });
 const sizeText = (b) => (b >= 1e9 ? `${nf(b / 1e9, 1)} GB` : `${nf(Math.max(0.1, b / 1e6), b < 1e7 ? 1 : 0)} MB`);
-const btn = (label, onclick, cls = '') => el('button', { type: 'button', className: `btn ${cls}`, textContent: label, onclick });
+const btn = (label, onclick, cls = '', ico = '') => el('button', { type: 'button', className: `btn ${cls}${ico ? ' has-ico' : ''}`, onclick }, ico ? iconText(ico, label) : [label]);
 const lead = (text) => el('p', { className: 'sc-note', textContent: text });
-const card = (title, children, cls = '') => el('div', { className: `sc-card ${cls}` }, [el('h3', { textContent: title }), ...children]);
+const card = (title, children, cls = '', ico = '') => el('div', { className: `sc-card ${cls}` }, [ico ? el('h3', { className: 'has-ico' }, iconText(ico, title)) : el('h3', { textContent: title }), ...children]);
+const tile = (name) => el('span', { className: 'mb-tile' }, [icon(name)]);
+const sub = (name, text) => el('h4', { className: 'mb-sub has-ico' }, iconText(name, text));
 const fail = (err) => toast(err.message);
 const modelName = (x) => (x.small ? t('mb.lab.small') : x.name);
 
@@ -74,6 +79,8 @@ export async function refreshLab({ all = false } = {}) {
   clearTimeout(timer);
   timer = setTimeout(refreshLab, busy ? 2000 : 8000);
 }
+/** The result of one APK test, for the next time the page is drawn. */
+export const showAppTest = async (id) => void (result = await m.api(`/mobile/apptest/${id}`));
 export const pauseLab = () => clearTimeout(timer);
 
 /** The phone of the test started on this page: shown as soon as it is tested, each phone once. */
@@ -100,6 +107,15 @@ function openWhenReady() {
     setOpening(null);
     toast(t('mb.lab.noStart'));
   }
+}
+
+/** Somebody wants to use a phone that is still starting: show how far it is and open it when it is ready. False: it is not starting. */
+export async function openLater(serial) {
+  lab = await m.api('/mobile/lab');
+  const p = lab.phones.find((x) => x.serial === serial && x.state === 'starting');
+  if (!p) return false;
+  setOpening(p.name);
+  return true;
 }
 
 /** The same phone with the same app, from the start: its screen was lost. */
@@ -148,6 +164,7 @@ const act = (label, fn, cls, props = {}) =>
         refreshLab({ all: true });
       },
       cls,
+      props.ico,
     ),
     props,
   );
@@ -172,9 +189,41 @@ export function labPanel() {
 function openingCard() {
   const p = lab.phones.find((x) => x.name === opening);
   return card(
-    t('mb.lab.openingTitle', { app: p?.app || '', phone: p ? `${p.title} · Android ${p.android}` : '' }),
-    [el('p', { className: 'mb-booting' }, [el('i', { className: 'spinner', ariaHidden: 'true' }), el('span', { textContent: p ? t('mb.lab.booting', { t: clock(Date.now() - p.at) }) : t('mb.loading') })]), lead(t('mb.lab.openingLead'))],
+    t(p?.app ? 'mb.lab.openingTitle' : 'mb.lab.openingPhone', { app: p?.app || '', phone: p ? `${p.title} · Android ${p.android}` : '' }),
+    [
+      ...(p?.boot ? bootProgress(p) : [el('p', { className: 'mb-booting' }, [el('i', { className: 'spinner', ariaHidden: 'true' }), el('span', { textContent: t('mb.loading') })])]),
+      lead(t(p?.app ? 'mb.lab.openingLead' : 'mb.lab.openingLeadPhone')),
+    ],
   );
+}
+
+const BOOT_STEPS = ['power', 'android', 'apps', 'calm'];
+/** How long still, as far as the start before this one tells. */
+const bootLeft = (b) => (b.late ? t('mb.boot.late') : b.leftMs < 5000 ? t('mb.boot.soon') : t(b.first ? 'mb.boot.leftFirst' : 'mb.boot.left', { t: clock(b.leftMs) }));
+function bootBar(p) {
+  const fill = el('span', { className: 'batch-bar-fill' });
+  fill.style.width = `${p.boot.pct}%`;
+  const bar = el('div', { className: 'batch-bar mb-boot-bar', role: 'progressbar' }, [fill]);
+  for (const [k, v] of Object.entries({ valuemin: 0, valuemax: 100, valuenow: p.boot.pct, label: t('mb.boot.label', { phone: p.title }) })) bar.setAttribute(`aria-${k}`, v);
+  return bar;
+}
+
+/** How far a phone is with starting: what the server sees happen, step by step. */
+function bootProgress(p) {
+  const now = BOOT_STEPS.indexOf(p.boot.step);
+  return [
+    el('div', { className: 'mb-boot-top' }, [el('strong', { textContent: `${p.boot.pct}%` }), el('span', { textContent: bootLeft(p.boot) }), el('small', { textContent: t('mb.boot.since', { t: clock(p.boot.ms) }) })]),
+    bootBar(p),
+    el(
+      'ol',
+      { className: 'mb-boot-steps' },
+      BOOT_STEPS.map((id, i) => {
+        const li = el('li', { className: i < now ? 'done' : i === now ? 'now' : '' }, [el('i', { ariaHidden: 'true', className: i === now ? 'spinner' : '', textContent: i < now ? '✓' : '' }), el('span', { textContent: t(`mb.boot.${id}`) })]);
+        if (i === now) li.setAttribute('aria-current', 'step');
+        return li;
+      }),
+    ),
+  ];
 }
 
 /* ---- 1. The app ---- */
@@ -185,19 +234,19 @@ function apkCard() {
     const radio = el('input', { type: 'radio', name: 'mb-apk', checked: a.id === pick.apk, onchange: () => ((pick.apk = a.id), keep(), m.redraw()) });
     const about = [a.versionName && `v${a.versionName}`, t('mb.lab.from', { v: androidOf(a.minSdk) }), a.abis.length ? a.abis.join(', ') : t('mb.lab.allCpu'), sizeText(a.size), when(a.at)].filter(Boolean).join(' · ');
     return el('div', { className: 'mb-row' }, [
-      el('label', { className: 'mb-apk' }, [radio, el('span', { className: 'mb-row-main' }, [el('strong', { textContent: a.name }), el('small', { textContent: a.pkg }), el('small', { textContent: about }), a.split && el('small', { className: 'mb-warn', textContent: t('mb.lab.split') })])]),
+      el('label', { className: 'mb-apk' }, [radio, tile('android'), el('span', { className: 'mb-row-main' }, [el('strong', { textContent: a.name }), el('small', { textContent: a.pkg }), el('small', { textContent: about }), a.split && el('small', { className: 'mb-warn', textContent: t('mb.lab.split') })])]),
       act(
         t('mb.test.delete'),
         async () => {
           if (await confirmDialog({ title: t('mb.lab.deleteApk'), text: t('mb.lab.deleteApkAsk', { name: a.name }), ok: t('mb.test.delete') })) await m.api(`/mobile/apks/${a.id}`, { method: 'DELETE' });
         },
         'small danger',
-        { disabled: lab.running && result?.apk.id === a.id },
+        { disabled: lab.running && result?.apk.id === a.id, ico: 'trash' },
       ),
     ]);
   });
   const box = m.dropBox({ upload, label: t('mb.install.pick'), onFile: send });
-  return card(t('mb.lab.step1'), [lead(t('mb.lab.apkLead')), ...rows, el('div', { className: 'mb-gap' }, [box])]);
+  return card(t('mb.lab.step1'), [lead(t('mb.lab.apkLead')), ...rows, el('div', { className: 'mb-gap' }, [box])], '', 'apk');
 }
 
 /** Android's number for an API level, as far as the list of versions knows it. */
@@ -250,7 +299,7 @@ function outline(p) {
 }
 
 function phonesCard() {
-  if (lab.error) return card(t('mb.lab.step2'), [el('p', { className: 'mb-warn', textContent: m.errorText(lab.error) })]);
+  if (lab.error) return card(t('mb.lab.step2'), [el('p', { className: 'mb-warn', textContent: m.errorText(lab.error) })], '', 'both');
   const apk = apkNow();
   const missing = lab.tools.filter((x) => !x.installed);
   const choice = (key, value, children, cls, title = '') => {
@@ -269,7 +318,7 @@ function phonesCard() {
     choice('models', p.id, [el('span', { className: 'mb-stage' }, [outline(p)]), el('strong', { textContent: modelName(p) }), el('small', { textContent: t(p.tablet ? 'mb.lab.tabletSize' : p.small ? 'mb.lab.smallSize' : 'mb.lab.phoneSize', { inch: nf(p.inch, 1) }) })], 'mb-model', t('mb.lab.pixels', { w: p.w, h: p.h })),
   );
   const ready = usable();
-  const versions = ready.map((x) => choice('apis', x.api, [el('span', { textContent: `Android ${x.name}` })], 'mb-version'));
+  const versions = ready.map((x) => choice('apis', x.api, [icon('android'), el('span', { textContent: `Android ${x.name}` })], 'mb-version'));
   // Versions that cannot run this app: one line per reason.
   const unfit = new Map();
   for (const x of lab.images) if (apk?.fit[x.api]) unfit.set(m.errorText(apk.fit[x.api]), [...(unfit.get(m.errorText(apk.fit[x.api])) || []), x.name]);
@@ -281,8 +330,8 @@ function phonesCard() {
       loading
         ? act(t('confirm.cancel'), () => m.api(`/mobile/sdk?id=${encodeURIComponent(x.id)}`, { method: 'DELETE' }), 'small')
         : x.installed
-          ? act(t('mb.test.delete'), () => drop(x), 'small', { title: t('mb.lab.dropTitle'), disabled: !!lab.running })
-          : btn(t('mb.lab.get', { size: sizeText(x.size) }), () => get(x, missing), 'small'),
+          ? act(t('mb.test.delete'), () => drop(x), 'small', { title: t('mb.lab.dropTitle'), disabled: !!lab.running, ico: 'trash' })
+          : btn(t('mb.lab.get', { size: sizeText(x.size) }), () => get(x, missing), 'small', 'download'),
     ]);
   };
   const tools = lab.jobs.filter((j) => lab.tools.some((x) => x.id === j.id));
@@ -298,15 +347,15 @@ function phonesCard() {
     lead(t(apk ? 'mb.lab.phonesLead' : 'mb.lab.phonesNoApk')),
     ...tools.map((j) => el('div', { className: 'mb-gap' }, [j.state === 'error' ? el('p', { className: 'mb-fail', textContent: `${j.id}: ${m.errorText(j.error)}` }) : jobLine(j, j.id)])),
     lab.accel && !lab.accel.ok && el('p', { className: 'mb-fail', textContent: t('err.mb_no_accel', { message: lab.accel.message }) }),
-    el('h4', { className: 'mb-sub', textContent: t('mb.lab.model') }),
+    sub('mobile', t('mb.lab.model')),
     el('div', { className: 'mb-models', role: 'group', ariaLabel: t('mb.lab.model') }, models),
-    el('h4', { className: 'mb-sub', textContent: t('mb.lab.version') }),
+    sub('android', t('mb.lab.version')),
     versions.length ? el('div', { className: 'mb-versions', role: 'group', ariaLabel: t('mb.lab.version') }, versions) : lead(t('mb.lab.noVersion')),
     ...[...unfit].map(([why, names]) => el('p', { className: 'sc-hist-note', textContent: t('mb.lab.unfit', { names: names.join(', '), why }) })),
     n > 1 && el('p', { className: 'mb-total', textContent: t('mb.lab.total', { n, models: n / ready.filter((x) => pick.apis.includes(x.api)).length, versions: ready.filter((x) => pick.apis.includes(x.api)).length }) }),
     more,
     el('p', { className: 'sc-hist-note', textContent: t('mb.lab.phonesNote') }),
-  ]);
+  ], '', 'both');
 }
 
 function jobLine(j, name = '') {
@@ -361,7 +410,7 @@ function runCard() {
   if (!tests.some((x) => x.id === pick.test)) pick.test = '';
   const boxes = CHECKS.map((c) => {
     const box = el('input', { type: 'checkbox', checked: pick.checks.includes(c), onchange: () => ((pick.checks = CHECKS.filter((x) => (x === c ? box.checked : pick.checks.includes(x)))), keep(), m.redraw()) });
-    return el('label', { className: 'mb-option' }, [box, el('span', {}, [el('b', { textContent: t(`mb.check.${c}`) }), el('small', { textContent: t(`mb.lab.about.${c}`) })])]);
+    return el('label', { className: 'mb-option' }, [box, icon(CHECK_ICON[c]), el('span', {}, [el('b', { textContent: t(`mb.check.${c}`) }), el('small', { textContent: t(`mb.lab.about.${c}`) })])]);
   });
   const test = el('select', { onchange: () => ((pick.test = test.value), keep()) }, [el('option', { value: '', textContent: t('mb.lab.noTest') }), ...tests.map((x) => el('option', { value: x.id, textContent: x.name, selected: x.id === pick.test }))]);
   const start = act(
@@ -377,7 +426,7 @@ function runCard() {
       m.top();
     },
     '',
-    { disabled: !apk || !phones.length || !!lab.running },
+    { disabled: !apk || !phones.length || !!lab.running, ico: 'robot' },
   );
   const hand = act(
     t('mb.lab.openApp'),
@@ -386,7 +435,7 @@ function runCard() {
       m.top();
     },
     'primary',
-    { disabled: !apk || !phones.length || !!lab.running || !!opening },
+    { disabled: !apk || !phones.length || !!lab.running || !!opening, ico: 'play' },
   );
   // What stops the buttons, or else what they are going to use.
   const blocked = !apk ? 'mb.lab.needApk' : !phones.length ? 'mb.lab.needPhone' : lab.running ? 'mb.lab.waitTest' : '';
@@ -401,22 +450,22 @@ function runCard() {
       el('div', { className: 'seg', role: 'group', ariaLabel: t('mb.lab.speed') }, [false, true].map((v) => el('button', { type: 'button', className: v === pick.fast ? 'on' : '', ariaPressed: String(v === pick.fast), textContent: t(v ? 'mb.lab.fast' : 'mb.lab.steady'), onclick: () => ((pick.fast = v), keep(), m.redraw()) }))),
       el('small', { textContent: t(pick.fast ? 'mb.lab.fastNote' : 'mb.lab.steadyNote') }),
     ]);
-  const way = (title, text, children) => el('section', { className: 'mb-way' }, [el('h4', { textContent: title }), lead(text), ...children]);
+  const way = (ico, title, text, children) => el('section', { className: 'mb-way' }, [el('header', {}, [tile(ico), el('div', {}, [el('h4', { textContent: title }), lead(text)])]), ...children]);
   return card(t('mb.lab.step3'), [
     el('div', { className: 'mb-ways' }, [
-      way(t('mb.lab.way1'), t('mb.lab.way1Lead'), [
-        el('ul', { className: 'mb-can' }, ['touch', 'evidence', 'conditions', 'perf', 'record'].map((k) => el('li', { textContent: t(`mb.lab.can.${k}`) }))),
+      way('touch', t('mb.lab.way1'), t('mb.lab.way1Lead'), [
+        el('ul', { className: 'mb-can' }, Object.entries(CAN).map(([k, name]) => el('li', {}, iconText(name, t(`mb.lab.can.${k}`))))),
         speed,
         el('div', { className: 'mb-way-go' }, [hand, note(t(on ? 'mb.lab.onAlready' : 'mb.lab.bootTime', { phone: first }))]),
       ]),
-      way(t('mb.lab.way2'), t('mb.lab.way2Lead'), [
+      way('robot', t('mb.lab.way2'), t('mb.lab.way2Lead'), [
         el('p', { className: 'mb-always', textContent: t('mb.lab.always') }),
         el('div', { className: 'mb-options' }, boxes),
         tests.length > 0 && el('div', { className: 'sc-row mb-gap' }, [el('label', {}, [t('mb.lab.andTest'), test])]),
         el('div', { className: 'mb-way-go' }, [start, note(phones.length > 1 ? t('mb.lab.time', { n: phones.length }) : t('mb.lab.timeOne', { phone: first }))]),
       ]),
     ]),
-  ]);
+  ], '', 'play');
 }
 
 /** Phones that run now, on top so nobody misses them: each takes memory, so they can be stopped. */
@@ -426,13 +475,15 @@ function runningCard() {
     t('mb.lab.running'),
     lab.phones.map((p) =>
       el('div', { className: 'mb-row' }, [
-        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: `${p.title} · Android ${p.android}` }), el('small', { textContent: p.state === 'starting' ? t('mb.lab.booting', { t: clock(Date.now() - p.at) }) : p.serial })]),
+        tile('mobile'),
+        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: `${p.title} · Android ${p.android}` }), el('small', { textContent: p.boot ? `${p.boot.pct}% · ${t(`mb.boot.${p.boot.step}`)} · ${bootLeft(p.boot)}` : p.serial }), p.boot && p.name !== opening && bootBar(p)]),
         el('span', { className: `mb-state ${p.state === 'ready' ? 'ok' : 'wait'}`, textContent: t(p.serial === auto ? 'mb.lab.inTest' : `mb.lab.state.${p.state}`) }),
-        p.state === 'ready' && btn(t(p.serial === auto ? 'mb.lab.watch' : 'mb.use'), () => m.open(p.serial), 'primary'),
-        p.serial !== auto && p.state !== 'stopping' && act(t('mb.lab.stopPhone'), () => (setOpening(null), m.api(`/mobile/virtual/${encodeURIComponent(p.name)}`, { method: 'DELETE' })), 'mb-off'),
+        p.state === 'ready' && btn(t(p.serial === auto ? 'mb.lab.watch' : 'mb.use'), () => m.open(p.serial), 'primary', 'touch'),
+        p.serial !== auto && p.state !== 'stopping' && act(t('mb.lab.stopPhone'), () => (setOpening(null), m.api(`/mobile/virtual/${encodeURIComponent(p.name)}`, { method: 'DELETE' })), 'mb-off', { ico: 'power' }),
       ]),
     ),
     'mb-active',
+    'power',
   );
 }
 
@@ -508,7 +559,7 @@ function historyCard() {
     activeId: result?.id,
     info: history.history,
     empty: t('mb.lab.noRuns'),
-    render: (h) => [el('strong', { textContent: h.name }), el('small', { textContent: when(h.createdAt) }), el('small', { className: h.status === 'done' ? tone(h.verdict || 'bad') : '', textContent: h.status === 'running' ? t('mb.lab.phone.testing') : h.status === 'cancelled' ? t('mb.run.stopped') : t(`mb.lab.verdict.${h.verdict || 'bad'}`) }), el('small', { textContent: t('mb.lab.passed', { n: h.passed, total: h.phones }) })],
+    render: (h) => [el('strong', { className: 'has-ico' }, iconText('android', h.name)), el('small', { textContent: when(h.createdAt) }), el('small', { className: `has-ico ${h.status === 'done' ? tone(h.verdict || 'bad') : ''}` }, iconText(h.status === 'running' ? 'clock' : h.status === 'cancelled' ? 'cross' : { ok: 'check', warn: 'alert' }[h.verdict] || 'cross', h.status === 'running' ? t('mb.lab.phone.testing') : h.status === 'cancelled' ? t('mb.run.stopped') : t(`mb.lab.verdict.${h.verdict || 'bad'}`))), el('small', { textContent: t('mb.lab.passed', { n: h.passed, total: h.phones }) })],
     describe: (h) => `${h.name}, ${when(h.createdAt)}`,
     onOpen: (h) =>
       m
@@ -521,5 +572,5 @@ function historyCard() {
       await refreshLab({ all: true });
     },
   });
-  return card(t('mb.test.history'), [box]);
+  return card(t('mb.test.history'), [box], '', 'history');
 }

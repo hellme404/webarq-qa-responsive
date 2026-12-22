@@ -250,7 +250,7 @@ const noApp = () => mobileError(400, 'mb_no_app', {}, 'Pick the app to test firs
 const autoBusy = () => mobileError(409, 'mb_auto_busy', {}, 'An automatic test is using this phone: you can watch, not touch.');
 const runBusy = () => mobileError(409, 'mb_run_busy', {}, 'A test is running on this device: wait for it or stop it.');
 
-const LIVE_SIDE = 1200; // longest side of a picture of the live screen: sharp enough to read, and quick
+const LIVE_SIDE = 960; // longest side of a picture of the live screen (shown at most 860 high): sharp enough to read, and quick
 const ASKED = { dark: ['dark'], font: ['font'], rotation: ['auto', 'rotation', 'turned'], offline: ['wifi', 'data'], locale: ['locale'] };
 /** A screen is never transparent: RGBA pixels that are, all over, mean that nothing is drawn any more. */
 function seeThrough(pixels) {
@@ -417,19 +417,30 @@ class DeviceSession {
     let lost = 0; // since when the pictures are empty
     let told = false;
     let end = null;
+    let real = size; // the size the pictures really have
     const push = async (image) => {
-      next = last = image;
+      next = image;
       if (sending) return;
       sending = true;
       while (next) {
-        const head = Buffer.from([size.raw ? 1 : 2, this.turned, size.width >> 8, size.width & 255, size.height >> 8, size.height & 255, 0, 0]);
+        const head = Buffer.from([size.raw ? 1 : 2, this.turned, real.width >> 8, real.width & 255, real.height >> 8, real.height & 255, 0, 0]);
         const now = Buffer.concat([head, next]);
         next = null;
         await client.frame(now);
       }
       sending = false;
     };
-    const screen = await openScreen(phone.grpc, { onFrame: (image) => ((moved = true), (lost = size.raw && seeThrough(image) ? lost || Date.now() : 0), push(image)), onEnd: (err) => (end = err || true) }, size).catch((err) => ((end = err), null));
+    // The emulator repeats the picture about 20 times per second while nothing changes. Passing all of those on kept
+    // this server and the browser busy, and took processor time from the phone itself.
+    const onFrame = (image, width, height) => {
+      if (last?.equals(image)) return;
+      last = image;
+      real = { width, height };
+      moved = true;
+      lost = size.raw && seeThrough(image) ? lost || Date.now() : 0;
+      push(image);
+    };
+    const screen = await openScreen(phone.grpc, { onFrame, onEnd: (err) => (end = err || true) }, size).catch((err) => ((end = err), null));
     const from = Date.now();
     const on = () => !end && !this.closed && this.client === client && this.viewing;
     while (on()) {

@@ -3,7 +3,7 @@
 import { t, applyI18n, getLang, setLang, getLocale, addStrings } from './i18n.js';
 import { $, el, toast, download, hostOf } from './dom.js';
 import { initLogins, startExtras, onPaneMessage, shareLoginFrom, openLoginsModal, renderModal as renderLoginsModal, KEY_ICON } from './logins.js';
-import { initBatch, openBatchModal, renderBatchTexts, BATCH_ICON } from './batch.js';
+import { initBatch, openBatch, openBatchModal, renderBatchTexts, BATCH_ICON } from './batch.js';
 import { initReport, startReport, onReportShot, BUG_ICON } from './report.js';
 import {
   initConditions,
@@ -17,9 +17,11 @@ import {
 } from './conditions.js';
 import { chromeSpec, chromeNodes } from './chrome.js';
 import { AUDIT_ICON, initAudit, startAudit, onAuditMessage, onLighthouseMessage, onSecurityMessage, onLinksMessage, renderAuditTexts } from './audit.js';
-import { initSiteCheck, renderSiteCheck, openSiteCheckWith, SITECHECK_ICON } from './sitecheck.js';
-import { initPerf, renderPerf, openPerfWith, PERF_ICON } from './perf.js';
-import { initMobile, renderMobile, hideMobile, MOBILE_ICON } from './mobile.js';
+import { initSiteCheck, renderSiteCheck, openSiteCheck, openSiteCheckWith, SITECHECK_ICON } from './sitecheck.js';
+import { initPerf, renderPerf, openPerf, openPerfWith, openLoadTest, openLoadForm, PERF_ICON } from './perf.js';
+import { initMobile, renderMobile, hideMobile, openAppTest, openAppRun, MOBILE_ICON } from './mobile.js';
+import { initApi, renderApi, API_ICON } from './apitest.js';
+import { initHome, renderHome, HOME_ICON } from './home.js';
 import { INSPECT_ICON, initInspect, attachInspect, renderInspectTexts, toggleInspect, onInspectMessage, refreshInspect, layoutInspect, isInspecting } from './inspect.js';
 
 const ICONS = {
@@ -1502,24 +1504,26 @@ function initWorkspaceNav() {
 /* ================================================================== */
 
 addStrings({
-  en: { 'mod.nav': 'QA tools', 'mod.home': 'WEBARQ QA Tools', 'mod.live': 'Responsive Live' },
-  id: { 'mod.nav': 'Alat QA', 'mod.home': 'WEBARQ QA Tools', 'mod.live': 'Responsive Live' },
+  en: { 'mod.nav': 'QA tools', 'mod.live': 'Responsive Live' },
+  id: { 'mod.nav': 'Alat QA', 'mod.live': 'Responsive Live' },
 });
 
 const LIVE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="13" height="10" rx="1.5"/><path d="M6 18h5"/><rect x="17" y="8" width="5" height="12" rx="1.2"/></svg>';
 // The live devices stay open while another module is, but send no frames: those take processor time.
 const MODULES = [
+  { id: 'home', key: 'mod.home', icon: HOME_ICON },
   { id: 'live', key: 'mod.live', icon: LIVE_ICON },
   { id: 'sitecheck', key: 'mod.sitecheck', icon: SITECHECK_ICON },
   { id: 'perf', key: 'mod.perf', icon: PERF_ICON },
   { id: 'mobile', key: 'mod.mobile', icon: MOBILE_ICON },
+  { id: 'api', key: 'mod.api', icon: API_ICON },
 ];
-let moduleId = 'live';
+let moduleId = 'home';
 
 const moduleFromHash = () => {
   const id = location.hash.replace(/^#\/?/, '').split(/[?/]/)[0];
-  return MODULES.some((m) => m.id === id) ? id : 'live';
+  return MODULES.some((m) => m.id === id) ? id : 'home';
 };
 
 function renderModuleTabs() {
@@ -1561,17 +1565,21 @@ function showModule(id) {
   $('#live-bar').hidden = !live;
   $('#workspace-wrap').hidden = !live;
   $('#drawer').hidden = !live;
+  $('#mod-home').hidden = id !== 'home';
   $('#mod-sitecheck').hidden = id !== 'sitecheck';
   $('#mod-perf').hidden = id !== 'perf';
   $('#mod-mobile').hidden = id !== 'mobile';
+  $('#mod-api').hidden = id !== 'api';
   if (!live) {
     closePicker();
     document.querySelectorAll('.popover:not([hidden])').forEach((pop) => (pop.hidden = true));
     document.querySelectorAll('[aria-controls][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
   }
   renderModuleTabs();
+  if (id === 'home') renderHome();
   if (id === 'sitecheck') renderSiteCheck();
   if (id === 'perf') renderPerf();
+  if (id === 'api') renderApi();
   if (id === 'mobile') renderMobile();
   else if (was === 'mobile') hideMobile();
   // Sizes were measured while hidden: fit the devices again.
@@ -1583,7 +1591,34 @@ function showModule(id) {
     }
 }
 
+/** From the landing page: open an address on the devices of Responsive Live. */
+function openLiveWith(url) {
+  state.url = url;
+  $('#url-input').value = url;
+  for (const p of state.panes) {
+    p.resetCounters();
+    if (p.ws) p.goto(url);
+    else p.currentUrl = ''; // starts with state.url when it is shown
+  }
+  saveLayout();
+  location.hash = '#/live';
+}
+
 function initModules() {
+  initHome({
+    root: $('#mod-home'),
+    visible: () => moduleId === 'home',
+    modules: MODULES.filter((m) => m.id !== 'home'),
+    start: { live: openLiveWith, audit: (url) => openSiteCheckWith({ url }), lighthouse: (url) => openPerfWith({ url }), load: openLoadForm },
+    open: {
+      sitecheck: openSiteCheck,
+      perf: openPerf,
+      loadtest: openLoadTest,
+      apptest: openAppTest,
+      run: openAppRun,
+      batch: (id) => ((location.hash = '#/live'), openBatch(id)),
+    },
+  });
   initSiteCheck({
     root: $('#mod-sitecheck'),
     devices: () => state.devices,
@@ -1603,6 +1638,7 @@ function initModules() {
     badge: (text) => setModuleBadge('mobile', text),
     show: () => (location.hash = '#/mobile'),
   });
+  initApi({ root: $('#mod-api'), visible: () => moduleId === 'api' });
   window.addEventListener('hashchange', () => showModule(moduleFromHash()));
   showModule(moduleFromHash());
 }
@@ -1645,8 +1681,10 @@ function refreshDynamicTexts() {
   renderConditionsPopover();
   renderAuditTexts();
   renderModuleTabs();
+  if (moduleId === 'home') renderHome();
   if (moduleId === 'sitecheck') renderSiteCheck();
   if (moduleId === 'perf') renderPerf();
+  if (moduleId === 'api') renderApi();
   if (moduleId === 'mobile') renderMobile();
 }
 

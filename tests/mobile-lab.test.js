@@ -15,6 +15,7 @@ import { cannotRun, expectedAbis, parseManifest } from '../server/apk.js';
 import { androidName, imagesOf, parseIndex, parseLicences } from '../server/android-sdk.js';
 import { nextTap, screenKey, worst } from '../server/apptest.js';
 import { parseScreen } from '../server/mobile-ui.js';
+import { bootView } from '../server/virtual.js';
 import { binaryManifest, makeApk, zip } from './make-apk.mjs';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -278,7 +279,7 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
     assert.equal((await json('/lab')).phones[0].app, null, 'once, not again at the next visit');
     // Pixels, with their size in front.
     await until(() => last('live')?.on && picture?.[0] === 1, 'the live screen');
-    assert.deepEqual([picture.readUInt16BE(2), picture.readUInt16BE(4), picture.length], [540, 1200, 8 + 540 * 1200 * 4]);
+    assert.deepEqual([picture.readUInt16BE(2), picture.readUInt16BE(4), picture.length], [432, 959, 8 + 432 * 959 * 4]);
     // Looking away and back is not a failure: the live screen is there every time.
     let id = 0;
     const send = (cmd, args) => ws.send(JSON.stringify({ id: ++id, cmd, args }));
@@ -289,6 +290,17 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
       send('view', { on: true });
       await until(() => last('live').on && picture?.[0] === 1, `the live screen again, time ${i + 1}`);
     }
+    // A picture that is the same as the one before is not sent again.
+    const repeat = path.join(dir, 'adb', serial, 'repeat');
+    fs.writeFileSync(repeat, '');
+    send('view', { on: false });
+    await until(() => last('live').on === false, 'the live screen to stop');
+    const shown = pictures;
+    send('view', { on: true });
+    await until(() => last('live').on && pictures > shown, 'the live screen with repeated pictures');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.ok(pictures - shown <= 2, `2 different pictures of 22, sent ${pictures - shown}`);
+    fs.rmSync(repeat);
     // One jump of the mouse becomes a finger that slides; then a key.
     const before = pictures;
     send('touch', { s: 'down', x: 0.5, y: 0.8 });
@@ -333,11 +345,26 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
   await json(`/virtual/${name}`, { method: 'DELETE' });
 });
 
+test('how far a phone is with starting: by its steps, and never done before it is', () => {
+  const usual = { power: 10_000, android: 60_000, apps: 2000, calm: 8000 };
+  const at = (step, inStep, more) => bootView({ at: 0, step, stepAt: 100_000, usual, ...more }, 100_000 + inStep);
+  assert.deepEqual(at('power', 0), { step: 'power', ms: 100_000, pct: 0, leftMs: 80_000, late: false, first: false });
+  assert.deepEqual([at('android', 30_000).pct, at('android', 30_000).leftMs], [50, 40_000]);
+  const long = at('android', 600_000);
+  assert.deepEqual([long.pct < 88, long.late, long.leftMs], [true, true, 10_000], 'a step that takes long does not run on into the next');
+  assert.ok(at('calm', 600_000).pct <= 99);
+  assert.ok(at('calm', 0).pct > long.pct);
+  assert.equal(bootView({ at: 0, step: 'power', stepAt: 0, usual: {}, first: true }, 1000).first, true);
+});
+
 test('a virtual phone to use by hand, and making room again', async () => {
   const { name, serial } = await post('/virtual', { model: 'galaxy-tab-s9', api: '34' });
+  const { boot } = (await json('/lab')).phones[0];
+  assert.deepEqual([['power', 'android', 'apps', 'calm'].includes(boot.step), boot.first, boot.pct < 100], [true, true, true]);
   assert.equal((await post('/virtual', { model: 'galaxy-tab-s9', api: '34' })).name, name, 'the same phone, not a second one');
   await assert.rejects(post('/virtual', { model: 'pixel-8', api: '34' }), code('mb_virtual_full'));
   await until(async () => (await json('/lab')).phones[0]?.state === 'ready', 'the phone');
+  assert.equal((await json('/lab')).phones[0].boot, null);
   const found = (await json('')).devices.find((d) => d.serial === serial);
   assert.deepEqual([found.name, found.virtual, found.inUse], ['Galaxy Tab S9', true, false]);
   await assert.rejects(json('/sdk/android/34', { method: 'DELETE' }), code('mb_image_used'));

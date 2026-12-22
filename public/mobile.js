@@ -6,8 +6,9 @@
 import './mobile-strings.js';
 import { t } from './i18n.js';
 import { el, toast, serverFetch, confirmDialog, downloadBlob, download } from './dom.js';
-import { initTests, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
-import { initLab, labPanel, refreshLab, pauseLab, labBadge, labApks, startAgain, testedPanel, unfollow } from './mobile-lab.js';
+import { icon, iconText } from './icons.js';
+import { initTests, showRun, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
+import { initLab, labPanel, showAppTest, refreshLab, pauseLab, labBadge, labApks, openLater, startAgain, testedPanel, unfollow } from './mobile-lab.js';
 
 export const MOBILE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
@@ -32,6 +33,7 @@ let list = null; // what GET /api/mobile said
 let listTimer = null;
 let dev = null; // the open device: see open()
 let tab = TABS.includes(localStorage.getItem(TAB_KEY)) ? localStorage.getItem(TAB_KEY) : 'app';
+let notice = null; // why the phone that was open is not shown any more: { serial, text, elsewhere }, above the list
 let start = localStorage.getItem(START_KEY) === 'phones' ? 'phones' : 'lab'; // which tab of the first page
 let view = null; // elements of the open device that are updated in place
 const net = { pairAddr: '', code: '', addr: '' };
@@ -101,6 +103,20 @@ export function renderMobile() {
   refreshTests();
 }
 
+/** From the landing page: a saved result is shown on the first page, under the phones or the virtual phones. */
+async function openResult(tabId, show, id) {
+  try {
+    await show(id);
+  } catch (err) {
+    return toast(err.message);
+  }
+  start = tabId;
+  if (dev) toast(t('mb.closeFirst'), 'info');
+  ctx.show();
+}
+export const openAppTest = (id) => openResult('lab', showAppTest, id);
+export const openAppRun = (id) => openResult('phones', showRun, id);
+
 /** Another module is shown: the phone does not have to send its screen. */
 export function hideMobile() {
   clearTimeout(listTimer);
@@ -155,7 +171,8 @@ async function refreshList() {
 }
 
 const btn = (label, onclick, cls = '') => el('button', { type: 'button', className: `btn ${cls}`, textContent: label, onclick });
-const card = (title, children) => el('div', { className: 'sc-card' }, [title && el('h3', { textContent: title }), ...children]);
+const card = (title, children, ico = '') => el('div', { className: 'sc-card' }, [title && (ico ? el('h3', { className: 'has-ico' }, iconText(ico, title)) : el('h3', { textContent: title })), ...children]);
+const tile = (name) => el('span', { className: 'mb-tile' }, [icon(name)]);
 const lead = (text) => el('p', { className: 'sc-note', textContent: text });
 const steps = (keys) => el('ol', { className: 'mb-how' }, keys.map((k) => el('li', { textContent: t(k) })));
 
@@ -190,7 +207,7 @@ for (const type of ['pointerup', 'pointercancel'])
 function drawList() {
   dueList = pressed;
   if (pressed) return undefined;
-  const head = el('div', { className: 'sc-head' }, [el('h2', { textContent: t('mb.title') }), el('p', { textContent: t('mb.lead') })]);
+  const head = el('div', { className: 'sc-head has-ico' }, [icon('mobile'), el('div', {}, [el('h2', { textContent: t('mb.title') }), el('p', { textContent: t('mb.lead') })])]);
   let box = ctx.root.querySelector(':scope > .sc.mb-list');
   if (!box) ctx.root.replaceChildren((box = el('div', { className: 'sc mb-list' })));
   const tabs = el(
@@ -201,7 +218,7 @@ function drawList() {
         type: 'button',
         role: 'tab',
         ariaSelected: String(id === start),
-        textContent: t(`mb.start.${id}`),
+        className: 'has-ico',
         onclick: () => {
           start = id;
           localStorage.setItem(START_KEY, id);
@@ -209,12 +226,22 @@ function drawList() {
           pressed = false;
           draw();
         },
-      }),
+      }, iconText(id === 'lab' ? 'apk' : 'plug', t(`mb.start.${id}`))),
     ),
   );
-  if (start === 'lab') return swap(box, [head, tabs, ...labPanel()]);
+  const said = notice ? [noticeBar()] : [];
+  if (start === 'lab') return swap(box, [head, tabs, ...said, ...labPanel()]);
   const body = !list ? [card('', [lead(t('mb.loading'))])] : list.adb ? deviceCards() : [setupCard()];
-  return swap(box, [head, tabs, ...body, ...(list ? testsPanel() : [])]);
+  return swap(box, [head, tabs, ...said, ...body, ...(list ? testsPanel() : [])]);
+}
+
+function noticeBar() {
+  const n = notice;
+  return el('div', { className: 'mb-notice', role: 'status' }, [
+    el('p', {}, [el('strong', { textContent: n.text }), n.elsewhere && el('span', { textContent: t('mb.notice.goesOn') })]),
+    btn(t(n.elsewhere ? 'mb.notice.here' : 'mb.reopen'), () => open(n.serial), 'primary'),
+    btn(t('mb.notice.close'), () => ((notice = null), drawList())),
+  ]);
 }
 
 function setupCard() {
@@ -222,7 +249,7 @@ function setupCard() {
     lead(t('mb.setup.lead')),
     steps(['mb.setup.1', 'mb.setup.2', 'mb.setup.3']),
     el('div', { className: 'sc-actions' }, [el('a', { className: 'btn', href: PLATFORM_TOOLS, target: '_blank', rel: 'noopener', textContent: t('mb.setup.link') }), btn(t('mb.recheck'), refreshList, 'primary')]),
-  ]);
+  ], 'download');
 }
 
 function deviceCards() {
@@ -231,6 +258,7 @@ function deviceCards() {
     const state = ready ? (d.inUse ? t('mb.inUse') : t('mb.state.device')) : d.state === 'unauthorized' || d.state === 'offline' ? t(`mb.state.${d.state}`) : t('mb.state.other', { state: d.state });
     const about = [d.android && `Android ${d.android}`, d.emulator && t('mb.emulator'), d.network && t('mb.wifi'), d.serial].filter(Boolean).join(' · ');
     return el('div', { className: 'mb-row' }, [
+      tile(d.emulator ? 'desktop' : 'mobile'),
       el('div', { className: 'mb-row-main' }, [el('strong', { textContent: d.name || d.avd || d.model || d.serial }), el('small', { textContent: about })]),
       el('span', { className: `mb-state ${ready && !d.inUse ? 'ok' : 'wait'}`, textContent: state }),
       ready && Object.assign(btn(t('mb.use'), () => open(d.serial), 'primary small'), { disabled: d.inUse && !d.canTake }),
@@ -243,6 +271,7 @@ function deviceCards() {
       list.avds.length
         ? list.avds.map((a) =>
             el('div', { className: 'mb-row' }, [
+              tile('desktop'),
               el('div', { className: 'mb-row-main' }, [el('strong', { textContent: a.name.replace(/_/g, ' ') })]),
               a.running
                 ? el('span', { className: 'mb-state ok', textContent: t('mb.avd.running') })
@@ -259,8 +288,9 @@ function deviceCards() {
             ]),
           )
         : [lead(t('mb.avd.none'))],
+      'desktop',
     );
-  return [card(t('mb.devices'), rows.length ? rows : [el('p', { className: 'sc-empty', textContent: t('mb.noDevices') })]), avds, card(t('mb.how.title'), [steps(['mb.how.1', 'mb.how.2', 'mb.how.3']), wifiForm()])];
+  return [card(t('mb.devices'), rows.length ? rows : [el('p', { className: 'sc-empty', textContent: t('mb.noDevices') })], 'mobile'), avds, card(t('mb.how.title'), [steps(['mb.how.1', 'mb.how.2', 'mb.how.3']), wifiForm()], 'plug')];
 }
 
 let wifiOpen = false;
@@ -296,22 +326,35 @@ function wifiForm() {
 
 function open(serial, { quiet = false, tries = 0 } = {}) {
   clearTimeout(listTimer);
-  const d = (dev = { serial, ws: null, seq: 0, waiting: new Map(), ready: false, watching: true, problem: null, state: null, log: [], apps: null, cond: null, upload: null, videoBusy: false });
+  notice = null;
+  const d = (dev = { serial, ws: null, seq: 0, waiting: new Map(), ready: false, watching: true, state: null, log: [], apps: null, cond: null, upload: null, videoBusy: false });
   sessionStorage.setItem(SESSION_KEY, serial);
   const ws = (d.ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/mobile?serial=${encodeURIComponent(serial)}${quiet ? '' : '&take=1'}`));
-  ws.binaryType = 'blob';
+  ws.binaryType = 'arraybuffer'; // a blob would be copied to another process of the browser and back, for every picture
   const close = (problem) => {
     if (dev !== d) return;
     for (const w of d.waiting.values()) w.reject(new Error(t('mb.lost')));
     d.waiting.clear();
     d.ready = false;
+    // Still starting: the list shows how far it is, and opens it when it is ready.
+    if (problem?.code === 'mb_virtual_starting') {
+      return void openLater(serial).then(
+        (starting) => {
+          if (dev !== d) return;
+          if (starting) start = 'lab';
+          leave();
+          if (!starting) toast(errorText(problem));
+        },
+        () => dev === d && leave(),
+      );
+    }
     // Right after a reload the server may not have noticed yet that the old page is gone.
     if (problem?.code === 'mb_in_use' && quiet && tries < 5) return void setTimeout(() => dev === d && open(serial, { quiet, tries: tries + 1 }), 700);
     if (quiet && !d.state) return leave(); // the device of before the reload is not there any more
-    d.problem = problem ? errorText(problem) : t('mb.lost');
-    pushBadge();
-    view = null;
-    if (ctx.visible()) draw();
+    // Not a page of its own: the list stays usable, and says what happened.
+    notice = { serial, text: problem ? errorText(problem) : t('mb.lost'), elsewhere: ['mb_taken', 'mb_in_use'].includes(problem?.code) };
+    if (d.state?.device?.emulator) start = 'lab';
+    leave();
   };
   ws.addEventListener('message', (e) => {
     if (dev !== d) return;
@@ -423,8 +466,8 @@ let canvas = null; // kept between redraws, so the picture does not blink
 /** Pictures arrive faster than a slow browser draws them: only the newest one waits. */
 let painting = false;
 let nextPicture = null;
-async function paint(blob) {
-  nextPicture = blob;
+async function paint(data) {
+  nextPicture = data;
   if (painting) return;
   painting = true;
   while (nextPicture) {
@@ -440,16 +483,14 @@ const upright = document.createElement('canvas'); // the screen as the phone is 
  * A picture of the live screen: kind (1 RGBA pixels, 2 PNG), quarter turns, width and height in 8 bytes,
  * then the picture. A screenshot over adb is a PNG without those.
  */
-async function paintOne(blob) {
+async function paintOne(data) {
   const d = dev;
-  const head = new Uint8Array(await blob.slice(0, 8).arrayBuffer());
-  if (head[0] > 2) return paintShot(blob);
+  const head = new Uint8Array(data, 0, 8);
+  if (head[0] > 2) return paintShot(new Blob([data]));
   const [kind, turned] = head;
   const h = (head[4] << 8) | head[5];
-  const body = blob.slice(8);
-  // The emulator keeps the shape of the phone, so its picture can be a pixel narrower than asked (Galaxy S24, A55).
-  const w = kind === 1 ? body.size / 4 / h : (head[2] << 8) | head[3];
-  const picture = kind === 1 ? new ImageData(new Uint8ClampedArray(await body.arrayBuffer()), w, h) : await createImageBitmap(body);
+  const w = (head[2] << 8) | head[3];
+  const picture = kind === 1 ? new ImageData(new Uint8ClampedArray(data, 8), w, h) : await createImageBitmap(new Blob([new Uint8Array(data, 8)]));
   if (dev !== d || !canvas) return;
   const draw = (to) => (kind === 1 ? to.putImageData(picture, 0, 0) : to.drawImage(picture, 0, 0));
   fitCanvas(turned % 2 ? h : w, turned % 2 ? w : h);
@@ -633,9 +674,7 @@ function drawDevice() {
   const d = dev;
   if (!d.ready) {
     view = null;
-    const what = d.problem
-      ? card('', [el('p', { textContent: d.problem }), el('div', { className: 'sc-actions' }, [btn(t('mb.reopen'), () => open(d.serial), 'primary'), btn(t('mb.back'), leave)])])
-      : card('', [lead(t('mb.opening'))]);
+    const what = card('', [el('p', { className: 'mb-booting' }, [el('i', { className: 'spinner', ariaHidden: 'true' }), el('span', { textContent: t('mb.opening') })])]);
     return ctx.root.replaceChildren(el('div', { className: 'sc' }, [el('div', { className: 'sc-head' }, [el('h2', { textContent: t('mb.title') })]), what]));
   }
   const { device } = d.state;
@@ -918,7 +957,7 @@ function dropBox({ upload, label, onFile }) {
     else onFile(f);
   };
   const file = el('input', { type: 'file', accept: '.apk', className: 'mb-file', onchange: () => take(file.files[0]) });
-  const box = el('label', { className: 'mb-drop' }, [file, el('span', { textContent: label })]);
+  const box = el('label', { className: 'mb-drop' }, [file, icon('upload'), el('span', { textContent: label })]);
   box.addEventListener('dragover', (e) => (e.preventDefault(), box.classList.add('over')));
   box.addEventListener('dragleave', () => box.classList.remove('over'));
   box.addEventListener('drop', (e) => {

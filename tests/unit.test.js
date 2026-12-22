@@ -570,6 +570,27 @@ test('load test stop rules: error rate, slow, stalled, only after 5 seconds', ()
   assert.equal(stopReason(five(sec(4, { ms: 12_000 })), { elapsedSec: 5 }).code, 'slow');
   assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 3 }).code, 'stalled');
   assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 0 }), null);
+  // With loops every page has to get its result: slow is what the tester wants to see, failing is not.
+  assert.equal(stopReason(five(sec(4, { ms: 12_000 })), { elapsedSec: 5, loops: 1 }), null);
+  assert.equal(stopReason(five(sec(0)), { elapsedSec: 20, inFlight: 3, loops: 1 }), null);
+  assert.equal(stopReason(five(sec(10, { errors: 6 })), { elapsedSec: 5, loops: 1 }).code, 'error_rate');
+});
+
+test('load test statistics of a few answers are those of JMeter: lines, average, throughput', () => {
+  const s = newStats();
+  // Five answers, one a second; the first one, not cached yet, took 6424 ms.
+  [6424, 125, 134, 134, 140].forEach((ms, i) => record(s, { ms, status: 200, bytes: 1024 }, null, 6424 + i * 1000));
+  const v = statsView(s, 60);
+  const near = (a, b) => assert.ok(Math.abs(a - b) <= b * 0.02 + 1, `${a}, expected ${b}`);
+  assert.deepEqual([v.meanMs, v.minMs, v.maxMs], [1391, 125, 6424]);
+  near(v.p50, 134);
+  near(v.p90, 140); // the 4th of 5, not the slowest
+  assert.deepEqual([v.p95, v.p99], [6424, 6424]);
+  assert.equal(v.rps.toFixed(3), (5 / 10.424).toFixed(3), 'from its first request to its last answer, not over the whole test');
+  assert.equal(statsView(mergeStats([s, newStats()]), 60).rps, v.rps);
+  const old = newStats();
+  record(old, { ms: 10, status: 200 });
+  assert.equal(statsView(old, 10).rps, 0.1, 'a result saved before the times were kept');
 });
 
 test('load test plan: loops per user (JMeter Loop Count) instead of a duration', () => {

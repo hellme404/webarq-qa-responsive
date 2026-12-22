@@ -307,6 +307,18 @@ export function openBatchModal() {
   if (current?.status === 'running') schedulePoll();
 }
 
+/** From the landing page: the dialog with one saved (or running) batch. */
+export async function openBatch(id) {
+  try {
+    current = await api(`/batch/${id}`);
+    sessionStorage.setItem(SESSION_KEY, id);
+  } catch (err) {
+    toast(err.message);
+  }
+  openBatchModal();
+  renderButton();
+}
+
 /** Re-render after a language switch (the open dialog keeps its state). */
 export function renderBatchTexts() {
   renderButton();

@@ -38,8 +38,37 @@ export const whenBusy = (fn) => (isBusy = fn);
 
 const nameOf = (model, api) => `wqa_${model.id}_${String(api).replace('.', '_')}`;
 export const phoneTitle = (p) => `${p.model.name} · Android ${androidName(p.api)}`;
-export const virtualPhones = () => [...phones.values()].map((p) => ({ name: p.name, model: p.model.id, title: p.model.name, android: androidName(p.api), api: p.api, serial: p.serial, state: p.state, fast: p.fast, broken: !!p.broken, at: p.at, app: p.app?.name || null }));
+export const virtualPhones = () => [...phones.values()].map((p) => ({ name: p.name, model: p.model.id, title: p.model.name, android: androidName(p.api), api: p.api, serial: p.serial, state: p.state, fast: p.fast, broken: !!p.broken, at: p.at, app: p.app?.name || null, boot: p.state === 'starting' ? bootView(p) : null }));
 export const virtualBySerial = (serial) => [...phones.values()].find((p) => p.serial === serial) || null;
+
+/* ---- How far a phone is with starting ---- */
+
+/** The steps of a start, as they really happen (see boot), and how long each takes the first time on a laptop. */
+const BOOT_STEPS = { power: 10_000, android: 120_000, apps: 5000, calm: 25_000 };
+const timesFile = (name) => path.join(avdHome(), `${name}.avd`, 'wqa-boot.json');
+
+/** On to the next step; without a step the start is over, and how long it took is kept for the next time. */
+function bootStep(p, step) {
+  const now = Date.now();
+  if (p.step) p.took[p.step] = now - p.stepAt;
+  p.step = step;
+  p.stepAt = now;
+  if (!step) fs.writeFile(timesFile(p.name), JSON.stringify(p.took)).catch(() => {});
+}
+
+/**
+ * How far a start is: { step, ms, pct, leftMs, late, first }. A step that is done counts in full; the one going on by
+ * the time it took this phone before, and never as done before it is. `late`: it takes longer than last time.
+ */
+export function bootView({ at, step, stepAt, usual, first }, now = Date.now()) {
+  const ids = Object.keys(BOOT_STEPS);
+  const i = Math.max(0, ids.indexOf(step));
+  const time = (id) => Math.max(500, usual[id] ?? BOOT_STEPS[id]);
+  const sum = (list) => list.reduce((n, id) => n + time(id), 0);
+  const inStep = now - stepAt;
+  const done = sum(ids.slice(0, i)) + Math.min(inStep, time(step) * 0.95);
+  return { step, ms: now - at, pct: Math.min(99, Math.floor((100 * done) / sum(ids))), leftMs: sum(ids.slice(i)) - Math.min(inStep, time(step)), late: inStep > time(step) * 1.2 + 3000, first: !!first };
+}
 
 export function findModel(id) {
   const m = MODELS.find((x) => x.id === id);
@@ -170,12 +199,13 @@ async function launch(model, api, fast) {
   const off = gpu === 'host' ? '-Vulkan,-HostComposition' : '-Vulkan';
   const vulkan = process.env.EMULATOR_VULKAN === '1' ? [] : ['-feature', off];
   const [cmd, args] = command(emulatorBin(), ['-avd', name, '-port', String(port), '-no-window', '-no-audio', '-no-boot-anim', '-no-snapshot', '-no-snapstorage', '-no-metrics', '-gpu', gpu, ...vulkan, '-grpc', String(grpc), '-grpc-use-token']);
+  const before = await fs.readFile(timesFile(name), 'utf8').then(JSON.parse).catch(() => null);
   const child = spawn(cmd, args, {
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, ANDROID_SDK_ROOT: sdkDir(), ANDROID_HOME: sdkDir(), ANDROID_AVD_HOME: avdHome() },
   });
-  const p = { name, model, api: image.api, port, grpc, serial: `emulator-${port}`, state: 'starting', fast: gpu === 'host', at: Date.now(), used: Date.now(), child, log: '', exited: false };
+  const p = { name, model, api: image.api, port, grpc, serial: `emulator-${port}`, state: 'starting', fast: gpu === 'host', at: Date.now(), used: Date.now(), child, log: '', exited: false, step: 'power', stepAt: Date.now(), took: {}, usual: before || {}, first: !before };
   const read = (c) => (p.log = (p.log + c).slice(-6000));
   child.stdout.on('data', read);
   child.stderr.on('data', read);
@@ -190,6 +220,7 @@ async function launch(model, api, fast) {
   if (p.fast) watchSleep(p);
   p.ready = boot(p).then(
     () => {
+      bootStep(p, null);
       p.state = 'ready';
       p.used = Date.now();
     },
@@ -224,15 +255,18 @@ async function boot(p) {
     if (p.exited || p.state === 'stopping') throw mobileError(500, 'mb_boot_failed', { message: lastError(p.log) }, `The virtual phone did not start: ${lastError(p.log)}`);
     if (Date.now() > end) throw mobileError(504, 'mb_boot_slow', { min: Math.round(BOOT_MS / 60_000) }, 'The virtual phone took too long to start.');
     const up = await shell(p.serial, 'getprop sys.boot_completed', { timeoutMs: 8000 }).catch(() => null);
+    if (up && p.step === 'power') bootStep(p, 'android'); // it answers: Android itself is loading now
     if (up?.out.trim() === '1') break;
     await sleep(1500);
   }
+  bootStep(p, 'apps');
   // The package manager answers a little later than "boot completed".
   for (let i = 0; i < 30; i++) {
     const r = await shell(p.serial, 'pm path android', { timeoutMs: 15_000 }).catch(() => null);
     if (/^package:/m.test(r?.out || '')) break;
     await sleep(1000);
   }
+  bootStep(p, 'calm');
   // No "… isn't responding" boxes over the app under test: crashes are read from the log.
   // Stays on and unlocked, and without animations: those keep Android from reading the screen's texts.
   await shell(p.serial, 'settings put global hide_error_dialogs 1; svc power stayon true; settings put system screen_off_timeout 1800000; settings put global window_animation_scale 0; settings put global transition_animation_scale 0; settings put global animator_duration_scale 0; wm dismiss-keyguard; input keyevent 224', { timeoutMs: 60_000 }).catch(() => {});

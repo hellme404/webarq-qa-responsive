@@ -122,7 +122,7 @@ const KEYPRESS = 2; // KeyboardEvent.eventType
 
 /**
  * @param {number} port the emulator's gRPC port, on this computer only
- * @param {{ onFrame: (image: Buffer) => void, onEnd: (err?: Error) => void }} on
+ * @param {{ onFrame: (image: Buffer, width: number, height: number) => void, onEnd: (err?: Error) => void }} on
  * @param {{ width: number, height: number, raw: boolean }} size of the pictures, of the screen held upright. `raw`:
  *   RGBA pixels, about 27 pictures per second on a laptop against 6 as PNG, but 5 times the bytes.
  */
@@ -152,7 +152,10 @@ export async function openScreen(port, { onFrame, onEnd }, { width, height, raw 
     'data',
     unpacker((msg) => {
       const f = fields(msg);
-      if (f[4]?.length) onFrame(f[4]); // empty while the screen is off
+      if (!f[4]?.length) return; // empty while the screen is off
+      // The emulator keeps the shape of the phone: its picture can be a pixel narrower or lower than asked.
+      const is = f[1] ? fields(f[1]) : {};
+      onFrame(f[4], is[3] || width, is[4] || height);
     }),
   );
   screen.on('end', () => end());

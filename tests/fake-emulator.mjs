@@ -45,11 +45,12 @@ function liveScreen(dir) {
       unpacker((msg) => {
         const f = fields(msg);
         if (headers[':path'].endsWith('/streamScreenshot')) {
-          const [w, h] = [f[3], f[4]];
+          const [w, h] = [f[3], f[4] - 1]; // as the real one does for some phones
           let n = 0;
-          picture = () => stream.write(pack(Buffer.concat([bytes(1, Buffer.concat([num(1, f[1]), num(3, w), num(4, h)])), bytes(4, Buffer.alloc(w * h * 4, fs.existsSync(path.join(dir, 'lost')) ? 0 : (++n % 255) + 1))])));
+          picture = (same = false) => stream.write(pack(Buffer.concat([bytes(1, Buffer.concat([num(1, f[1]), num(3, w), num(4, h)])), bytes(4, Buffer.alloc(w * h * 4, fs.existsSync(path.join(dir, 'lost')) ? 0 : ((same ? n : ++n) % 255) + 1))])));
           picture();
           picture();
+          if (fs.existsSync(path.join(dir, 'repeat'))) for (let i = 0; i < 20; i++) picture(true); // as the real one does while nothing changes
         } else if (f[2]) {
           const t = fields(fields(f[2])[1]);
           fs.appendFileSync(path.join(dir, 'touches'), `${t[1] || 0},${t[2] || 0},${t[4] ? 1 : 0}\n`);

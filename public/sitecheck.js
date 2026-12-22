@@ -506,6 +506,12 @@ export function openSiteCheckWith({ url }) {
   ctx.show();
 }
 
+/** From the landing page: one saved (or running) audit. */
+export async function openSiteCheck(id) {
+  await load(id);
+  ctx.show();
+}
+
 async function load(id, { quiet = false } = {}) {
   try {
     current = await api(`/sitecheck/${id}`);
