@@ -20,6 +20,8 @@ import * as virtual from './virtual.js';
 import * as apptest from './apptest.js';
 import { addApk, removeApk } from './apk.js';
 import { openStores, historyInfo } from './store.js';
+import * as apiStore from './api-store.js';
+import { sendRequest } from './api-send.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -63,6 +65,7 @@ const api = (fn) => async (req, res) => {
     res.status(err.status || 500).json({ error: err.message, code: err.code, params: err.params });
   }
 };
+app.use('/api/apitest', express.json({ limit: '80mb' })); // files to upload travel in the request
 app.use('/api', express.json({ limit: '4mb' }));
 app.post('/api/batch', api((req) => createBatch(req.body)));
 app.get('/api/batches', api(() => ({ batches: listBatches(), history: historyInfo() })));
@@ -245,6 +248,28 @@ app.get(
     const s = mobile.getSession(req.params.id);
     res.attachment(`app-performance_${s.perf.pkg || 'android'}.csv`);
     res.type('text/csv; charset=utf-8').send(`\uFEFF${s.perfCsv()}`);
+  }),
+);
+/* API Testing module (see api-store.js and api-send.js) */
+app.get('/api/apitest', api(() => apiStore.workspace()));
+app.post('/api/apitest/collections', api((req) => apiStore.createCollection(req.body)));
+app.get('/api/apitest/collections/:id', api((req) => apiStore.getCollection(req.params.id)));
+app.patch('/api/apitest/collections/:id', api((req) => apiStore.updateCollection(req.params.id, req.body)));
+app.delete('/api/apitest/collections/:id', api((req) => purge(apiStore.removeCollection)(req.params.id)));
+app.post('/api/apitest/collections/:id/items', api((req) => apiStore.addItem(req.params.id, req.body)));
+app.put('/api/apitest/collections/:id/items/:item', api((req) => apiStore.updateItem(req.params.id, req.params.item, req.body)));
+app.delete('/api/apitest/collections/:id/items/:item', api((req) => apiStore.removeItem(req.params.id, req.params.item)));
+app.post('/api/apitest/collections/:id/items/:item/move', api((req) => apiStore.moveItem(req.params.id, req.params.item, req.body)));
+app.post('/api/apitest/environments', api((req) => apiStore.createEnvironment(req.body)));
+app.put('/api/apitest/environments/:id', api((req) => apiStore.updateEnvironment(req.params.id, req.body)));
+app.delete('/api/apitest/environments/:id', api((req) => purge(apiStore.removeEnvironment)(req.params.id)));
+app.post(
+  '/api/apitest/send',
+  api((req, res) => {
+    // The tester pressed Cancel, or closed the page: stop waiting for the answer.
+    const stop = new AbortController();
+    res.on('close', () => !res.writableFinished && stop.abort());
+    return sendRequest(req.body, stop.signal);
   }),
 );
 app.post('/api/sitemap', api((req) => readSitemap(req.body || {})));
