@@ -1121,6 +1121,14 @@ h3.has-ico > .ico { color: var(--accent); }
 .sc-ico-field > .ico { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
 .sc-ico-field:focus-within > .ico { color: var(--accent); }
 .sc-ico-field > input, .sc-ico-field > select { flex: 1 1 auto; width: 100%; padding-left: 36px; }
+/* Addresses checked before, under an address field (url-field.js) */
+.uf-list { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; max-height: 296px; overflow-y: auto; padding: 4px; background: var(--panel-solid); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: var(--shadow-lg); }
+.uf-item { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 14px; padding: 8px 10px; border-radius: 7px; cursor: pointer; }
+.uf-item:hover { background: var(--hover); }
+.uf-item[aria-selected='true'] { background: var(--accent-soft); }
+.uf-url { min-width: 0; overflow-wrap: anywhere; }
+.uf-url mark { background: none; color: inherit; font-weight: 700; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
+.uf-item small { color: var(--muted); font-size: 11.5px; }
 .sc-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
 .sc-check { gap: 9px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--field); transition: border-color 0.15s, background 0.15s; }
 .sc-check:hover { border-color: var(--accent); }

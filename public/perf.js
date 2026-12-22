@@ -7,6 +7,7 @@
 import { t, addStrings, getLang } from './i18n.js';
 import { el, toast, openModal, serverFetch, historyList, keepFresh, hostOf } from './dom.js';
 import { icon, iconText } from './icons.js';
+import { urlField } from './url-field.js';
 import { resultHero, barTrack } from './result-parts.js';
 import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
@@ -479,7 +480,7 @@ function drawSetup() {
       update();
     });
     input.addEventListener('keydown', (e) => e.key === 'Enter' && !start.disabled && start.click());
-    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-ico-field' }, [icon('globe'), input])]));
+    fields.push(el('div', { className: 'sc-row' }, [urlField(input)]));
     if (!form.url) setTimeout(() => input.focus(), 0);
   } else if (form.mode === 'sitemap') {
     const sm = el('input', { type: 'text', className: 'sc-input', value: form.sitemap, placeholder: t('sc.sitemapPh'), spellcheck: false });
@@ -507,7 +508,7 @@ function drawSetup() {
         read.textContent = t('sc.readSitemap');
       }
     });
-    fields.push(el('div', { className: 'sc-row' }, [el('div', { className: 'sc-ico-field' }, [icon('sitemap'), sm]), read]));
+    fields.push(el('div', { className: 'sc-row' }, [urlField(sm, { icon: 'sitemap', sites: true }), read]));
     setTimeout(() => sm.focus(), 0);
   } else {
     const area = el('textarea', { value: form.urls, placeholder: t('sc.listPh'), spellcheck: false, rows: 7 });
