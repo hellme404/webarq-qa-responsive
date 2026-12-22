@@ -146,6 +146,7 @@ Hasil batch screenshot, Audit Situs, Lighthouse modul Performa, dan load test **
   - **Satu URL**, atau **Daftar URL** (satu per baris, maksimal 500);
   - **Sitemap**: dibaca seperti di Batch (termasuk sitemap index, `robots.txt`, dan `.xml.gz`), lalu masuk ke daftar URL untuk diperiksa dulu;
   - **Crawl situs**: mulai dari satu halaman, mengikuti link di situs yang sama (host yang sama, dengan atau tanpa `www.`), maksimal 25 / 50 / 100 / 250 / 500 halaman. File (PDF, gambar, ZIP, dan sejenisnya) dicek sebagai link tapi tidak dibuka sebagai halaman. Bila batasnya tercapai, jumlah halaman yang terlewat ditampilkan.
+  - **Saran alamat**: klik kolom alamat untuk melihat alamat yang pernah dicek di Audit Situs atau Lighthouse, lalu ketik sebagian namanya untuk mencari. Memilih satu hanya mengisi kolom; pengecekan tetap dimulai dengan tombolnya. Alamat diambil dari hasil yang masih tersimpan di server, dan dari daftar URL hanya yang pertama. Untuk sitemap yang disarankan adalah situsnya ([public/url-field.js](public/url-field.js)).
 - **Pengecekan** (centang di form, bisa dipilih sendiri-sendiri): **Security header**, **Broken link**, **SEO & konten**, dan **Aksesibilitas (axe)**. Dua yang terakhir membuat tiap halaman sedikit lebih lama dibuka. Lewat API, SEO dan aksesibilitas hanya jalan bila diminta (`checks: {seo: true, a11y: true}`).
 - **Dibuka sebagai desktop** (Chromium, MacBook Air 1440×900): security header sama untuk semua pengunjung, jadi tidak perlu memilih perangkat. Link yang ditambahkan JavaScript ikut terkumpul. Password staging dari menu **Login** dan login yang dibagikan dari perangkat ikut dipakai.
 - **Aman untuk situs klien:**
@@ -177,7 +178,7 @@ Dua tab di kanan judul: **Lighthouse** dan **Load test** (lihat [di bawah](#load
 
 Tab **Lighthouse**: Lighthouse untuk banyak halaman sekaligus, dengan batas skor tetap dan perbandingan sebelum/sesudah deploy. Cara ukurnya sama dengan Lighthouse di panel Audit (lihat di atas), tapi dengan layar standar Lighthouse.
 
-- **Masukan**: satu URL, daftar URL, atau sitemap (dibaca ke daftar URL dulu).
+- **Masukan**: satu URL, daftar URL, atau sitemap (dibaca ke daftar URL dulu). Alamat yang pernah dicek disarankan saat kolomnya diklik, sama seperti di [Audit Situs](#modul-audit-situs).
 - **Ukur sebagai**: **Mobile**, **Desktop**, atau **Keduanya**. Layar, user agent, dan throttling-nya selalu standar Lighthouse (ponsel 412×823, desktop 1350×940), seperti PageSpeed Insights, jadi skornya bisa dibandingkan. Untuk mengukur dengan layar perangkat tertentu, pakai Lighthouse di panel Audit.
 - **Run per halaman**: **Sekali**, atau **3× (lebih stabil)**, yang memakai run median. Skor performa bisa naik-turun beberapa poin antar-run; 3 run lebih stabil tapi 3× lebih lama.
 - **Batas** (tetap, sama untuk semua tester dan proyek supaya hasilnya bisa dibandingkan; tampil di hasil): Performa ≥ 50, Aksesibilitas ≥ 90, Praktik terbaik ≥ 90, SEO ≥ 90, LCP ≤ 2,5 dtk, CLS ≤ 0,1, TBT ≤ 200 ms. Batas LCP, CLS, dan TBT mengikuti ambang "baik" dari Google; TBT dipakai sebagai pengganti INP, yang tidak bisa diukur di lab. Untuk mengubahnya, ubah `LIMITS` di [server/perf.js](server/perf.js).

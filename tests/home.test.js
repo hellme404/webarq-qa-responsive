@@ -1,4 +1,5 @@
-/* Landing page: the rules of the summary (pure), and the page itself in Chromium with a given summary.
+/* Landing page: the rules of the summary (pure), and the page itself in Chromium with a given summary. Also
+ * the address field of the Site Audit and Lighthouse, which suggests what was checked before.
  * Run with `npm run test:home`. The summary of real results is checked in smoke.test.js. */
 
 import { test, before, after } from 'node:test';
@@ -196,5 +197,64 @@ test('Mobile App: both tabs draw, each with its icon', { timeout: 60_000 }, asyn
   await page.locator('#mod-mobile .sc-card h3').first().waitFor();
   assert.equal(await tabs.locator('svg').count(), 2);
   await tabs.nth(0).click();
+  assert.deepEqual(errors, []);
+});
+
+test('Site Audit and Lighthouse suggest the addresses checked before', { timeout: 60_000 }, async () => {
+  const { page, errors } = await openHome();
+  const at = Date.now();
+  const started = [];
+  const history = { days: 30, usedBytes: 0, maxBytes: 1e9 };
+  const audit = (start, ago) => ({ id: start, status: 'done', createdAt: at - ago, mode: 'crawl', start, pages: 3, broken: 0 });
+  await page.route('**/api/sitechecks', (r) => r.fulfill({ json: { checks: [audit('https://shop.test/', 5000), audit('https://blog.test/news', 9000)], history } }));
+  await page.route('**/api/perfs', (r) => r.fulfill({ json: { checks: [{ id: 'p', status: 'done', createdAt: at, start: 'https://shop.test/', pages: 1, profiles: ['mobile'], over: 0, regress: 0 }, { id: 'q', status: 'done', createdAt: at - 20_000, start: 'https://docs.test/a', pages: 1, profiles: ['mobile'], over: 0, regress: 0 }], history } }));
+  for (const what of ['sitecheck', 'perf']) {
+    await page.route(`**/api/${what}`, (r) => (started.push([what, r.request().postDataJSON()]), r.fulfill({ status: 400, json: { error: 'not in this test' } })));
+  }
+
+  await page.goto(`${API}/#/sitecheck`);
+  const input = page.getByRole('combobox');
+  const options = page.getByRole('option');
+  await input.waitFor();
+  assert.equal(await options.count(), 0, 'closed until it is asked for');
+  await input.click();
+  await options.first().waitFor();
+  assert.deepEqual(await page.locator('.uf-url').allTextContents(), ['https://shop.test/', 'https://blog.test/news', 'https://docs.test/a'], 'of both kinds of check, newest first');
+  assert.match(await options.first().innerText(), /Site Audit, Lighthouse/);
+
+  // Keyboard: Enter takes the marked address, and only the next Enter starts the check.
+  await page.keyboard.type('blo');
+  assert.deepEqual(await options.locator('mark').allTextContents(), ['blo']);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await input.getAttribute('aria-activedescendant'), await options.first().getAttribute('id'));
+  await page.keyboard.press('Enter');
+  assert.equal(await input.inputValue(), 'https://blog.test/news');
+  assert.equal(await options.count(), 0);
+  assert.deepEqual(started, []);
+  await page.keyboard.press('Enter');
+  await page.getByText('not in this test').waitFor();
+  assert.deepEqual(started.map(([what, body]) => [what, body.urls]), [['sitecheck', ['https://blog.test/news']]]);
+
+  // The field still holds the last address: a click shows all of them. Esc closes, nothing fits: no list.
+  await input.click();
+  assert.equal(await options.count(), 3);
+  await page.keyboard.press('Escape');
+  assert.equal(await options.count(), 0);
+  await input.fill('zzz');
+  assert.equal(await options.count(), 0);
+  assert.equal(await input.getAttribute('aria-expanded'), 'false');
+
+  // A sitemap belongs to a site, not to a page.
+  await page.getByRole('button', { name: 'Sitemap' }).click();
+  await input.click();
+  assert.deepEqual(await page.locator('.uf-url').allTextContents(), ['https://shop.test', 'https://blog.test', 'https://docs.test']);
+
+  // Mouse, in Lighthouse: the comparison with the earlier measurement of that site is offered at once.
+  await page.goto(`${API}/#/perf`);
+  await page.locator('#mod-perf .sc-input').click();
+  await page.locator('#mod-perf').getByRole('option', { name: /docs/ }).click();
+  assert.equal(await page.locator('#mod-perf .sc-input').inputValue(), 'https://docs.test/a');
+  assert.equal(await page.locator('#mod-perf .pf-field select').isVisible(), true);
+  assert.equal(started.length, 1, 'picking an address starts nothing');
   assert.deepEqual(errors, []);
 });

@@ -22,6 +22,7 @@ import { explainVerdict, errorKind } from '../public/load-verdict.js';
 import { ADVICE_STRINGS, ADVICE_KEYS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, sitemapAdvice, a11yAdvice } from '../public/site-advice.js';
 import { securityScore, seoScore, a11yScore, scoreLevel } from '../public/site-score.js';
 import { readJmx, parseXml, csvWithHeader, JMX_FUNCTIONS } from '../public/jmx.js';
+import { scannedUrls, findUrls, markParts } from '../public/scanned-urls.js';
 import { fill, refsOf, isVarName, parseJsonPath, jsonPathValues, parseJsonCheck, valueText, parseStatusList, statusIn, parseCsv, newJar, storeCookies, cookieHeader, cookieValue, maskText, maskHeaders, maskResponseHeaders, shownValue, runRegex, MASK, FUNCTIONS } from '../server/scenario.js';
 import { createStore, openStores, historySettings } from '../server/store.js';
 import { parseRobots, rulesFor, robotsRule, robotsAllows, robotsReport, parseSitemap, sitemapReport, fetchSitemaps, sitemapPages, pageSeo, duplicateGroups, seoTotals, a11yTotals, a11yBrief, checkRows, isHidden } from '../server/seo.js';
@@ -1330,4 +1331,28 @@ test('site score: accessibility', () => {
   assert.ok(minor < 100 && minor >= 90);
   assert.equal(a11yScore({ rules: [{ id: 'a', impact: 'serious', pageCount: 1 }], pages }).score, 89, 'a serious problem is never "good"');
   assert.deepEqual([90, 89, 50, 49].map(scoreLevel), ['good', 'fair', 'fair', 'poor']);
+});
+
+test('addresses checked before: one line each, newest first, found by any part of them', () => {
+  const lists = {
+    sitecheck: [{ start: 'https://www.shop.test/', createdAt: 30 }, { start: 'https://blog.test/shop', createdAt: 40 }, { start: 'nothing', createdAt: 99 }, { start: 'javascript:alert(1)', createdAt: 99 }],
+    perf: [{ start: 'https://www.shop.test/#top', createdAt: 50 }, { start: 'https://www.shop.test/cart?a=1', createdAt: 10 }],
+  };
+  const all = scannedUrls(lists);
+  assert.deepEqual(all, [
+    { url: 'https://www.shop.test/', at: 50, kinds: ['sitecheck', 'perf'] },
+    { url: 'https://blog.test/shop', at: 40, kinds: ['sitecheck'] },
+    { url: 'https://www.shop.test/cart?a=1', at: 10, kinds: ['perf'] },
+  ]);
+  assert.deepEqual(scannedUrls(lists, { sites: true }).map((x) => x.url), ['https://www.shop.test', 'https://blog.test']);
+  assert.deepEqual(scannedUrls({}), []);
+
+  const find = (q) => findUrls(all, q).map((x) => all.indexOf(x));
+  assert.deepEqual(find('  '), [0, 1, 2]);
+  assert.deepEqual(find('SHOP'), [0, 2, 1], 'the site with that name before a page that only mentions it');
+  assert.deepEqual(find('https://bl'), [1]);
+  assert.deepEqual(find('shop cart'), [2], 'every word');
+  assert.deepEqual(find('('), []);
+  assert.deepEqual(markParts('https://a.test/', 'A.te'), [['https://', false], ['a.te', true], ['st/', false]]);
+  assert.deepEqual(markParts('https://a.test/', ''), [['https://a.test/', false]]);
 });
