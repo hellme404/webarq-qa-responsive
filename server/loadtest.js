@@ -15,7 +15,8 @@
  * the steps that ask for it, and never to another site.
  *
  * The limits are fixed (LOAD_LIMITS), so that one tester cannot take down a shared staging server, and
- * the test stops by itself when most requests fail or responses get very slow. One load test at a
+ * the test stops by itself when most requests fail. A test for a set time also stops when responses get
+ * very slow; one with loops goes on, so that every page gets its result (stopReason). One load test at a
  * time, and not while a Lighthouse measurement runs (the two would skew each other). A trial run
  * (tryLoadPlan: one user, one iteration, every request and response shown) checks a scenario first. */
 
@@ -69,8 +70,8 @@ export const LOAD_LIMITS = Object.freeze({
   csvRows: 10_000, // rows of test data
   csvKb: 1024,
   stopErrorRate: 0.5, // stop when more than half of the requests of the last 5 s failed
-  stopP95Ms: 10_000, // or when p95 of the last 5 s is over 10 s
-  timeoutMs: 30_000, // one request
+  stopP95Ms: 10_000, // or, without loops, when p95 of the last 5 s is over 10 s
+  timeoutMs: 60_000, // one request
   passP95Ms: 1000, // a test passes when p95 over the whole test is at most this, unless the tester sets another limit
   passErrorPct: 1, // and at most this share of the requests failed
 });
@@ -168,14 +169,19 @@ const BUCKETS = Math.ceil(Math.log(120_000) / Math.log(GROWTH)) + 1;
 const bucketOf = (ms) => (ms <= 1 ? 0 : Math.min(BUCKETS - 1, Math.ceil(Math.log(ms) / Math.log(GROWTH))));
 
 export function newStats() {
-  return { count: 0, errors: 0, sumMs: 0, sumSq: 0, minMs: null, maxMs: 0, bytes: 0, sent: 0, apdexS: 0, apdexT: 0, codes: {}, fails: {}, hist: new Uint32Array(BUCKETS) };
+  return { count: 0, errors: 0, sumMs: 0, sumSq: 0, minMs: null, maxMs: 0, bytes: 0, sent: 0, apdexS: 0, apdexT: 0, from: null, to: null, codes: {}, fails: {}, hist: new Uint32Array(BUCKETS) };
 }
 
 /** Count one response (or failure) in `s`. `fail` is why the request failed (a status code, a
  * network error, "assert:1", "extract:0"), null when it did not; left out, a network error or a
- * status from 400 up is a failure. With `apdex` ({ t, f } in ms) the APDEX counters are kept too. */
-export function record(s, { ms, status, error, bytes = 0, sent = 0, fail }, apdex) {
+ * status from 400 up is a failure. With `apdex` ({ t, f } in ms) the APDEX counters are kept too, with
+ * `at` (ms since the start of the test, when it ended) the time from the first request to the last. */
+export function record(s, { ms, status, error, bytes = 0, sent = 0, fail }, apdex, at = null) {
   s.count++;
+  if (at !== null) {
+    s.from = Math.min(s.from ?? Infinity, Math.max(0, at - ms));
+    s.to = Math.max(s.to ?? 0, at);
+  }
   const code = error || String(status);
   s.codes[code] = (s.codes[code] || 0) + 1;
   const failed = fail === undefined ? error || (status >= 400 ? String(status) : null) : fail;
@@ -223,6 +229,10 @@ export function mergeStats(list) {
     out.sent += s.sent;
     out.apdexS += s.apdexS;
     out.apdexT += s.apdexT;
+    if (s.from !== null) {
+      out.from = Math.min(out.from ?? Infinity, s.from);
+      out.to = Math.max(out.to ?? 0, s.to);
+    }
     for (const [k, v] of Object.entries(s.codes)) out.codes[k] = (out.codes[k] || 0) + v;
     for (const [k, v] of Object.entries(s.fails)) out.fails[k] = (out.fails[k] || 0) + v;
     for (let i = 0; i < BUCKETS; i++) out.hist[i] += s.hist[i];
@@ -230,12 +240,14 @@ export function mergeStats(list) {
   return out;
 }
 
-/** The response time (ms) that `p` (0..1) of the answered requests stayed under; null with no answer. */
+/** The response time (ms) that `p` (0..1) of the answered requests stayed under; null with no answer.
+ * Which of a few answers that is, is rounded as JMeter does it (its share is a float: 0.9 is just under
+ * 0.9, so the 90 % line of 5 answers is the 4th), so both tools show the same line for the same answers. */
 export function percentile(s, p) {
   let total = 0;
   for (const v of s.hist) total += v;
   if (!total) return null;
-  const target = Math.max(1, Math.ceil(p * total));
+  const target = Math.max(1, Math.round(Math.fround(p) * total));
   let seen = 0;
   for (let i = 0; i < BUCKETS; i++) {
     seen += s.hist[i];
@@ -244,8 +256,11 @@ export function percentile(s, p) {
   return Math.round(s.maxMs);
 }
 
-/** What a tester reads: counts, error rate, response times, APDEX and throughput of a set of requests. */
-export function statsView(s, seconds) {
+/** What a tester reads: counts, error rate, response times, APDEX and throughput of a set of requests.
+ * Throughput is, as in JMeter, over the time from its first request to its last answer; over `whole`
+ * seconds (the test so far) where that was not kept. */
+export function statsView(s, whole) {
+  const seconds = s.to > s.from ? (s.to - s.from) / 1000 : whole;
   const answered = s.count - Object.entries(s.codes).filter(([k]) => !/^\d+$/.test(k)).reduce((a, [, v]) => a + v, 0);
   const mean = answered ? s.sumMs / answered : null;
   return {
@@ -271,11 +286,15 @@ export function statsView(s, seconds) {
   };
 }
 
-/** Why the test should stop now, given the last few seconds of the timeline; null to go on. */
-export function stopReason(window, { limits = LOAD_LIMITS, elapsedSec, inFlight } = {}) {
+/** Why the test should stop now, given the last few seconds of the timeline; null to go on.
+ * With loops a slow site is no reason: the number of requests is fixed, every user waits for its answer
+ * before the next one (so a slow site gets less load, not more), and the tester wants the time of every
+ * page, the slow ones first of all. */
+export function stopReason(window, { limits = LOAD_LIMITS, elapsedSec, inFlight, loops = null } = {}) {
   if (window.length < WINDOW_SEC) return null;
   const s = mergeStats(window.map((w) => w.stats));
   if (s.count >= 20 && s.errors / s.count > limits.stopErrorRate) return { code: 'error_rate', params: { rate: Math.round((100 * s.errors) / s.count) } };
+  if (loops) return null;
   const p95 = percentile(s, 0.95);
   if (p95 !== null && p95 > limits.stopP95Ms) return { code: 'slow', params: { p95 } };
   if (!s.count && inFlight > 0 && elapsedSec >= 15) return { code: 'stalled', params: { s: WINDOW_SEC } };
@@ -927,7 +946,7 @@ async function run(job) {
     job.inFlight--;
     if (stopping) return null;
     record(second, r);
-    record(job.endpoints[k], r, plan.apdex);
+    record(job.endpoints[k], r, plan.apdex, performance.now() - startedAt);
     await keepSample(job, vu, k, r, (performance.now() - startedAt) / 1000);
     return r;
   };
@@ -994,7 +1013,7 @@ async function run(job) {
       ? { code: 'cancelled', params: {} }
       : job.gaveUp.length === plan.users
         ? { code: 'gave_up', params: { n: plan.users, tries: LOAD_LIMITS.onceTries } } // no user left
-        : stopReason(job.timeline.slice(-WINDOW_SEC), { elapsedSec: t, inFlight: job.inFlight });
+        : stopReason(job.timeline.slice(-WINDOW_SEC), { elapsedSec: t, inFlight: job.inFlight, loops: plan.loops });
     if (reason || performance.now() >= endAt) {
       stopping = true;
       if (reason) job.stop = reason;

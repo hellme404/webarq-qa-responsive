@@ -97,7 +97,7 @@ addStrings({
     'err.load_bad_criteria': ({ p95, errors }) => `Pass criteria: response time 0.1 to ${p95} seconds, failed requests 0 to ${errors} %.`,
     'lt.passIf': ({ p95, errors }) => `Passes when 95 % of the requests are answered within ${p95} and ${errors === '0' ? 'none of them fails' : `at most ${errors} % fail`}.`,
     'lt.stat.apdexTitle': 'APDEX: a response within T is satisfying, within 3 × T tolerable, slower or failed is frustrating. APDEX = (satisfying + tolerable / 2) / all requests, from 0 (bad) to 1 (all fast). JMeter uses T = 500 ms.',
-    'lt.limits': ({ users, min, rate, p95 }) => `At most ${users} users and ${min} minutes. The test stops by itself when more than ${rate} % of the requests fail or p95 is over ${p95} s.`,
+    'lt.limits': ({ users, min, rate, p95 }) => `At most ${users} users and ${min} minutes. The test stops by itself when more than ${rate} % of the requests fail; with Infinite also when p95 is over ${p95} s. With loops a slow page does not stop it: every page is measured.`,
     'lt.consent': 'I may put load on this server (a staging server, or a client server with permission). A load test can slow the site down for everyone using it.',
     'lt.start': 'Start load test',
     'lt.starting': 'Starting…',
@@ -182,8 +182,8 @@ addStrings({
     'lt.tab.chart': 'Response times',
     'lt.ask.chart': 'How fast did the site answer?',
     'lt.tab.chartStatus': ({ p95 }) => `95 % within ${p95}`,
-    'lt.tab.requests': 'Per request',
-    'lt.ask.requests': 'Which request is slow or fails?',
+    'lt.tab.requests': 'Per page',
+    'lt.ask.requests': 'What is the load time of each page?',
     'lt.tab.requestsFine': 'all fine',
     'lt.tab.requestsBad': ({ slow, failing }) => [slow && `${slow} too slow`, failing && `${failing} with errors`].filter(Boolean).join(', '),
     'lt.tab.errors': 'Errors',
@@ -203,28 +203,20 @@ addStrings({
     'lt.spread.max': 'Slowest',
     'lt.spread.limit': ({ limit }) => `limit ${limit}, for the 95 % row`,
     'lt.chart.short': 'The charts per second need a test of at least 3 seconds. Add loops or users to see them.',
-    'lt.aggregateLead': 'The mark on the bar is the limit for p95.',
+    'lt.aggregateLead': 'The figures of JMeter\'s Aggregate Report; times in milliseconds. A 95% Line in red is over the limit.',
+    'lt.sortHint': 'Click a heading to sort.',
+    'lt.graph': ({ metric }) => `${metric} per page (ms)`,
+    'lt.graph.metric': 'Figure in the graph',
+    'lt.sort': 'Sort',
     'lt.cols.all': 'All columns',
     'lt.cols.less': 'Fewer columns',
-    'lt.col.result': 'Result',
-    'lt.result.fine': 'fine',
-    'lt.result.slow': 'too slow',
-    'lt.result.errors': 'errors',
     'lt.errorsLead': 'Grouped by kind of error and request, the most common first.',
     'lt.samples': 'Sample requests',
     'lt.samplesLead': 'The first good answer to each request and its first failures, with the request, the response and the values taken (JMeter: View Results Tree).',
     'lt.sampleWhen': ({ t: s, user }) => `at ${s} s · user #${user}`,
-    'lt.aggregate': 'Per request (Aggregate Report)',
-    'lt.col.url': 'Request',
-    'lt.col.requests': 'Samples',
-    'lt.col.errors': 'Errors',
-    'lt.col.mean': 'Average',
-    'lt.col.min': 'Min',
-    'lt.col.max': 'Max',
-    'lt.col.rps': '/ s',
-    'lt.col.kbps': 'KB / s',
+    'lt.aggregate': 'Load time per page',
+    'lt.col.url': 'Page or request',
     'lt.col.codes': 'Answers',
-    'lt.total': 'Total',
     'lt.once': 'once',
     'lt.iteration': 'One loop (all requests)',
     'lt.iterationTitle': 'All the requests of one user from first to last, without the pauses (JMeter: Transaction Controller). An error is a loop with a failed request.',
@@ -377,7 +369,7 @@ addStrings({
     'err.load_bad_criteria': ({ p95, errors }) => `Kriteria lulus: waktu respons 0,1 sampai ${p95} detik, request gagal 0 sampai ${errors} %.`,
     'lt.passIf': ({ p95, errors }) => `Lulus bila 95 % request dijawab dalam ${p95} dan ${errors === '0' ? 'tidak ada yang gagal' : `paling banyak ${errors} % gagal`}.`,
     'lt.stat.apdexTitle': 'APDEX: respons dalam T memuaskan, dalam 3 × T masih bisa diterima, lebih lambat atau gagal membuat frustrasi. APDEX = (memuaskan + diterima / 2) / semua request, dari 0 (buruk) sampai 1 (semua cepat). JMeter memakai T = 500 ms.',
-    'lt.limits': ({ users, min, rate, p95 }) => `Paling banyak ${users} pengguna dan ${min} menit. Tes berhenti sendiri bila lebih dari ${rate} % request gagal atau p95 lebih dari ${p95} detik.`,
+    'lt.limits': ({ users, min, rate, p95 }) => `Paling banyak ${users} pengguna dan ${min} menit. Tes berhenti sendiri bila lebih dari ${rate} % request gagal; dengan Infinite juga bila p95 lebih dari ${p95} detik. Dengan putaran, halaman yang lambat tidak menghentikan tes: semua halaman diukur.`,
     'lt.consent': 'Saya berwenang memberi beban pada server ini (server staging, atau server klien dengan izin). Load test bisa membuat situs lambat bagi semua penggunanya.',
     'lt.start': 'Mulai load test',
     'lt.starting': 'Memulai…',
@@ -462,8 +454,8 @@ addStrings({
     'lt.tab.chart': 'Waktu respons',
     'lt.ask.chart': 'Seberapa cepat situs menjawab?',
     'lt.tab.chartStatus': ({ p95 }) => `95 % dalam ${p95}`,
-    'lt.tab.requests': 'Per request',
-    'lt.ask.requests': 'Request mana yang lambat atau gagal?',
+    'lt.tab.requests': 'Per halaman',
+    'lt.ask.requests': 'Berapa load time tiap halaman?',
     'lt.tab.requestsFine': 'semua baik',
     'lt.tab.requestsBad': ({ slow, failing }) => [slow && `${slow} terlalu lambat`, failing && `${failing} ada error`].filter(Boolean).join(', '),
     'lt.tab.errors': 'Error',
@@ -483,28 +475,20 @@ addStrings({
     'lt.spread.max': 'Paling lambat',
     'lt.spread.limit': ({ limit }) => `batas ${limit}, untuk baris 95 %`,
     'lt.chart.short': 'Grafik per detik butuh tes minimal 3 detik. Tambah putaran atau pengguna untuk melihatnya.',
-    'lt.aggregateLead': 'Garis pada batang adalah batas untuk p95.',
+    'lt.aggregateLead': 'Angka yang sama dengan Aggregate Report JMeter; waktu dalam milidetik. 95% Line berwarna merah berarti melewati batas.',
+    'lt.sortHint': 'Klik judul kolom untuk mengurutkan.',
+    'lt.graph': ({ metric }) => `${metric} per halaman (ms)`,
+    'lt.graph.metric': 'Angka di grafik',
+    'lt.sort': 'Urutkan',
     'lt.cols.all': 'Semua kolom',
     'lt.cols.less': 'Lebih sedikit kolom',
-    'lt.col.result': 'Hasil',
-    'lt.result.fine': 'baik',
-    'lt.result.slow': 'terlalu lambat',
-    'lt.result.errors': 'ada error',
     'lt.errorsLead': 'Dikelompokkan per jenis error dan request, yang terbanyak di atas.',
     'lt.samples': 'Contoh request',
     'lt.samplesLead': 'Jawaban pertama yang berhasil untuk tiap request dan beberapa yang gagal, lengkap dengan request, respons, dan nilai yang diambil (JMeter: View Results Tree).',
     'lt.sampleWhen': ({ t: s, user }) => `detik ${s} · pengguna #${user}`,
-    'lt.aggregate': 'Per request (Aggregate Report)',
-    'lt.col.url': 'Request',
-    'lt.col.requests': 'Jumlah',
-    'lt.col.errors': 'Error',
-    'lt.col.mean': 'Rata-rata',
-    'lt.col.min': 'Min',
-    'lt.col.max': 'Maks',
-    'lt.col.rps': '/ dtk',
-    'lt.col.kbps': 'KB / dtk',
+    'lt.aggregate': 'Load time per halaman',
+    'lt.col.url': 'Halaman atau request',
     'lt.col.codes': 'Jawaban',
-    'lt.total': 'Total',
     'lt.once': 'sekali',
     'lt.iteration': 'Satu putaran (semua request)',
     'lt.iterationTitle': 'Semua request satu pengguna dari awal sampai akhir, tanpa jeda (JMeter: Transaction Controller). Error adalah putaran dengan request yang gagal.',
@@ -1086,8 +1070,8 @@ function fillHistory(box) {
 
 /* ---------- Results ---------- */
 
-const TABS = ['chart', 'requests', 'errors', 'samples'];
-const ui = { id: null, tab: 'chart', allCols: false };
+const TABS = ['requests', 'chart', 'errors', 'samples'];
+const ui = { id: null, tab: 'requests', allCols: false, metric: 'meanMs', sort: null }; // sort: { key, up }, null = the order of the test
 
 function statusText(s) {
   if (s.status === 'running' && s.loops) return t('lt.runningLoops', { done: s.loops.done, total: s.loops.total, s: s.elapsedSec, users: s.active });
@@ -1098,7 +1082,7 @@ function statusText(s) {
 }
 
 function buildResults(s) {
-  if (ui.id !== s.id) Object.assign(ui, { id: s.id, tab: 'chart' });
+  if (ui.id !== s.id) Object.assign(ui, { id: s.id, tab: s.endpoints.length > 1 ? 'requests' : 'chart', sort: null });
   const cancel = el('button', { type: 'button', className: 'btn small', textContent: t('sc.cancel') });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true;
@@ -1143,6 +1127,8 @@ function buildResults(s) {
   const tabs = el('div', { className: 'sa-tabs lt-tabs', role: 'tablist' });
   const spread = div('lt-spread-box');
   const charts = div('lt-charts');
+  const graph = div('lt-graph-box');
+  const metrics = el('div', { className: 'sc-actions lt-metrics' });
   const table = div('pf-table-wrap');
   const errors = div('pf-table-wrap');
   const samples = div('lt-sample-list');
@@ -1161,13 +1147,13 @@ function buildResults(s) {
     ]);
   const panels = {
     chart: panelCard('chart', t('lt.spread'), t('lt.spreadLead'), [exportLink('timeline')], [spread, charts]),
-    requests: panelCard('requests', t('lt.aggregate'), t('lt.aggregateLead'), [allCols, exportLink('aggregate')], [table]),
+    requests: panelCard('requests', t('lt.aggregate'), s.endpoints.length > 1 ? `${t('lt.aggregateLead')} ${t('lt.sortHint')}` : t('lt.aggregateLead'), [allCols, exportLink('aggregate')], [metrics, graph, table]),
     errors: panelCard('errors', t('lt.errors'), t('lt.errorsLead'), [exportLink('errors')], [errors]),
     samples: panelCard('samples', t('lt.samples'), t('lt.samplesLead'), [], [samples]),
   };
 
   const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), hero, cancel, again, report, hints, verdict, tiles, tabs, panels, spread, charts, table, allCols, errors, samples, history: historyBox, sig: {} };
+  view = { id: s.id, lang: getLang(), hero, cancel, again, report, hints, verdict, tiles, tabs, panels, spread, charts, graph, metrics, table, allCols, errors, samples, history: historyBox, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
@@ -1181,7 +1167,13 @@ function buildResults(s) {
   fillHistory(historyBox);
   // The charts are drawn for the width they get, so their text is never stretched.
   const v = view;
-  new ResizeObserver(() => view === v && current?.id === v.id && fillCharts(v, current)).observe(charts);
+  const resized = new ResizeObserver(() => {
+    if (view !== v || current?.id !== v.id) return;
+    fillCharts(v, current);
+    fillGraph(v, current);
+  });
+  resized.observe(charts);
+  resized.observe(graph);
 }
 
 function drawResults() {
@@ -1224,7 +1216,8 @@ function drawResults() {
   v.spread.replaceChildren(...[spreadView(s)].filter(Boolean));
   fillCharts(v, s);
   v.allCols.textContent = t(ui.allCols ? 'lt.cols.less' : 'lt.cols.all');
-  v.table.replaceChildren(aggregateTable(s));
+  fillGraph(v, s);
+  fillTable(v, s);
   const answered = s.total.requests > 0;
   v.errors.replaceChildren(s.errors?.length ? errorsTable(s) : answered ? emptyNote('check', t('lt.res.noErrors')) : emptyNote('clock', t('lt.res.nothing')));
   const sampleSig = `${s.samples?.length}|${s.status}`;
@@ -1236,10 +1229,7 @@ function drawResults() {
 
 /** Everything but the sample requests (they hold what was sent and answered), for saveReport(). */
 function loadReport(s) {
-  const kept = ui.allCols;
-  ui.allCols = true;
-  const requests = aggregateTable(s);
-  ui.allCols = kept;
+  const requests = [graphView(s, 1080, ui.metric), aggregateTable(s, { all: true })];
   return {
     kind: 'load-test',
     title: t('lt.reportTitle'),
@@ -1247,8 +1237,8 @@ function loadReport(s) {
     time: timeLabel(s.createdAt),
     top: [view.hero.box, view.tiles],
     parts: [
-      reportPart('chart', t('lt.spread'), t('lt.spreadLead'), [spreadView(s), el('div', { className: 'lt-charts' }, charts(s, 540))]),
       reportPart('requests', t('lt.aggregate'), t('lt.aggregateLead'), requests),
+      reportPart('chart', t('lt.spread'), t('lt.spreadLead'), [spreadView(s), el('div', { className: 'lt-charts' }, charts(s, 540))]),
       reportPart('errors', t('lt.errors'), t('lt.errorsLead'), s.errors?.length ? errorsTable(s) : emptyNote('check', t('lt.res.noErrors'))),
     ],
   };
@@ -1376,11 +1366,11 @@ const H = 180;
 const PAD = { l: 52, r: 18, t: 10, b: 24 };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
-/** A round top for the y axis: 1, 2, 2.5 or 5 × a power of ten. */
-function niceMax(v) {
+/** A round top for the y axis: by default 1, 2, 2.5 or 5 × a power of ten. */
+function niceMax(v, steps = [1, 2, 2.5, 5, 10]) {
   if (!(v > 0)) return 1;
   const p = 10 ** Math.floor(Math.log10(v));
-  return [1, 2, 2.5, 5, 10].map((m) => m * p).find((m) => m >= v);
+  return steps.map((m) => m * p).find((m) => m >= v);
 }
 
 function fillCharts(v, s) {
@@ -1465,44 +1455,149 @@ function codesText(codes) {
 /** A table cell with a bar before its number, to compare the rows at a glance. */
 const barCell = (text, part, limit = null, cls = '') => el('td', { className: `lt-bar-cell ${cls}` }, el('div', {}, [barTrack(part, limit), el('b', { textContent: text })]));
 
-function aggregateTable(s) {
-  const p95Limit = s.config.criteria?.p95Ms ?? null;
-  const top = Math.max(p95Limit ?? 0, ...s.endpoints.map((e) => e.p95 ?? 0)) * 1.02 || 1;
-  const tooSlow = (e) => p95Limit !== null && e.p95 > p95Limit;
-  const num = (text, extra = '') => el('td', { className: `num${extra}`, textContent: text });
-  const result = (e) => {
-    const [cls, key] = tooSlow(e) ? ['fail', 'slow'] : e.errors ? ['warn', 'errors'] : ['pass', 'fine'];
-    return el('span', { className: `bchk-chip ${cls}`, textContent: t(`lt.result.${key}`) });
+const two = (v) => (typeof v === 'number' ? v.toLocaleString(lang(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '–');
+
+/** Throughput as JMeter writes it: per second, or per minute or hour when that is less than one. */
+function throughputText(perSec) {
+  if (typeof perSec !== 'number') return '–';
+  const [v, unit] = perSec >= 1 ? [perSec, 'sec'] : perSec * 60 >= 1 ? [perSec * 60, 'min'] : [perSec * 3600, 'hour'];
+  return `${dec(v)}/${unit}`;
+}
+
+/* The columns of JMeter's Aggregate Report, in its order and with its names in every language, so the two
+ * can be laid side by side: [key in the summary, heading, text, only under "all columns"]. */
+const COLS = [
+  ['requests', '# Samples', int],
+  ['meanMs', 'Average', int],
+  ['p50', 'Median', int],
+  ['p90', '90% Line', int],
+  ['p95', '95% Line', int],
+  ['p99', '99% Line', int],
+  ['minMs', 'Min', int],
+  ['maxMs', 'Maximum', int],
+  ['errorRate', 'Error %', (v) => `${two(100 * v)}%`],
+  ['rps', 'Throughput', throughputText],
+  ['kbps', 'Received KB/s', two],
+  ['sentKbps', 'Sent KB/s', two],
+  ['stdMs', 'Std. Dev.', int, true],
+  ['apdex', 'APDEX', apdexText, true],
+];
+const METRICS = COLS.filter(([key]) => /Ms$|^p\d/.test(key) && key !== 'stdMs');
+const headingOf = (key) => COLS.find(([k]) => k === key)[1];
+/** A request that has not been sent (yet) has no error rate or throughput either. */
+const cellText = (e, [key, , text]) => (e.requests || key === 'requests' ? text(e[key]) : '–');
+
+function aggregateTable(s, { all = ui.allCols, sortable = false } = {}) {
+  const limit = s.config.criteria?.p95Ms ?? null;
+  const cols = COLS.filter(([, , , more]) => all || !more);
+  const heading = ([key, text], cls = 'num') => {
+    if (!sortable) return el('th', { className: cls, textContent: text });
+    const on = ui.sort?.key === key;
+    // The slowest first, then the fastest, then the order of the test again.
+    const next = !on ? { key, up: key === 'name' } : ui.sort.up === (key === 'name') ? { key, up: key !== 'name' } : null;
+    const b = el('button', { type: 'button', className: 'lt-sort', title: t('lt.sort'), textContent: `${text}${on ? (ui.sort.up ? ' ↑' : ' ↓') : ''}`, onclick: () => ((ui.sort = next), drawResults()) });
+    b.dataset.key = key;
+    return el('th', { className: cls, ariaSort: on ? (ui.sort.up ? 'ascending' : 'descending') : 'none' }, b);
   };
-  // Sums (one loop, total) are not judged: only a request can be slow or fine.
-  const p95Cell = (e, judge) =>
-    judge && typeof e.p95 === 'number' ? barCell(ms(e.p95), e.p95 / top, p95Limit === null ? null : p95Limit / top, tooSlow(e) ? 'fail' : '') : el('td', { className: 'lt-bar-cell' }, el('div', {}, [el('span'), el('b', { textContent: ms(e.p95) })]));
-  // [heading, class, cell, only under "all columns"]
-  const cols = [
-    [t('lt.col.result'), '', (e, judge) => el('td', {}, judge && e.requests ? result(e) : null)],
-    ['p95', '', p95Cell],
-    [t('lt.col.requests'), 'num', (e) => num(int(e.requests))],
-    [t('lt.col.errors'), 'num', (e) => num(e.requests ? `${int(e.errors)} (${pct(e.errorRate)})` : '–', e.errors ? ' lt-err' : '')],
-    [t('lt.col.mean'), 'num', (e) => num(ms(e.meanMs))],
-    [t('lt.col.min'), 'num', (e) => num(ms(e.minMs)), true],
-    ['p50', 'num', (e) => num(ms(e.p50)), true],
-    ['p90', 'num', (e) => num(ms(e.p90)), true],
-    ['p99', 'num', (e) => num(ms(e.p99)), true],
-    [t('lt.col.max'), 'num', (e) => num(ms(e.maxMs)), true],
-    [t('lt.col.rps'), 'num', (e) => num(e.rps === null ? '–' : dec(e.rps)), true],
-    [t('lt.col.kbps'), 'num', (e) => num(e.kbps === null ? '–' : dec(e.kbps)), true],
-    ['APDEX', 'num', (e) => num(e.requests ? apdexText(e.apdex) : '–'), true],
-    [t('lt.col.codes'), '', (e) => el('td', { className: 'lt-codes', textContent: codesText(e.codes) })],
-  ].filter(([, , , more]) => ui.allCols || !more);
-  const head = el('tr', {}, [el('th', { textContent: t('lt.col.url') }), ...cols.map(([text, cls]) => el('th', { className: cls, textContent: text }))]);
-  const row = (label, sub, e, { cls = '', title, judge = true } = {}) =>
-    el('tr', { className: cls, title }, [el('td', { className: 'lt-req' }, [label, sub ? el('small', { textContent: sub }) : null]), ...cols.map(([, , cell]) => cell(e, judge))]);
-  const body = s.endpoints.map((e) =>
-    row(el('span', {}, [el('span', { className: 'lt-method', textContent: e.method }), ` ${e.name.startsWith(`${e.method} `) ? e.name.slice(e.method.length + 1) : e.name}`, e.once ? el('span', { className: 'bchk-chip muted lt-once', textContent: t('lt.once') }) : null]), s.mode === 'scenario' || e.name !== `${e.method} ${pathOf(e.url)}` ? e.url : '', e),
+  const row = (label, sub, e, { cls = '', title = '', judge = true } = {}) =>
+    el('tr', { className: cls, title }, [
+      el('td', { className: 'lt-req' }, [label, sub ? el('small', { textContent: sub }) : null]),
+      ...cols.map((c) => {
+        const bad = c[0] === 'errorRate' ? e.errors > 0 : judge && c[0] === 'p95' && limit !== null && e.p95 > limit;
+        return el('td', { className: `num${bad ? ' lt-err' : ''}`, textContent: cellText(e, c) });
+      }),
+      all ? el('td', { className: 'lt-codes', textContent: codesText(e.codes) }) : null,
+    ]);
+  const rows = [...s.endpoints];
+  if (sortable && ui.sort) {
+    const { key, up } = ui.sort;
+    const none = (e) => typeof e[key] !== 'number' || !e.requests;
+    rows.sort((x, y) => (key === 'name' ? x.name.localeCompare(y.name) * (up ? 1 : -1) : none(x) || none(y) ? none(x) - none(y) : (x[key] - y[key]) * (up ? 1 : -1)));
+  }
+  const body = rows.map((e) =>
+    row(el('span', {}, [el('span', { className: 'lt-method', textContent: e.method }), ` ${shortName(e)}`, e.once ? el('span', { className: 'bchk-chip muted lt-once', textContent: t('lt.once') }) : null]), e.name !== `${e.method} ${pathOf(e.url)}` ? pathOf(e.url) : '', e, { title: e.url }),
   );
+  // Sums (one loop, total) are not judged: only a request can be too slow.
   if (s.iterations && s.endpoints.length > 1) body.push(row(el('em', { textContent: t('lt.iteration') }), '', s.iterations, { cls: 'lt-iteration', title: t('lt.iterationTitle'), judge: false }));
-  if (s.endpoints.length > 1) body.push(row(el('strong', { textContent: t('lt.total') }), '', s.total, { cls: 'lt-total', judge: false }));
-  return el('table', { className: 'sc-table lt-table' }, [el('thead', {}, head), el('tbody', {}, body)]);
+  if (s.endpoints.length > 1) body.push(row(el('strong', { textContent: 'TOTAL' }), '', s.total, { cls: 'lt-total', judge: false }));
+  const head = el('tr', {}, [heading(['name', t('lt.col.url')], ''), ...cols.map((c) => heading(c)), all ? el('th', { textContent: t('lt.col.codes') }) : null]);
+  return el('table', { className: 'sc-table lt-table lt-aggregate' }, [el('thead', {}, head), el('tbody', {}, body)]);
+}
+
+/** The table, drawn again every second while the test runs: a focused heading keeps the focus. */
+function fillTable(v, s) {
+  const key = v.table.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  v.table.replaceChildren(aggregateTable(s, { sortable: s.endpoints.length > 1 }));
+  if (key) v.table.querySelector(`[data-key="${key}"]`)?.focus();
+}
+
+const shortName = (e) => (e.name.startsWith(`${e.method} `) ? e.name.slice(e.method.length + 1) : e.name);
+
+/* ---------- One bar per page (JMeter's Aggregate Graph) ---------- */
+
+const GRAPH = { l: 60, r: 10, t: 22, h: 240, names: 92, min: 46 };
+
+function fillGraph(v, s) {
+  const several = s.endpoints.length > 1;
+  v.graph.hidden = v.metrics.hidden = !several;
+  const room = Math.floor(v.graph.clientWidth);
+  if (!several || !room) return;
+  const sig = `${s.total.requests}|${s.status}|${room}|${ui.metric}`;
+  if (v.sig.graph === sig) return;
+  v.sig.graph = sig;
+  v.graph.replaceChildren(graphView(s, room, ui.metric));
+  if (v.sig.metric === ui.metric) return;
+  v.sig.metric = ui.metric;
+  const kept = v.metrics.contains(document.activeElement);
+  v.metrics.replaceChildren(
+    el('div', { className: 'sc-modes', role: 'group', ariaLabel: t('lt.graph.metric') }, METRICS.map(([key, text]) => el('button', { type: 'button', textContent: text, ariaPressed: String(key === ui.metric), onclick: () => ((ui.metric = key), drawResults()) }))),
+  );
+  if (kept) v.metrics.querySelector('[aria-pressed="true"]')?.focus();
+}
+
+function graphView(s, room, metric) {
+  const list = s.endpoints;
+  const limit = metric === 'p95' ? (s.config.criteria?.p95Ms ?? null) : null; // the limit is about p95 only
+  const G = GRAPH;
+  const W = Math.max(room, G.l + G.r + list.length * G.min);
+  const H = G.t + G.h + G.names;
+  const step = (W - G.l - G.r) / list.length;
+  const max = niceMax(Math.max(4, limit ?? 0, ...list.map((e) => e[metric] ?? 0)), [1, 1.2, 1.6, 2, 2.4, 3, 4, 5, 6, 8, 10]);
+  const y = (v) => G.t + (1 - v / max) * G.h;
+  const mid = (i) => G.l + (i + 0.5) * step;
+  const wide = Math.min(56, step * 0.68);
+  const grid = [0, 0.25, 0.5, 0.75, 1].map((p) => `<line class="lt-grid" x1="${G.l}" x2="${W - G.r}" y1="${y(max * p)}" y2="${y(max * p)}"/><text class="lt-axis" x="${G.l - 8}" y="${y(max * p) + 4}" text-anchor="end">${esc(int(max * p))}</text>`).join('');
+  const bars = list
+    .map((e, i) => {
+      const v = e[metric];
+      const name = shortName(e);
+      const label = `<text class="lt-axis lt-bar-name" transform="translate(${mid(i) + 4} ${y(0) + 14}) rotate(-40)" text-anchor="end">${esc(name.length > 18 ? `${name.slice(0, 17)}…` : name)}</text>`;
+      if (typeof v !== 'number') return `<text class="lt-axis" x="${mid(i)}" y="${y(0) - 6}" text-anchor="middle">–</text>${label}`;
+      const top = Math.min(y(v), y(0) - 2);
+      const r = Math.min(4, y(0) - top);
+      const x0 = mid(i) - wide / 2;
+      return `<path class="lt-bar${limit !== null && v > limit ? ' over' : ''}" d="M${x0} ${y(0)}V${top + r}q0 ${-r} ${r} ${-r}h${wide - 2 * r}q${r} 0 ${r} ${r}V${y(0)}z"/><text class="lt-axis lt-bar-value" x="${mid(i)}" y="${top - 6}" text-anchor="middle">${esc(int(v))}</text>${label}`;
+    })
+    .join('');
+  const line = limit === null ? '' : `<line class="lt-limit" x1="${G.l}" x2="${W - G.r}" y1="${y(limit)}" y2="${y(limit)}"/>`;
+  const title = t('lt.graph', { metric: headingOf(metric) });
+  const plot = el('div', { className: 'lt-graph-plot' });
+  plot.style.width = `${W}px`;
+  plot.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(title)}">${grid}${line}${bars}</svg>`;
+  const tip = el('div', { className: 'lt-tip', hidden: true });
+  plot.append(tip);
+  plot.addEventListener('pointermove', (ev) => {
+    const box = plot.getBoundingClientRect();
+    const i = Math.floor((ev.clientX - box.left - G.l) / step);
+    const e = list[i];
+    tip.hidden = !e;
+    if (!e) return;
+    tip.textContent = [shortName(e), ...[COLS[0], ...METRICS].map((c) => `${c[1]}: ${cellText(e, c)}`)].join('\n');
+    const right = mid(i) + wide / 2 + 8;
+    tip.style.left = `${right + tip.offsetWidth < W ? right : mid(i) - wide / 2 - 8 - tip.offsetWidth}px`;
+  });
+  plot.addEventListener('pointerleave', () => (tip.hidden = true));
+  return el('figure', { className: 'lt-chart lt-graph' }, [el('figcaption', {}, [title, limit === null ? null : el('span', { className: 'lt-graph-limit' }, [el('i'), t('lt.chart.limit', { limit: ms(limit) })])]), el('div', { className: 'lt-graph-scroll' }, plot)]);
 }
 
 function errorsTable(s) {

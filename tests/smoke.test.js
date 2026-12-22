@@ -630,6 +630,54 @@ test('load test (loops): ends once every user has done its loops, with the exact
   assert.equal(previous.loops, 3);
 });
 
+test('load test (loops): a very slow page does not end the test; the recap has every page, as in JMeter', { timeout: 90_000 }, async () => {
+  // The first visit to a page is slow, one of them slower than what ends a test without loops.
+  const first = { '/waits': 10_600, '/b': 1500 };
+  const seen = new Set();
+  const site = http.createServer((req, res) => {
+    const wait = seen.has(req.url) ? 20 : (seen.add(req.url), first[req.url] || 60);
+    setTimeout(() => res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>ok</h1>'), wait);
+  });
+  await new Promise((r) => site.listen(0, '127.0.0.1', r));
+  const browser = await chromium.launch();
+  try {
+    const steps = ['/waits', '/b', '/c', '/d'].map((url) => ({ name: `Page ${url.slice(1)}`, url }));
+    let j = await json('/loadtest', { consent: true, origin: `http://127.0.0.1:${site.address().port}`, users: 1, rampSec: 0, thinkMs: 0, loops: 5, onError: 'continue', steps });
+    for (let i = 0; i < 80 && j.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 500));
+      j = await json(`/loadtest/${j.id}`);
+    }
+    assert.deepEqual([j.status, j.stop, j.total.requests, j.total.errors], ['done', null, 20, 0]);
+    assert.ok(j.total.maxMs > 10_000);
+    assert.ok(j.endpoints.every((e) => e.requests === 5 && e.meanMs > 0 && e.p90 < 1000), JSON.stringify(j.endpoints));
+
+    const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript((id) => (sessionStorage.setItem('wqa:load', id), localStorage.setItem('wqa:perf:tool', 'load')), j.id);
+    await page.goto(`${API}/#/perf`);
+    const table = page.locator('.lt-aggregate');
+    await table.waitFor(); // the recap is what opens first
+    assert.deepEqual(await table.locator('th').allInnerTexts(), ['Page or request', '# Samples', 'Average', 'Median', '90% Line', '95% Line', '99% Line', 'Min', 'Maximum', 'Error %', 'Throughput', 'Received KB/s', 'Sent KB/s']);
+    const names = () => table.locator('tbody tr').evaluateAll((rows) => rows.map((r) => r.querySelector('.lt-req span:not(.lt-method)')?.textContent.replace('GET', '').trim() || r.className));
+    assert.deepEqual(await names(), ['Page waits', 'Page b', 'Page c', 'Page d', 'lt-iteration', 'lt-total']);
+    assert.equal(await table.locator('tbody tr').first().locator('td').nth(2).innerText(), j.endpoints[0].meanMs.toLocaleString('en-US'));
+    assert.deepEqual(await page.locator('.lt-bar-value').allTextContents(), j.endpoints.map((e) => e.meanMs.toLocaleString('en-US')), 'one bar per page');
+    await page.locator('.lt-metrics').getByRole('button', { name: '95% Line' }).click();
+    assert.equal(await page.locator('.lt-bar.over').count(), 2, 'over the limit of 1 s');
+    await table.getByRole('button', { name: 'Page or request' }).click();
+    assert.equal((await names())[0], 'Page b', 'sorted by name');
+    await table.getByRole('button', { name: 'Maximum' }).click();
+    assert.deepEqual((await names()).slice(0, 2), ['Page waits', 'Page b'], 'the slowest first');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    site.closeAllConnections();
+    site.close();
+  }
+});
+
 test('load test (scenario): login with CSRF and cookies per user, CSV accounts, checks, trial run, report', { timeout: 120_000 }, async () => {
   const origin = `http://127.0.0.1:${SITE_PORT}`;
   const steps = [
