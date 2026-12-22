@@ -22,13 +22,27 @@ Aplikasi terdiri dari beberapa modul. Bilah paling atas berisi tab modul, dan di
 
 | Modul | Alamat | Isi |
 |---|---|---|
-| **Responsive Live** | `#/live` (default) | Perangkat live, screenshot batch, perbandingan visual, audit per perangkat. Lihat [Fitur Responsive Live](#fitur-responsive-live) |
+| **Beranda** (*Home*) | `#/home` (default) | Halaman pertama: rekap semua modul. Lihat [Beranda](#beranda) |
+| **Responsive Live** | `#/live` | Perangkat live, screenshot batch, perbandingan visual, audit per perangkat. Lihat [Fitur Responsive Live](#fitur-responsive-live) |
 | **Audit Situs** (*Site Audit*) | `#/sitecheck` | Security header, broken link, SEO & konten, dan aksesibilitas satu halaman, daftar URL, sitemap, atau seluruh situs (crawl), tanpa membuka perangkat live. Lihat [Modul Audit Situs](#modul-audit-situs) |
 | **Performa** | `#/perf` | Dua tab. **Lighthouse**: satu halaman, daftar halaman, atau sitemap, sebagai mobile dan/atau desktop, dengan batas skor dan perbandingan sebelum/sesudah deploy. **Load test**: banyak pengguna sekaligus ke satu situs, dengan form ala JMeter (pengguna, ramp-up, putaran, HTTP request; bisa dengan login, variabel, cek respons, dan data CSV) dan laporan lulus/gagal. Lihat [Modul Performa](#modul-performa) dan [Load test](#load-test) |
 | **Aplikasi Mobile** (*Mobile App*) | `#/mobile` | Uji APK di HP virtual tanpa HP fisik (pilih versi Android dan ukuran layar, cek otomatis), atau uji di HP asli lewat adb: layar live, bukti bug, kondisi perangkat, performa, rekam dan putar ulang. Lihat [Modul Aplikasi Mobile](#modul-aplikasi-mobile) |
 | **API Testing** | `#/api` | Kirim request ke API dan periksa jawabannya, dengan collection, environment, dan script ala Postman. Collection Postman bisa diimpor dan diekspor. Lihat [Modul API Testing](#modul-api-testing) |
 
 Pindah modul tidak menutup perangkat live: perangkat tetap berjalan di latar belakang, dan pengecekan yang sedang berjalan tetap jalan di server (progresnya tampil sebagai badge di tab modul).
+
+### Beranda
+
+Halaman pertama yang terbuka, juga lewat logo WEBARQ atau ikon rumah. Isinya sama untuk semua tester:
+
+- **Mulai cepat**: ketik satu alamat, lalu **Buka di perangkat**, **Audit Situs**, atau **Lighthouse**. Dua yang terakhir membuka formnya dengan alamat itu; belum ada yang berjalan sampai dimulai di sana.
+- **Perlu ditindak**: hanya yang bermasalah di hasil **terbaru** tiap situs dan aplikasi, dari yang terparah. Klik untuk membuka hasilnya. Begitu pengecekan baru hasilnya baik, barisnya hilang sendiri.
+- **Aktivitas terakhir**: yang sedang berjalan beserta progresnya, lalu 5 hasil terakhir.
+- **Modul**: kondisi tiap modul dalam satu kalimat, sekaligus pintu masuknya. API Testing hanya menampilkan jumlah collection dan request, karena hasil **Jalankan** tidak disimpan di server.
+- **Kesehatan per situs**: satu baris per situs (menurut host, tanpa `www.`), satu kolom per jenis cek. Tiap kotak memakai hasil terbaru yang memuat cek itu; arahkan kursor untuk melihat tanggal dan jumlah halamannya. **Belum diuji** membuka form cek tersebut. Skor Keamanan, SEO, dan Aksesibilitas sama dengan di Audit Situs; Lighthouse memakai skor performa halaman yang paling lambat; load test memakai p95.
+- **Warna**: skor 90 ke atas baik, 50 sampai 89 perlu dicek, di bawah 50 bermasalah. Satu link rusak saja sudah bermasalah. Lighthouse juga perlu dicek bila ada batas yang dilewati atau skor yang turun. Load test mengikuti kriteria lulusnya.
+
+Perangkat live baru menyala saat Responsive Live dibuka, jadi halaman pertama ringan.
 
 ### Riwayat hasil
 
@@ -375,6 +389,7 @@ npm test
 
 - `npm run test:unit`: fungsi murni (ZIP, PNG/diff, sanitasi input, URL, breakpoint, preset perangkat, asal engine dari error Playwright, konfigurasi dan ringkasan Lighthouse, penilaian security header, cookie, deteksi host staging, klasifikasi link, link yang tidak boleh direquest, cakupan crawl, penggabungan link antar halaman, batas skor Lighthouse, median 3 run, penurunan skor, statistik load test yang disimpan, APDEX dan vonis lulus/gagal, skenario load test (variabel dan fungsi, JSON path, daftar status, CSV, cookie per pengguna, penyamaran password/token, regular expression yang dihentikan setelah 500 ms, validasi langkah dengan nomornya), aturan `robots.txt` seperti Google, cek SEO per halaman di server, judul/description ganda, total axe per aturan) plus pengecek link terhadap server HTTP lokal (redirect, Basic Auth, cookie, batas 2 request per host) dan penyimpanan hasil di folder sementara (simpan tanpa rahasia, baca ulang setelah restart, folder run yang tidak selesai dibersihkan, hapus, batas hari dan ukuran, hasil yang sedang dipakai tidak dihapus), tanpa browser, ±4 detik.
 - `npm run test:api`: modul API Testing: variabel, format Postman, cURL, dan script; server dengan API tiruan (kirim, simpan, dua tester sekaligus, restart); dan halamannya di Chromium
+- `npm run test:home`: Beranda: aturan rekap (hasil terbaru per cek, masalah yang sudah beres hilang), dan halamannya di Chromium (server kosong, terisi, layar HP, server versi lama)
 - `npm run test:mobile`: modul Aplikasi Mobile dari awal sampai akhir dengan adb dan emulator tiruan ([tests/fake-adb.mjs](tests/fake-adb.mjs), [tests/fake-emulator.mjs](tests/fake-emulator.mjs)), tanpa HP, ±4 menit: termasuk unduhan yang terputus atau rusak, versi yang cocok untuk sebuah APK, uji otomatis di dua HP, aplikasi yang crash saat dibuka, dan uji yang dihentikan. Tes ini tidak membuktikan perilaku HP asli.
 - `npm run test:smoke`: menjalankan server sungguhan di port acak beserta situs uji lokal, butuh browser Playwright, ±3 menit:
   - perangkat di Chromium, WebKit, dan Firefox: frame, inspect, breakpoint, audit, scroll, kondisi pengunjung;
@@ -477,6 +492,7 @@ File utama:
 - [server/api-store.js](server/api-store.js), [server/api-send.js](server/api-send.js): modul API Testing (collection dan environment di disk, pengirim request)
 - [server/conditions.js](server/conditions.js): kondisi pengunjung, pembatasan jaringan/CPU, skrip sinkron scroll
 - [server/store.js](server/store.js): hasil tersimpan semua modul (simpan, baca, hapus, batas hari dan ukuran)
+- [server/overview.js](server/overview.js): rekap semua modul untuk Beranda (`GET /api/overview`)
 - [server/zip.js](server/zip.js): penulis ZIP kecil tanpa dependensi
 - [server/png.js](server/png.js), [server/diff-worker.js](server/diff-worker.js): decode/encode PNG dan diff piksel untuk perbandingan visual
 - [server/inspect.js](server/inspect.js): box model di bawah kursor, elemen yang di-pin, breakpoint CSS
@@ -484,6 +500,7 @@ File utama:
 - [server/lighthouse.js](server/lighthouse.js): antrean Lighthouse, emulasi perangkat, Basic Auth per origin, laporan HTML
 - [server/security.js](server/security.js), [server/links.js](server/links.js), [server/probe.js](server/probe.js): security header, cek link (pengumpulan, antrean per host, deteksi staging), request HTTP dengan identitas perangkat
 - [public/app.js](public/app.js): UI, pane perangkat, penerusan input, log
+- [public/home.js](public/home.js), [public/home.css](public/home.css): Beranda
 - [public/logins.js](public/logins.js), [public/batch.js](public/batch.js), [public/report.js](public/report.js), [public/conditions.js](public/conditions.js): login staging, batch, laporan bug, kondisi pengunjung
 - [public/chrome.js](public/chrome.js), [public/inspect.js](public/inspect.js), [public/audit.js](public/audit.js), [public/checks.js](public/checks.js): bar perangkat, inspect, audit, tampilan security header dan link
 - [public/sitecheck.js](public/sitecheck.js), [public/site-advice.js](public/site-advice.js), [public/site-score.js](public/site-score.js): halaman modul Audit Situs, rekomendasi per temuan (EN dan ID), dan perhitungan nilai 0–100

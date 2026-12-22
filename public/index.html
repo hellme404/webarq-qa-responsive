@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>WEBARQ · QA Responsive Live</title>
+  <title>WEBARQ · QA Tools</title>
   <meta name="theme-color" content="#00123a" />
   <script>
     /* Apply theme and language before first paint (saved choice; theme else follows the OS). */
@@ -19,11 +19,12 @@
   <link rel="stylesheet" href="fonts/plus-jakarta-sans/index.css" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="apitest.css" />
+  <link rel="stylesheet" href="home.css" />
 </head>
 <body>
   <!-- Modules: one tab per tool; the live devices keep running while another module is open -->
   <nav class="modbar" data-i18n-aria="mod.nav">
-    <a class="brand" href="#/live" data-i18n-title="mod.home">
+    <a class="brand" href="#/home" data-i18n-title="mod.home">
       <img class="brand-logo on-dark" src="assets/logo-webarq-white.svg" alt="WEBARQ" width="128" height="20" />
       <img class="brand-logo on-light" src="assets/logo-webarq.svg" alt="WEBARQ" width="127" height="20" />
       <span class="brand-divider" aria-hidden="true"></span>
@@ -43,7 +44,7 @@
     </div>
   </nav>
 
-  <header class="topbar" id="live-bar">
+  <header class="topbar" id="live-bar" hidden>
 
     <div class="nav-group" role="group" data-i18n-aria="nav.group">
       <button class="icon-btn" id="btn-back" data-i18n-title="nav.back" data-i18n-aria="nav.back"></button>
@@ -169,12 +170,13 @@
     </div>
   </header>
 
+  <main id="mod-home" class="module-view" hidden></main>
   <main id="mod-sitecheck" class="module-view" hidden></main>
   <main id="mod-perf" class="module-view" hidden></main>
   <main id="mod-mobile" class="module-view" hidden></main>
   <main id="mod-api" class="module-view" hidden></main>
 
-  <div class="workspace-wrap" id="workspace-wrap">
+  <div class="workspace-wrap" id="workspace-wrap" hidden>
     <main id="workspace" class="workspace" aria-live="polite"></main>
     <span class="ws-fade left" aria-hidden="true"></span>
     <span class="ws-fade right" aria-hidden="true"></span>

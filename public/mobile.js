@@ -6,8 +6,9 @@
 import './mobile-strings.js';
 import { t } from './i18n.js';
 import { el, toast, serverFetch, confirmDialog, downloadBlob, download } from './dom.js';
-import { initTests, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
-import { initLab, labPanel, refreshLab, pauseLab, labBadge, labApks, openLater, startAgain, testedPanel, unfollow } from './mobile-lab.js';
+import { icon, iconText } from './icons.js';
+import { initTests, showRun, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
+import { initLab, labPanel, showAppTest, refreshLab, pauseLab, labBadge, labApks, openLater, startAgain, testedPanel, unfollow } from './mobile-lab.js';
 
 export const MOBILE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
@@ -102,6 +103,20 @@ export function renderMobile() {
   refreshTests();
 }
 
+/** From the landing page: a saved result is shown on the first page, under the phones or the virtual phones. */
+async function openResult(tabId, show, id) {
+  try {
+    await show(id);
+  } catch (err) {
+    return toast(err.message);
+  }
+  start = tabId;
+  if (dev) toast(t('mb.closeFirst'), 'info');
+  ctx.show();
+}
+export const openAppTest = (id) => openResult('lab', showAppTest, id);
+export const openAppRun = (id) => openResult('phones', showRun, id);
+
 /** Another module is shown: the phone does not have to send its screen. */
 export function hideMobile() {
   clearTimeout(listTimer);
@@ -156,7 +171,8 @@ async function refreshList() {
 }
 
 const btn = (label, onclick, cls = '') => el('button', { type: 'button', className: `btn ${cls}`, textContent: label, onclick });
-const card = (title, children) => el('div', { className: 'sc-card' }, [title && el('h3', { textContent: title }), ...children]);
+const card = (title, children, ico = '') => el('div', { className: 'sc-card' }, [title && (ico ? el('h3', { className: 'has-ico' }, iconText(ico, title)) : el('h3', { textContent: title })), ...children]);
+const tile = (name) => el('span', { className: 'mb-tile' }, [icon(name)]);
 const lead = (text) => el('p', { className: 'sc-note', textContent: text });
 const steps = (keys) => el('ol', { className: 'mb-how' }, keys.map((k) => el('li', { textContent: t(k) })));
 
@@ -191,7 +207,7 @@ for (const type of ['pointerup', 'pointercancel'])
 function drawList() {
   dueList = pressed;
   if (pressed) return undefined;
-  const head = el('div', { className: 'sc-head' }, [el('h2', { textContent: t('mb.title') }), el('p', { textContent: t('mb.lead') })]);
+  const head = el('div', { className: 'sc-head has-ico' }, [icon('mobile'), el('div', {}, [el('h2', { textContent: t('mb.title') }), el('p', { textContent: t('mb.lead') })])]);
   let box = ctx.root.querySelector(':scope > .sc.mb-list');
   if (!box) ctx.root.replaceChildren((box = el('div', { className: 'sc mb-list' })));
   const tabs = el(
@@ -202,7 +218,7 @@ function drawList() {
         type: 'button',
         role: 'tab',
         ariaSelected: String(id === start),
-        textContent: t(`mb.start.${id}`),
+        className: 'has-ico',
         onclick: () => {
           start = id;
           localStorage.setItem(START_KEY, id);
@@ -210,7 +226,7 @@ function drawList() {
           pressed = false;
           draw();
         },
-      }),
+      }, iconText(id === 'lab' ? 'apk' : 'plug', t(`mb.start.${id}`))),
     ),
   );
   const said = notice ? [noticeBar()] : [];
@@ -233,7 +249,7 @@ function setupCard() {
     lead(t('mb.setup.lead')),
     steps(['mb.setup.1', 'mb.setup.2', 'mb.setup.3']),
     el('div', { className: 'sc-actions' }, [el('a', { className: 'btn', href: PLATFORM_TOOLS, target: '_blank', rel: 'noopener', textContent: t('mb.setup.link') }), btn(t('mb.recheck'), refreshList, 'primary')]),
-  ]);
+  ], 'download');
 }
 
 function deviceCards() {
@@ -242,6 +258,7 @@ function deviceCards() {
     const state = ready ? (d.inUse ? t('mb.inUse') : t('mb.state.device')) : d.state === 'unauthorized' || d.state === 'offline' ? t(`mb.state.${d.state}`) : t('mb.state.other', { state: d.state });
     const about = [d.android && `Android ${d.android}`, d.emulator && t('mb.emulator'), d.network && t('mb.wifi'), d.serial].filter(Boolean).join(' · ');
     return el('div', { className: 'mb-row' }, [
+      tile(d.emulator ? 'desktop' : 'mobile'),
       el('div', { className: 'mb-row-main' }, [el('strong', { textContent: d.name || d.avd || d.model || d.serial }), el('small', { textContent: about })]),
       el('span', { className: `mb-state ${ready && !d.inUse ? 'ok' : 'wait'}`, textContent: state }),
       ready && Object.assign(btn(t('mb.use'), () => open(d.serial), 'primary small'), { disabled: d.inUse && !d.canTake }),
@@ -254,6 +271,7 @@ function deviceCards() {
       list.avds.length
         ? list.avds.map((a) =>
             el('div', { className: 'mb-row' }, [
+              tile('desktop'),
               el('div', { className: 'mb-row-main' }, [el('strong', { textContent: a.name.replace(/_/g, ' ') })]),
               a.running
                 ? el('span', { className: 'mb-state ok', textContent: t('mb.avd.running') })
@@ -270,8 +288,9 @@ function deviceCards() {
             ]),
           )
         : [lead(t('mb.avd.none'))],
+      'desktop',
     );
-  return [card(t('mb.devices'), rows.length ? rows : [el('p', { className: 'sc-empty', textContent: t('mb.noDevices') })]), avds, card(t('mb.how.title'), [steps(['mb.how.1', 'mb.how.2', 'mb.how.3']), wifiForm()])];
+  return [card(t('mb.devices'), rows.length ? rows : [el('p', { className: 'sc-empty', textContent: t('mb.noDevices') })], 'mobile'), avds, card(t('mb.how.title'), [steps(['mb.how.1', 'mb.how.2', 'mb.how.3']), wifiForm()], 'plug')];
 }
 
 let wifiOpen = false;
@@ -938,7 +957,7 @@ function dropBox({ upload, label, onFile }) {
     else onFile(f);
   };
   const file = el('input', { type: 'file', accept: '.apk', className: 'mb-file', onchange: () => take(file.files[0]) });
-  const box = el('label', { className: 'mb-drop' }, [file, el('span', { textContent: label })]);
+  const box = el('label', { className: 'mb-drop' }, [file, icon('upload'), el('span', { textContent: label })]);
   box.addEventListener('dragover', (e) => (e.preventDefault(), box.classList.add('over')));
   box.addEventListener('dragleave', () => box.classList.remove('over'));
   box.addEventListener('drop', (e) => {

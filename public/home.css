@@ -1,0 +1,95 @@
+/* Landing page (home.js) */
+.mod-tab[data-mod='home'] { padding: 6px 9px; }
+.mod-tab[data-mod='home'] .mod-label { display: none; }
+
+.hm { --hm-ok: var(--ok); --hm-warn: var(--warn); --hm-err: var(--err); }
+:root[data-theme='light'] .hm { --hm-ok: #04804a; --hm-warn: #8a5600; --hm-err: #b8213f; }
+
+.hm-card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.hm-card-head h3 { margin: 0; }
+.hm-count { font-size: 11.5px; font-weight: 700; padding: 0 8px; border-radius: 999px; background: var(--err-bg); color: var(--hm-err); }
+
+/* The page title: a larger icon than the modules have */
+#mod-home .sc-head > .ico { width: 56px; height: 56px; border-radius: 14px; }
+#mod-home .sc-head > .ico svg { width: 34px; height: 34px; }
+
+/* Start a check */
+.hm-start { display: flex; flex-wrap: wrap; gap: 8px; }
+.hm-start .sc-input { flex: 1 1 300px; }
+.hm-error { margin: 8px 0 0; color: var(--hm-err); font-weight: 600; }
+.hm-quick .sc-note { margin-top: 10px; }
+
+/* Attention and activity side by side, then the modules and the sites over the full width */
+.hm-body { display: grid; gap: 16px; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+.hm-body > * { grid-column: 1 / -1; min-width: 0; }
+.hm-attention { grid-column: 1; grid-row: 1; }
+.hm-recent { grid-column: 2; grid-row: 1; }
+.hm-problem { order: -1; margin: 0; padding: 12px 16px; border-radius: var(--radius); background: var(--warn-bg); color: var(--text); }
+/* With a message above them the two cards move one row down */
+.hm-problem ~ .hm-attention, .hm-problem ~ .hm-recent { grid-row: 2; }
+
+.hm-list { list-style: none; margin: 0; padding: 0; }
+.hm-list li + li { border-top: 1px solid var(--row-line); }
+.hm-row {
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 8px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.hm-row:hover { background: var(--hover); }
+.hm-row > .ico { color: var(--muted); }
+.hm-row time { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.hm-what { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.hm-what > strong { font-weight: 650; overflow-wrap: anywhere; }
+.hm-what > span { color: var(--muted); font-size: 12.5px; }
+.hm-what > progress { width: 100%; height: 6px; margin-top: 4px; accent-color: var(--accent); }
+.hm-attention .hm-chip { min-width: 104px; }
+.hm-fine { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); }
+.hm-fine .ico { color: var(--hm-ok); }
+.hm-more { margin-top: 8px; }
+
+/* State: icon and words, never the colour alone */
+.hm-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; border: 0; border-radius: 8px;
+  font: inherit; font-size: 12px; font-weight: 650; line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.hm-chip .ico svg { width: 13px; height: 13px; }
+.hm-chip.ok { background: var(--ok-ring); color: var(--hm-ok); }
+.hm-chip.warn { background: var(--warn-bg); color: var(--hm-warn); }
+.hm-chip.fail { background: var(--err-bg); color: var(--hm-err); }
+.hm-chip.info, .hm-chip.cancelled { background: var(--line); color: var(--muted); }
+.hm-chip.run { background: var(--accent-soft); color: var(--text); }
+.hm-chip.none { background: transparent; color: var(--muted); font-weight: 500; box-shadow: inset 0 0 0 1px var(--line); }
+button.hm-chip { cursor: pointer; }
+button.hm-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
+.hm-row:focus-visible, button.hm-chip:focus-visible, .hm-module:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Modules */
+.hm-modules { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.hm-module { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; color: var(--text); text-decoration: none; }
+.hm-module:hover { border-color: var(--active-border); }
+.hm-module > .ico { color: var(--accent); }
+.hm-module > .ico svg { width: 20px; height: 20px; }
+.hm-module > strong { font-size: 14px; }
+.hm-module-lead { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+.hm-module > .hm-chip { margin-top: auto; white-space: normal; }
+
+/* Sites */
+.hm-table { overflow-x: auto; margin: 10px 0; }
+.hm-table table { width: 100%; border-collapse: collapse; }
+.hm-table th, .hm-table td { padding: 8px 12px 8px 0; text-align: left; }
+.hm-table thead th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.hm-table tbody tr { border-top: 1px solid var(--row-line); }
+.hm-table tbody th { font-weight: 650; min-width: 150px; max-width: 280px; overflow-wrap: anywhere; }
+
+@media (max-width: 1080px) {
+  .hm-modules { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+@media (max-width: 900px) {
+  .hm-body { grid-template-columns: minmax(0, 1fr); }
+  .hm-attention, .hm-recent, .hm-problem ~ .hm-attention, .hm-problem ~ .hm-recent { grid-column: 1; grid-row: auto; }
+}
+@media (max-width: 560px) {
+  .hm-row { flex-wrap: wrap; gap: 4px 10px; }
+  .hm-attention .hm-what { flex-basis: 100%; order: 1; }
+  .hm-attention .hm-row time { margin-left: auto; }
+  .hm-attention .hm-row > .ico { display: none; }
+}

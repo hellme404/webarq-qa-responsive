@@ -11,7 +11,7 @@ import { resultHero, barTrack } from './result-parts.js';
 import { loadAuth, startExtras, originOf, usesLogins } from './logins.js';
 import { lighthouseResult } from './audit.js';
 import { reportButton, reportPart, partId, dataUrl } from './report-html.js';
-import { initLoad, renderLoad } from './loadtest.js';
+import { initLoad, renderLoad, showLoadForm, showLoadTest } from './loadtest.js';
 
 export const PERF_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><circle cx="12" cy="18" r="1.2"/></svg>';
@@ -333,6 +333,23 @@ export function openPerfWith({ url }) {
     current = null;
     sessionStorage.removeItem(SESSION_KEY);
   }
+  ctx.show();
+}
+
+/** From the landing page: one saved (or running) measurement or load test, or the empty load test form. */
+export async function openPerf(id) {
+  setTool('lighthouse');
+  await load(id);
+  ctx.show();
+}
+export async function openLoadTest(id) {
+  setTool('load');
+  await showLoadTest(id);
+  ctx.show();
+}
+export function openLoadForm() {
+  setTool('load');
+  showLoadForm();
   ctx.show();
 }
 

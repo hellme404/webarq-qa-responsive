@@ -18,6 +18,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { CATEGORIES } from '../server/perf.js';
 import WebSocket from 'ws';
 import { chromium } from 'playwright';
+import { a11yScore, securityScore, seoScore } from '../public/site-score.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = 5300 + Math.floor(Math.random() * 400);
@@ -849,6 +850,22 @@ test('site audit: crawl a site (security, links, SEO, accessibility)', { timeout
   assert.ok(line);
   assert.ok(line.seoFail >= 1 && line.a11ySevere >= 1);
   saved.sitecheck = j.id;
+});
+
+test('landing page: the summary has the same scores as the results themselves', { timeout: 30_000 }, async () => {
+  assert.ok(saved.sitecheck && saved.perf, 'run it with the site audit and performance tests');
+  const o = await (await fetch(`${API}/api/overview`)).json();
+  const cells = o.sites.flatMap((x) => Object.entries(x.cells));
+  const audit = Object.fromEntries(cells.filter(([, c]) => c.id === saved.sitecheck));
+  const s = await (await fetch(`${API}/api/sitecheck/${saved.sitecheck}`)).json();
+  assert.equal(audit.links.n, s.links.counts.fail);
+  assert.equal(audit.security.score, securityScore(s.security.checks).score);
+  assert.equal(audit.seo.score, seoScore(s.seo).score);
+  assert.equal(audit.a11y.score, a11yScore(s.a11y).score);
+  assert.ok(o.attention.some((x) => x.id === saved.sitecheck && x.why.some((w) => w.code === 'links')));
+  assert.ok(cells.some(([area, c]) => area === 'lighthouse' && c.kind === 'perf' && c.score >= 0));
+  assert.ok(cells.some(([area]) => area === 'load'));
+  assert.equal(o.running.length, 0);
 });
 
 /* ---------- Batch + comparison ---------- */

@@ -682,6 +682,14 @@ export function renderLoad() {
   refreshHistory();
 }
 
+export const showLoadTest = (id) => load(id);
+/** The form, unless a test is running: that one stays in view. */
+export function showLoadForm() {
+  if (!current || current.status === 'running') return;
+  current = null;
+  sessionStorage.removeItem(SESSION_KEY);
+}
+
 async function load(id, { quiet = false } = {}) {
   try {
     current = await api(`/loadtest/${id}`);

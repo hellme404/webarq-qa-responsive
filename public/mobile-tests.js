@@ -4,6 +4,7 @@
 
 import { t } from './i18n.js';
 import { el, toast, openModal, confirmDialog, historyList } from './dom.js';
+import { iconText } from './icons.js';
 
 let m = null; // given by mobile.js: { api, call, errorText, device(), apps(), redraw() }
 let tests = [];
@@ -17,6 +18,7 @@ export function initTests(o) {
 }
 
 const when = (ms) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const heading = (ico, text) => el('h3', { className: 'has-ico' }, iconText(ico, text));
 const btn = (label, onclick, cls = '') => el('button', { type: 'button', className: `btn ${cls}`, textContent: label, onclick });
 const fail = (err) => toast(err.message);
 
@@ -31,6 +33,9 @@ export async function refreshTests() {
     /* the server is away: what is on the page stays */
   }
 }
+
+/** The result of one recorded test, for the next time the page is drawn. */
+export const showRun = async (id) => void (run = await m.api(`/mobile/runs/${id}`));
 
 /** The device was opened (again): a run that goes on is shown. */
 export function testsState(state) {
@@ -85,7 +90,7 @@ export function testsPanel() {
   if (draft) return [editorCard()];
   return [
     el('div', { className: 'sc-card' }, [
-      el('h3', { textContent: t('mb.test.saved') }),
+      heading('record', t('mb.test.saved')),
       el('p', { className: 'sc-note', textContent: t(d ? 'mb.test.lead' : 'mb.test.needDevice') }),
       el('div', { className: 'mb-tests' }, tests.length ? tests.map(testRow) : [el('p', { className: 'sc-empty', textContent: t('mb.test.none') })]),
       d && el('div', { className: 'sc-actions' }, [btn(t('mb.test.record'), startRecording, 'primary')]),
@@ -125,7 +130,7 @@ function historyCard() {
       await refreshTests();
     },
   });
-  return el('div', { className: 'sc-card' }, [el('h3', { textContent: t('mb.test.history') }), box]);
+  return el('div', { className: 'sc-card' }, [heading('history', t('mb.test.history')), box]);
 }
 
 /** Of a full result or of a line in the history. */

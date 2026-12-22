@@ -357,8 +357,8 @@ async function diffItem(batch, item, refPng) {
 }
 
 /** Finished batches with screenshots, newest first: to open again, or as the "before" of a before / after check. */
-export function listBatches() {
-  return store.lines().filter((b) => b.status !== 'running' && b.ok > 0);
+export function listBatches({ running = false } = {}) {
+  return store.lines().filter((b) => (b.status === 'running' ? running : b.ok > 0));
 }
 
 /** Scroll to the bottom in steps so lazy images and scroll animations load, then back to the top. */

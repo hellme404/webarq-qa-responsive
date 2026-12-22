@@ -163,6 +163,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (max-width: 960px) {
   .mod-tab span.mod-label { display: none; }
 }
+/* On a phone the tabs get a row of their own */
+@media (max-width: 640px) {
+  .modbar { flex-wrap: wrap; gap: 6px 10px; padding: 8px 12px; }
+  .modbar-tools { margin-left: auto; gap: 6px; }
+  .mod-tabs { order: 1; flex: 1 0 100%; justify-content: space-between; }
+}
 
 /* ---------------- Top bar ---------------- */
 .topbar {
@@ -1507,9 +1513,23 @@ button.sa-fact:hover, a.sa-fact:hover { border-color: var(--accent); }
 .mb-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; margin-top: 10px; }
 .mb-way { display: flex; flex-direction: column; border: 1px solid var(--line-2); border-radius: 14px; padding: 14px 16px 16px; }
 .mb-way h4 { margin: 0 0 2px; font-size: 14.5px; }
+.mb-way > header { display: flex; gap: 12px; align-items: flex-start; }
+/* An icon in a soft square, in front of a row or a title */
+.mb-tile { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; background: var(--accent-soft); color: var(--accent); }
+.mb-tile .ico svg { width: 20px; height: 20px; }
+.mb-active .mb-tile { background: var(--wq-button); color: #fff; }
+.mb-sub.has-ico { display: flex; align-items: center; gap: 7px; }
+.mb-start button { display: inline-flex; align-items: center; gap: 7px; }
+.mb-start button[aria-selected='true'] .ico { color: var(--accent); }
+.sc-hist-open .has-ico { display: flex; align-items: center; gap: 6px; }
+.sc-hist-open strong .ico { color: var(--accent); }
+.sc-hist-open small .ico svg { width: 13px; height: 13px; }
+.mb-drop > .ico { color: var(--accent); }
+.mb-drop > .ico svg { width: 24px; height: 24px; }
 .mb-can { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 7px; font-size: 13px; }
-.mb-can li { display: flex; gap: 9px; }
-.mb-can li::before { content: '✓'; color: var(--wq-blue); font-weight: 700; }
+.mb-can li { display: flex; align-items: center; gap: 9px; }
+.mb-can .ico, .mb-option > .ico, .mb-sub > .ico, .mb-version > .ico { color: var(--accent); }
+.mb-option > .ico { margin-top: 1px; }
 .mb-always { margin: 10px 0 8px; font-size: 13px; }
 .mb-speed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 16px; font-size: 13px; font-weight: 600; }
 .mb-speed small { flex-basis: 100%; color: var(--muted); font-size: 12px; font-weight: 400; }
@@ -1596,7 +1616,12 @@ button.sa-fact:hover, a.sa-fact:hover { border-color: var(--accent); }
 .mb-model input { position: absolute; top: 9px; left: 9px; }
 .mb-model small { color: var(--muted); font-size: 12px; }
 .mb-stage { display: flex; align-items: flex-end; height: 96px; margin-bottom: 6px; }
-.mb-outline { display: block; border: 2px solid var(--muted); border-radius: 6px; background: var(--field); }
+/* A small phone: speaker on top, gesture bar below, a tint of its screen */
+.mb-outline { position: relative; display: block; border: 2px solid var(--muted); border-radius: 6px; background: linear-gradient(160deg, var(--accent-soft), transparent 70%), var(--field); }
+.mb-outline::before, .mb-outline::after { content: ''; position: absolute; left: 50%; transform: translateX(-50%); border-radius: 2px; background: currentColor; color: var(--muted); }
+.mb-outline::before { top: 3px; width: 4px; height: 4px; border-radius: 50%; }
+.mb-outline::after { bottom: 3px; width: 40%; height: 2px; }
+.mb-choice:has(input:checked) .mb-outline::before, .mb-choice:has(input:checked) .mb-outline::after { color: var(--wq-blue); }
 .mb-choice:has(input:checked) .mb-outline { border-color: var(--wq-blue); }
 .mb-version { display: inline-flex; align-items: center; gap: 7px; padding: 7px 13px; border-radius: 999px; font-weight: 600; }
 .mb-total { margin: 10px 0 0; font-size: 13px; font-weight: 600; }

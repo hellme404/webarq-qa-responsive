@@ -22,6 +22,7 @@ import { addApk, removeApk } from './apk.js';
 import { openStores, historyInfo } from './store.js';
 import * as apiStore from './api-store.js';
 import { sendRequest } from './api-send.js';
+import { overview } from './overview.js';
 
 const PORT = Number(process.env.PORT || 5177);
 const HOST = process.env.HOST || '127.0.0.1';
@@ -67,6 +68,8 @@ const api = (fn) => async (req, res) => {
 };
 app.use('/api/apitest', express.json({ limit: '80mb' })); // files to upload travel in the request
 app.use('/api', express.json({ limit: '4mb' }));
+/* Landing page (see overview.js) */
+app.get('/api/overview', api(async () => ({ ...(await overview()), devices: sessions.size, history: historyInfo() })));
 app.post('/api/batch', api((req) => createBatch(req.body)));
 app.get('/api/batches', api(() => ({ batches: listBatches(), history: historyInfo() })));
 // The full Lighthouse report. Its scripts run sandboxed (opaque origin), away from this app's
