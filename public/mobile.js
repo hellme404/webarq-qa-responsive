@@ -420,8 +420,9 @@ function onMessage(d, msg) {
       return drawStarting();
     case 'crash':
       s.crashes.push(msg.crash);
-      // Parts of Android that are too busy on a slow computer say little about the app under test.
-      if (!s.pkg || s.pkg === msg.crash.app) toast(t('mb.bug.crashToast', { app: msg.crash.app || '?', title: msg.crash.title.slice(0, 120) }));
+      // Parts of Android that are too busy on a slow computer say little about the app under test. Without a
+      // name it is no app at all (servers from before 23 Dec 2026 still report those).
+      if (msg.crash.app && (!s.pkg || s.pkg === msg.crash.app)) toast(t('mb.bug.crashToast', { app: msg.crash.app, title: msg.crash.title.slice(0, 120) }));
       return redraw();
     case 'video':
       s.video = null;

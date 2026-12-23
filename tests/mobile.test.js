@@ -77,6 +77,18 @@ test('crashes in the log: Java, ANR and native; other apps do not mix in', () =>
   assert.match(found[1].title, /Input dispatching/);
 });
 
+test('crashes in the log: a command line tool of Android that stops is not an app', () => {
+  const found = [];
+  const f = A.crashFinder((c) => found.push(c));
+  const feed = (pid, ...lines) => lines.forEach((text) => f.feed(A.parseLogLine(`12-23 13:15:12.979 ${pid} ${pid} E AndroidRuntime: ${text}`)));
+  // Two programs that run "uiautomator dump" at the same time.
+  feed(2346, 'FATAL EXCEPTION: main', 'PID: 2346', 'java.lang.IllegalStateException: UiAutomationService android.accessibilityservice.IAccessibilityServiceClient$Stub$Proxy@8f289adalready registered!', '\tat com.android.commands.uiautomator.Launcher.main(Launcher.java:83)');
+  feed(50, 'FATAL EXCEPTION: main', 'Process: com.a.app, PID: 50', 'java.lang.IllegalStateException: boom');
+  feed(606, 'FATAL EXCEPTION: main', 'PID: 606', "java.lang.NullPointerException: Attempt to invoke interface method 'void android.view.accessibility.IAccessibilityManager.x()' on a null object reference");
+  f.flush();
+  assert.deepEqual(found.map((c) => [c.app, c.title]), [['com.a.app', 'java.lang.IllegalStateException: boom']]);
+});
+
 const node = (a, inner = '') => `<node ${Object.entries({ text: '', 'resource-id': '', class: 'android.view.View', 'content-desc': '', clickable: 'false', password: 'false', focused: 'false', ...a }).map(([k, v]) => `${k}="${v}"`).join(' ')}>${inner}</node>`;
 
 test('a tapped element is found again by what identifies it', () => {

@@ -260,7 +260,9 @@ export function parseLogLine(line) {
  * Finds crashes while the log streams by: Java / Kotlin crashes (FATAL EXCEPTION), apps that stopped
  * responding (ANR) and native crashes (tombstones). feed() takes parsed lines and says whether the line
  * belongs to a crash; flush() ends the one being collected (after a moment without such lines: the
- * rest of the log never stops). Both call `found` with each complete crash.
+ * rest of the log never stops). Both call `found` with each complete crash. Android's own command line
+ * tools (uiautomator, am, …) stop with a FATAL EXCEPTION as well, for example when two programs read the
+ * screen at the same time. Theirs has no "Process:" line, which every app has: not a crash of an app.
  */
 export function crashFinder(found) {
   let open = null;
@@ -272,6 +274,7 @@ export function crashFinder(found) {
     if (c.type === 'java') {
       const at = c.lines.findIndex((l) => /^(Process: |PID: )/.test(l));
       c.app = text.match(/^Process: ([\w.:]+)/m)?.[1] || null;
+      if (!c.app) return;
       c.title = c.lines[at + 1] || c.lines[0];
     } else if (c.type === 'native') {
       c.app = text.match(/>>> ([\w.:]+) <<</)?.[1] || null;
