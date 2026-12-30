@@ -8,7 +8,7 @@ import { t } from './i18n.js';
 import { el, toast, serverFetch, confirmDialog, downloadBlob, download } from './dom.js';
 import { icon, iconText } from './icons.js';
 import { initTests, showRun, testsPanel, testsState, refreshTests, onRun, testsBadge, savedTests } from './mobile-tests.js';
-import { initLab, labPanel, showAppTest, refreshLab, pauseLab, labBadge, labApks, openLater, startAgain, testedPanel, unfollow } from './mobile-lab.js';
+import { initLab, labPanel, showAppTest, refreshLab, pauseLab, labBadge, labApks, when, openLater, startAgain, testedPanel, unfollow } from './mobile-lab.js';
 
 export const MOBILE_ICON =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg>';
@@ -403,6 +403,12 @@ function onMessage(d, msg) {
       pushBadge();
       view = null;
       return ctx.visible() && draw();
+    case 'front':
+      s.front = msg.pkg;
+      if (d.apps && !d.apps.includes(msg.pkg)) loadApps(); // perhaps installed from outside this page
+      pickFront();
+      drawNow();
+      return tab === 'app' ? redraw() : undefined;
     case 'log':
       if (msg.reset) d.log = [];
       d.log.push(...msg.lines);
@@ -455,9 +461,29 @@ async function loadApps() {
   try {
     dev.apps = (await call('apps')).apps;
     redraw();
+    pickFront();
+    await loadFiles();
   } catch {
     /* said by the connection itself */
   }
+}
+
+/** Which uploaded file every installed app came from. */
+async function loadFiles() {
+  const d = dev;
+  const r = await call('installed').catch(() => null);
+  if (!r || dev !== d) return;
+  d.installed = r.installed;
+  drawNow();
+  if (tab === 'app') redraw();
+}
+
+/** The app that is open is the one to test, until the tester picks another. */
+function pickFront() {
+  const { pkg, front, auto, starting, recording } = dev.state;
+  if (dev.picked || pkg || auto || starting || recording || !dev.apps?.includes(front)) return;
+  dev.picked = true;
+  call('select', { pkg: front }).then(took, () => {});
 }
 
 /* ---------------- The phone ---------------- */
@@ -700,6 +726,7 @@ function drawDevice() {
   view = {
     screen: el('div', { className: 'mb-phone' }, [canvas]),
     starting: el('p', { className: 'mb-starting', hidden: true, role: 'status' }),
+    now: el('p', { className: 'mb-now', hidden: true }),
     problem: el('p', { className: 'mb-problem', hidden: true }),
     bar: el('div', { className: 'mb-bar' }),
     tabs: el('div', { className: 'sc-tabs', role: 'tablist' }),
@@ -713,16 +740,32 @@ function drawDevice() {
       ]),
       d.state.auto && el('p', { className: 'sc-skip', textContent: t('mb.auto.note') }),
       el('div', { className: 'mb-cols' }, [
-        el('div', { className: 'mb-left' }, d.state.auto ? [view.screen, view.problem] : [view.starting, view.screen, view.problem, el('div', { className: 'mb-keys' }, ['back', 'home', 'recent', 'wake', 'power'].map(key)), view.bar, typing, el('p', { className: 'sc-hist-note', textContent: t('mb.screenHint') })]),
+        el('div', { className: 'mb-left' }, d.state.auto ? [view.screen, view.problem] : [view.now, view.starting, view.screen, view.problem, el('div', { className: 'mb-keys' }, ['back', 'home', 'recent', 'wake', 'power'].map(key)), view.bar, typing, el('p', { className: 'sc-hist-note', textContent: t('mb.screenHint') })]),
         el('div', { className: 'mb-right' }, [view.tabs, view.panel]),
       ]),
     ]),
   );
+  drawNow();
   drawStarting();
   drawScreenProblem();
   drawBar();
   drawPanel();
   if (d.state.auto) refreshLab();
+}
+
+/** Above the screen: which app is on it, and from which file. Builds of one app look the same. */
+function drawNow() {
+  if (!view?.now) return;
+  const { front } = dev.state;
+  view.now.hidden = !front || !dev.apps;
+  if (view.now.hidden) return;
+  const mine = dev.apps.includes(front);
+  const file = dev.installed?.find((x) => x.pkg === front);
+  view.now.replaceChildren(
+    mine ? el('span', { className: 'mb-state ok', textContent: t('mb.now.open') }) : '',
+    el(mine ? 'strong' : 'span', { textContent: mine ? file?.name || front : t('mb.now.none') }),
+    mine && file ? el('small', { textContent: file.name || !file.read ? front : t('mb.now.other') }) : '',
+  );
 }
 
 /** The app this phone was started for is being installed and opened. */
@@ -771,6 +814,7 @@ async function openApp(name) {
 /** After an APK was installed here: open it, as somebody who installs it wants to see it. */
 async function installed(r, name) {
   took(r);
+  loadFiles();
   if (!r.pkg || dev.state.recording) return;
   took(await openApp(name));
 }
@@ -911,6 +955,7 @@ function appPanel() {
   const pick = el('select', { disabled: !dev.apps }, [el('option', { value: '', textContent: t('mb.app.none') }), ...(dev.apps || []).map((p) => el('option', { value: p, textContent: p, selected: p === pkg }))]);
   pick.addEventListener('change', () => {
     dev.cond = null;
+    dev.picked = true;
     call('select', { pkg: pick.value || null })
       .then(took)
       .catch((err) => toast(err.message));
@@ -924,7 +969,9 @@ function appPanel() {
     if (what === 'uninstall') await loadApps();
     took(r);
   };
+  const file = dev.installed?.find((x) => x.pkg === pkg);
   const facts = app && [
+    file?.read && ['mb.app.file', file.name || t('mb.now.other')],
     ['mb.app.version', `${app.versionName || '?'} (${app.versionCode || '?'})`],
     ['mb.app.sdk', t('mb.app.sdkText', { min: app.minSdk ?? '?', target: app.targetSdk ?? '?' })],
     ['mb.app.debug', t(app.debuggable ? 'mb.app.debugYes' : 'mb.app.debugNo')],
@@ -938,7 +985,7 @@ function appPanel() {
       el('div', { className: 'sc-row' }, [pick]),
       dev.apps && !dev.apps.length ? lead(t('mb.app.empty')) : null,
       pkg && el('div', { className: 'sc-actions mb-gap' }, [action(t('mb.app.open'), ask('open'), 'primary'), action(t('mb.app.stop'), ask('stop')), action(t('mb.app.clear'), ask('clear'), 'danger'), action(t('mb.app.uninstall'), ask('uninstall'), 'danger')]),
-      facts && el('dl', { className: 'mb-facts' }, facts.flatMap(([k, v]) => [el('dt', { textContent: t(k) }), el('dd', { textContent: v })])),
+      facts && el('dl', { className: 'mb-facts' }, facts.filter(Boolean).flatMap(([k, v]) => [el('dt', { textContent: t(k) }), el('dd', { textContent: v })])),
     ]),
     card(t('mb.install.title'), [installBox(), uploadedApks()]),
     card(t('mb.link.title'), [lead(t('mb.link.lead')), el('div', { className: 'sc-row mb-gap' }, [link, openLink])]),
@@ -1027,21 +1074,36 @@ function uploadedApks() {
   return el(
     'div',
     { className: 'mb-gap' },
-    apks.map((x) =>
-      el('div', { className: 'mb-row' }, [
-        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: x.name }), el('small', { textContent: [x.pkg, x.versionName && `v${x.versionName}`].filter(Boolean).join(' · ') })]),
-        action(
-          t('mb.install.this'),
-          async () => {
-            const r = await call('installApk', { apk: x.id });
-            toast(t('mb.install.done', { name: x.name }), 'info');
-            dev.cond = null;
-            await installed(r, x.name);
-          },
-          'small',
-        ),
-      ]),
-    ),
+    apks.map((x) => {
+      const on = !!dev.installed?.some((i) => i.apks.includes(x.id)) && !!dev.apps?.includes(x.pkg);
+      const open = on && dev.state.front === x.pkg;
+      const button = on
+        ? action(
+            t('mb.app.open'),
+            async () => {
+              dev.cond = null;
+              dev.picked = true;
+              took(await call('select', { pkg: x.pkg }));
+              took(await openApp(x.name));
+            },
+            'small',
+          )
+        : action(
+            t('mb.install.this'),
+            async () => {
+              const r = await call('installApk', { apk: x.id });
+              toast(t('mb.install.done', { name: x.name }), 'info');
+              dev.cond = null;
+              await installed(r, x.name);
+            },
+            'small',
+          );
+      return el('div', { className: `mb-row${open ? ' mb-open' : ''}` }, [
+        el('div', { className: 'mb-row-main' }, [el('strong', { textContent: x.name }), el('small', { textContent: [x.pkg, x.versionName && `v${x.versionName}`, t('mb.install.at', { at: when(x.at) })].filter(Boolean).join(' · ') })]),
+        on && el('span', { className: `mb-state${open ? ' ok' : ' on'}`, textContent: t(open ? 'mb.now.open' : 'mb.now.on') }),
+        !open && button,
+      ]);
+    }),
   );
 }
 

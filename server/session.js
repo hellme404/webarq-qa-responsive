@@ -7,6 +7,8 @@ import { auditPage, highlightElement } from './audit.js';
 import { requestLighthouse } from './lighthouse.js';
 import { createProbe } from './probe.js';
 import { checkSecurity } from './security.js';
+import { installToolkit, installChooser, installRecorder, pickAt, describeSelect } from './webtest-page.js';
+import { cleanStep, cleanSelector } from '../public/webtest-steps.js';
 import { collectLinksInPage, createLinkChecker, checkCollectedLinks, MAX_LINKS_PER_PAGE } from './links.js';
 
 const ENGINES = { chromium, firefox, webkit };
@@ -325,13 +327,13 @@ export class Session {
     return run;
   }
 
-  async start({ deviceId, custom, engine, url, landscape, desktopSite, auth, storageState, conditions }) {
+  async start({ deviceId, custom, engine, url, landscape, desktopSite, auth, storageState, conditions, record }) {
     // Basic Auth logins and a shared login state come from the tester's own browser (see logins.js).
     this.authList = sanitizeAuthList(auth);
     storageState = sanitizeStorageState(storageState);
     conditions = sanitizeConditions(conditions);
     this.conditions = conditions;
-    this.lastStart = { deviceId, custom, engine, url, landscape, desktopSite, auth: this.authList, storageState, conditions };
+    this.lastStart = { deviceId, custom, engine, url, landscape, desktopSite, auth: this.authList, storageState, conditions, record: record === true };
     const device = resolveDevice(deviceId, custom);
     if (!device) throw new CodedError('unknown_device', { id: deviceId }, `Unknown device "${deviceId}"`);
     engine = ENGINES[engine] ? engine : device.defaultEngine;
@@ -380,6 +382,7 @@ export class Session {
     this.throttleKey = '';
     this.pendingScroll = null;
     this.pendingInspect = null;
+    this.pendingPick = null;
     this.attachPageListeners(gen);
     // Scroll sync: the page reports its scroll position; the client mirrors it to the other devices.
     await context
@@ -388,6 +391,13 @@ export class Session {
       })
       .catch(() => {});
     await context.addInitScript(scrollReporter).catch(() => {});
+    if (record === true) {
+      // Web Tests: what the tester does on the page becomes the steps of a test (see webtest-page.js).
+      await context.exposeBinding('__wqaWebtest', (_source, data) => gen === this.generation && this.recorded(data));
+      await context.addInitScript(installToolkit);
+      await context.addInitScript(installRecorder);
+      await context.addInitScript(installChooser);
+    }
     await applyConditions(this, conditions);
 
     const userAgent = await this.page.evaluate(() => navigator.userAgent).catch(() => identity.userAgent || '');
@@ -408,6 +418,37 @@ export class Session {
 
     await this.startStreaming(gen);
     if (url) this.navigate(url);
+  }
+
+  /** One message of the recorder in the page. Pages are not trusted: only what a step may hold passes. */
+  recorded(data) {
+    if (data?.t === 'step') {
+      const step = cleanStep(data.step);
+      if (step) this.io.sendJson({ t: 'rec', step: { ...step, el: String(data.step.el || '').slice(0, 40) } });
+    } else if (data?.t === 'options') {
+      const line = (v) => String(v ?? '').slice(0, 500);
+      const options = (Array.isArray(data.options) ? data.options : []).slice(0, 500).map((o) => ({ value: line(o?.value), text: line(o?.text) }));
+      this.io.sendJson({ t: 'rec', options: { label: line(data.label), value: line(data.value), options } });
+    } else if (['frame', 'file', 'multiple'].includes(data?.t)) this.io.sendJson({ t: 'rec', note: data.t });
+    else if (data?.t === 'problem') console.error('[webtest] recorder:', String(data.message).slice(0, 200));
+  }
+
+  /** The element at a point: while the pointer moves only its place, on a click everything a check needs. */
+  async pick({ x, y, hover }) {
+    if (!this.page) return;
+    const found = await this.page.evaluate(pickAt, { x: Number(x) || 0, y: Number(y) || 0 }).catch(() => null);
+    const sel = cleanSelector(found?.sel);
+    this.io.sendJson({ t: 'rec', pick: sel && { hover: hover === true, sel, text: String(found.text || '').slice(0, 300), rect: found.rect } });
+  }
+
+  async chooseOption(value) {
+    if (!this.page) return;
+    const step = await this.page.evaluate(describeSelect, String(value)).catch(() => null);
+    const el = step && (await this.page.evaluateHandle(() => window.__wqaSelect)).asElement();
+    if (!el) return;
+    // First the step: choosing may open another page.
+    this.recorded({ t: 'step', step: { type: 'select', ...step, value: String(value) } });
+    await el.selectOption({ value: String(value) }, { timeout: 5000 });
   }
 
   attachPageListeners(gen) {
@@ -1020,6 +1061,22 @@ export class Session {
           const found = await this.page.evaluate(highlightElement, msg.selector.slice(0, 2000)).catch(() => false);
           if (!found) this.io.sendJson({ t: 'error', code: 'highlight_missing', message: 'That element is no longer on the page.' });
         });
+      case 'rec_pick': {
+        // As with inspect: only the newest place of the pointer matters, a click keeps its own.
+        const waiting = this.pendingPick;
+        if (waiting && msg.hover && waiting.hover) {
+          Object.assign(waiting, { x: msg.x, y: msg.y });
+          return Promise.resolve();
+        }
+        const job = { x: msg.x, y: msg.y, hover: msg.hover === true };
+        this.pendingPick = job;
+        return this.enqueue(() => {
+          if (this.pendingPick === job) this.pendingPick = null;
+          return this.pick(job);
+        });
+      }
+      case 'rec_select':
+        return this.enqueue(() => this.chooseOption(msg.value));
       case 'breakpoints':
         return this.enqueue(async () => {
           if (!this.page) return;
@@ -1193,5 +1250,71 @@ export class Session {
     clearInterval(this.idleTimer);
     for (const [engine, focus] of engineFocus) if (focus.session === this) engineFocus.delete(engine);
     await this.stop();
+  }
+}
+
+const GUEST = new Set(['mouse', 'tap', 'wheel', 'key', 'text', 'display', 'pause', 'refresh', 'rec_select']);
+
+/**
+ * The page of a running web test, lent to the tester for a step only a person can do. The picture and the
+ * input of a live device, but the page belongs to the test: it is never opened, restarted or closed here.
+ */
+export class GuestSession extends Session {
+  constructor(io) {
+    super(io);
+    clearInterval(this.idleTimer); // the test itself ends the waiting
+  }
+
+  async adopt({ context, page, viewport, device, engine }) {
+    Object.assign(this, { context, page, viewport, device, engine, conditions: null, pointer: null, pendingPick: null });
+    const gen = ++this.generation;
+    // Once per page: a second tester who takes over finds them there, and lent.to says who gets the messages.
+    const lent = (context.__wqaLent ||= { to: null, ready: null });
+    lent.to = this;
+    lent.ready ||= (async () => {
+      await context.exposeBinding('__wqaWebtest', (_source, data) => lent.to?.recorded(data));
+      await context.addInitScript(installChooser);
+    })();
+    await lent.ready;
+    await page.evaluate(installChooser).catch(() => {});
+    this.io.sendJson({ t: 'ready' });
+    await this.startStreaming(gen);
+  }
+
+  /** Only what a hand can do. Going elsewhere, other logins and checks are not part of the step. */
+  handle(msg) {
+    return this.page && GUEST.has(msg?.t) ? super.handle(msg) : Promise.resolve();
+  }
+
+  /** What is done by hand is not recorded; only a dropdown has to be shown. */
+  recorded(data) {
+    if (data?.t === 'options') super.recorded(data);
+  }
+
+  recover() {}
+
+  /** Give the page back as it is. */
+  async leave() {
+    if (!this.page) return;
+    const { cdp, context, page, paused, streamMode } = this;
+    await within(this.queue, 2000); // a key that is still being pressed is let go first
+    if (context.__wqaLent?.to === this) context.__wqaLent.to = null;
+    this.generation++;
+    this.polling = false;
+    this.pollToken = this.castToken = this.streamMode = null;
+    this.wakePoll?.();
+    this.page = this.context = this.cdp = null;
+    for (const [name, focus] of engineFocus) if (focus.session === this) engineFocus.delete(name);
+    const tidy = async () => {
+      if (cdp) await cdp.detach().catch(() => {}); // ends its screencast too
+      if (streamMode === 'cast') await page.screencast.stop().catch(() => {});
+      if (paused) await Promise.all(page.frames().map((f) => f.evaluate(releaseMotion).catch(() => {})));
+    };
+    await within(tidy(), 3000);
+  }
+
+  async dispose() {
+    this.disposed = true;
+    await this.leave();
   }
 }

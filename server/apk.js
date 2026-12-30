@@ -4,7 +4,7 @@
  * versions the app can run at all. Uploaded APKs stay in DATA_DIR/mobile-apks until deleted. */
 
 import fs from 'node:fs/promises';
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { promisify } from 'node:util';
@@ -210,7 +210,21 @@ export async function addApk(stream, name) {
   }
 }
 
+export async function hashFile(file) {
+  const hash = crypto.createHash('sha256');
+  await pipeline(createReadStream(file), hash);
+  return hash.digest('hex');
+}
+
+const hashes = new Map(); // id → SHA-256 of an uploaded APK, which never changes
+/** Two builds often have the same package and version: only their content tells them apart. */
+export function apkHash(id) {
+  if (!hashes.has(id)) hashes.set(id, hashFile(path.join(folder(), id, 'app.apk')).catch(() => (hashes.delete(id), null)));
+  return hashes.get(id);
+}
+
 export async function removeApk(id) {
   if (!UUID.test(String(id))) throw gone();
+  hashes.delete(id);
   await fs.rm(path.join(folder(), id), { recursive: true, force: true });
 }

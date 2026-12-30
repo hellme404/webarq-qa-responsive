@@ -263,6 +263,9 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
   const { name, serial } = await post('/virtual', { model: 'pixel-8', api: '34', apk: shop.id });
   assert.equal((await json('/lab')).phones[0].app, 'toko ánd.apk');
   await until(async () => (await json('/lab')).phones[0]?.state === 'ready', 'the phone');
+  // Somebody gave this phone a PIN: until it is entered, Android hides the app that was just installed.
+  const lock = path.join(dir, 'adb', serial, 'locked');
+  fs.writeFileSync(lock, '');
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws/mobile?serial=${serial}`);
   const messages = [];
   let picture = null;
@@ -270,43 +273,63 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
   ws.on('message', (data, isBinary) => (isBinary ? (pictures++, (picture = data)) : messages.push(JSON.parse(data))));
   const last = (t) => messages.findLast((x) => x.t === t);
   try {
+    await until(() => last('starting')?.starting?.step === 'unlock', 'the question for the PIN');
+    fs.rmSync(lock);
     // Installed and opened without anybody asking for it.
     await until(() => messages.some((x) => x.t === 'starting' && x.starting === null), 'the app');
-    assert.deepEqual(messages.filter((x) => x.t === 'starting').map((x) => x.starting?.step ?? null), ['install', 'open', null]);
-    assert.equal(last('state').pkg, SHOP);
+    assert.deepEqual(messages.filter((x) => x.t === 'starting').map((x) => x.starting?.step ?? null), ['install', 'unlock', 'open', null]);
+    await until(() => last('state').pkg === SHOP, 'the state with the app');
     const phone = JSON.parse(fs.readFileSync(path.join(dir, 'adb', serial, 'state.json'), 'utf8'));
     assert.deepEqual([phone.night, phone.locale, ...Object.keys(settings).map((k) => phone.settings[k])], ['no', '', '1.0', '1', '0', '1', '1'], 'nothing left of the conditions of last time');
     assert.equal((await json('/lab')).phones[0].app, null, 'once, not again at the next visit');
+    // Two files with the same package and version: which one is on the phone, and that it is open.
+    const other = await send('toko ánd (1).apk', await makeApk({ pkg: SHOP, versionName: '2.4.1', min: 24, target: 34, abis: ['arm64-v8a'], note: 'second build' }));
+    let n = 0;
+    const ask = async (cmd, args) => {
+      const id = `ask${++n}`;
+      ws.send(JSON.stringify({ id, cmd, args }));
+      return (await until(() => messages.find((x) => x.t === 'reply' && x.id === id), cmd)).result;
+    };
+    await until(() => last('front')?.pkg === SHOP, 'the app in front');
+    assert.deepEqual((await ask('installed')).installed, [{ pkg: SHOP, name: shop.name, apks: [shop.id], read: true }]);
+    await ask('installApk', { apk: other.id });
+    assert.deepEqual((await ask('installed')).installed, [{ pkg: SHOP, name: other.name, apks: [other.id], read: true }]);
+    await json(`/apks/${other.id}`, { method: 'DELETE' });
+    assert.deepEqual((await ask('installed')).installed[0].apks, [], 'the file is gone, the app is not');
+    await ask('app', { action: 'stop' });
+    await until(() => last('front').pkg.endsWith('launcher'), 'the home screen in front');
+    await ask('app', { action: 'open' });
+    await until(() => last('front').pkg === SHOP, 'the app in front again');
     // Pixels, with their size in front.
     await until(() => last('live')?.on && picture?.[0] === 1, 'the live screen');
     assert.deepEqual([picture.readUInt16BE(2), picture.readUInt16BE(4), picture.length], [432, 959, 8 + 432 * 959 * 4]);
     // Looking away and back is not a failure: the live screen is there every time.
     let id = 0;
-    const send = (cmd, args) => ws.send(JSON.stringify({ id: ++id, cmd, args }));
+    const tell = (cmd, args) => ws.send(JSON.stringify({ id: ++id, cmd, args }));
     for (let i = 0; i < 4; i++) {
-      send('view', { on: false });
+      tell('view', { on: false });
       await until(() => last('live').on === false, 'the live screen to stop');
       picture = null;
-      send('view', { on: true });
+      tell('view', { on: true });
       await until(() => last('live').on && picture?.[0] === 1, `the live screen again, time ${i + 1}`);
     }
     // A picture that is the same as the one before is not sent again.
     const repeat = path.join(dir, 'adb', serial, 'repeat');
     fs.writeFileSync(repeat, '');
-    send('view', { on: false });
+    tell('view', { on: false });
     await until(() => last('live').on === false, 'the live screen to stop');
     const shown = pictures;
-    send('view', { on: true });
+    tell('view', { on: true });
     await until(() => last('live').on && pictures > shown, 'the live screen with repeated pictures');
     await new Promise((r) => setTimeout(r, 300));
     assert.ok(pictures - shown <= 2, `2 different pictures of 22, sent ${pictures - shown}`);
     fs.rmSync(repeat);
     // One jump of the mouse becomes a finger that slides; then a key.
     const before = pictures;
-    send('touch', { s: 'down', x: 0.5, y: 0.8 });
-    send('touch', { s: 'up', x: 0.5, y: 0.2 });
-    send('act', { type: 'text', text: 'a@B %s' });
-    send('act', { type: 'key', key: 'back' });
+    tell('touch', { s: 'down', x: 0.5, y: 0.8 });
+    tell('touch', { s: 'up', x: 0.5, y: 0.2 });
+    tell('act', { type: 'text', text: 'a@B %s' });
+    tell('act', { type: 'key', key: 'back' });
     const file = path.join(dir, 'adb', serial, 'touches');
     const seen = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n') : []);
     await until(() => seen().includes('key GoBack') && seen().some((x) => x.endsWith(',0')), 'the touches');
@@ -319,19 +342,19 @@ test('an app opened by itself on a virtual phone, with a live screen that follow
     // A finger that keeps moving stays with the mouse, however many places it was told.
     const lifts = () => seen().filter((x) => x.endsWith(',0')).length;
     const lifted = lifts();
-    send('touch', { s: 'down', x: 0.5, y: 0.5 });
+    tell('touch', { s: 'down', x: 0.5, y: 0.5 });
     for (let i = 0; i < 90; i++) {
-      send('touch', { s: 'move', x: 0.5, y: i % 2 ? 0.5 : 0.6 });
+      tell('touch', { s: 'move', x: 0.5, y: i % 2 ? 0.5 : 0.6 });
       await new Promise((r) => setTimeout(r, 10));
     }
-    send('touch', { s: 'up', x: 0.5, y: 0.5 });
+    tell('touch', { s: 'up', x: 0.5, y: 0.5 });
     const sent = Date.now();
     await until(() => lifts() > lifted, 'the finger to lift');
     assert.ok(Date.now() - sent < 1000, `the finger is ${Date.now() - sent} ms behind`);
     // The graphics card lets go of the phone: every pixel transparent.
     fs.writeFileSync(path.join(dir, 'adb', serial, 'lost'), '');
-    send('touch', { s: 'down', x: 0.5, y: 0.5 });
-    send('touch', { s: 'up', x: 0.5, y: 0.5 });
+    tell('touch', { s: 'down', x: 0.5, y: 0.5 });
+    tell('touch', { s: 'up', x: 0.5, y: 0.5 });
     assert.equal((await until(() => last('screen'), 'the lost screen')).code, 'mb_screen_lost');
     assert.equal((await json('/lab')).phones[0].broken, true);
     fs.rmSync(path.join(dir, 'adb', serial, 'lost'));

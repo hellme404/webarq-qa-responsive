@@ -63,7 +63,7 @@ button.hm-chip:hover { box-shadow: inset 0 0 0 1px currentColor; }
 .hm-row:focus-visible, button.hm-chip:focus-visible, .hm-module:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Modules */
-.hm-modules { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.hm-modules { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 .hm-module { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 14px; color: var(--text); text-decoration: none; }
 .hm-module:hover { border-color: var(--active-border); }
 .hm-module > .ico { color: var(--accent); }

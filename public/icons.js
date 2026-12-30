@@ -6,6 +6,7 @@ import { el } from './dom.js';
 const PATHS = {
   // Modules
   tools: '<path d="M13 19H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v2.5"/><path d="M3 8.5h11M6 6.3h.01M8.3 6.3h.01"/><path d="M6.5 13.5l2 2 3.5-4"/><rect x="15.5" y="11" width="6" height="10" rx="1.5"/><path d="M18 18.7h1"/>',
+  webtest: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8.5h18M6 6.3h.01M8.5 6.3h.01"/><path d="M10 11.5l5 3-5 3z"/>',
   audit: '<path d="M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z"/><path d="M9 12l2 2 4-4"/>',
   gauge: '<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/><circle cx="12" cy="18" r="1.2"/>',
   load: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
@@ -57,6 +58,7 @@ const PATHS = {
   trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
   next: '<path d="M9 6l6 6-6 6"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',
+  pause: '<path d="M8.5 5v14M15.5 5v14"/>',
   download: '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4.5 20h15"/>',
   history: '<path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 1.8"/>',
 };

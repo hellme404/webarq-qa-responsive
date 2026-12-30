@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createStore, keepMs } from './store.js';
-import { APK_MB, findApk, readApk, receiveApk } from './apk.js';
+import { APK_MB, apkHash, findApk, hashFile, listApks, readApk, receiveApk } from './apk.js';
 import { stopAllPhones, stopPhone, virtualBySerial, virtualPhones, whenBusy } from './virtual.js';
 import { openScreen } from './emulator-screen.js';
 import { stopAppTests } from './apptest.js';
@@ -35,6 +35,8 @@ import {
   parseDevices,
   parseProps,
   parsePackages,
+  parseFront,
+  parsePath,
   parsePackageInfo,
   parseLauncher,
   parseAmStart,
@@ -246,6 +248,7 @@ export async function runShot(id, i) {
 
 /* ---------------- One device in use ---------------- */
 
+const lockedPhone = () => mobileError(409, 'mb_locked', {}, 'This phone has been locked since it started: enter its PIN first.');
 const noApp = () => mobileError(400, 'mb_no_app', {}, 'Pick the app to test first.');
 const autoBusy = () => mobileError(409, 'mb_auto_busy', {}, 'An automatic test is using this phone: you can watch, not touch.');
 const runBusy = () => mobileError(409, 'mb_run_busy', {}, 'A test is running on this device: wait for it or stop it.');
@@ -271,6 +274,10 @@ function quarterTurns(out) {
   return v >= 0 && v <= 3 ? v : null;
 }
 
+/** Before Android 10 the part about the displays does not name the app; asking for everything takes half as long again. */
+const FRONT = (sdk) => `dumpsys window${sdk >= 29 ? ' displays' : ''} | grep -E 'mFocusedApp=|mCurrentFocus='`;
+const sent = new Map(); // SHA-256 → { name, pkg } of the APKs installed from here, also those that are not kept
+
 class DeviceSession {
   constructor(serial, info) {
     this.id = crypto.randomUUID();
@@ -287,10 +294,12 @@ class DeviceSession {
     this.turned = 0; // how Android draws on the screen, in quarter turns
     this.fingers = []; // what the finger still has to do
     this.touching = null;
-    this.starting = null; // the app this phone was started for: { name, step: 'install'|'open'|'bad', code, params }
+    this.starting = null; // the app this phone was started for: { name, step: 'install'|'unlock'|'open'|'bad', code, params }
     this.lastInput = 0;
     this.pkg = null;
     this.app = null;
+    this.front = null; // the package on the screen right now
+    this.contents = new Map(); // path of an installed APK → its SHA-256
     this.pids = new Set();
     this.log = [];
     this.logOut = [];
@@ -312,7 +321,11 @@ class DeviceSession {
     this.followLog();
     this.timers.push(
       setInterval(() => this.sendLog(), 300),
-      setInterval(() => this.track().catch(() => {}), 3000),
+      setInterval(() => {
+        this.track().catch(() => {});
+        // Not while the tester is busy on the screen: a virtual phone needs its time for drawing then.
+        if (this.client && this.viewing && !this.finger && Date.now() - this.lastInput > 700) this.lookFront().catch(() => {});
+      }, 3000),
     );
     for (const x of this.timers) x.unref();
     this.stream().catch((err) => console.error('[mobile] screen:', err.message));
@@ -331,6 +344,7 @@ class DeviceSession {
       device: this.info,
       pkg: this.pkg,
       app: this.app,
+      front: this.front,
       crashes: this.crashes,
       shots: this.shots.map(({ n, at }) => ({ n, at })),
       videos: this.videos.map(({ n, at, sec }) => ({ n, at, sec })),
@@ -691,6 +705,36 @@ class DeviceSession {
     return { apps: parsePackages((await this.sh('pm list packages -3')).out) };
   }
 
+  async lookFront() {
+    const pkg = parseFront((await this.sh(FRONT(this.info.sdk), { timeoutMs: 8000 })).out);
+    if (!pkg || pkg === this.front || this.closed) return;
+    this.front = pkg;
+    this.send({ t: 'front', pkg });
+  }
+
+  /** Which files the installed apps came from: { pkg, name, apks: ids of the same uploaded files }. */
+  async installed() {
+    const files = await listApks();
+    const known = new Set([...files, ...sent.values()].map((x) => x.pkg));
+    const pkgs = (await this.apps()).apps.filter((p) => known.has(p));
+    if (!pkgs.length) return { installed: [] };
+    const { out } = await this.sh(pkgs.map((p) => `echo "@@${p}"; pm path ${q(p)}`).join('; '));
+    const at = new Map(out.split('@@').slice(1).map((x) => [x.slice(0, x.indexOf('\n')).trim(), parsePath(x)]));
+    const installed = [];
+    for (const pkg of pkgs) {
+      const where = at.get(pkg);
+      if (where && !this.contents.has(where)) {
+        const hash = (await this.sh(`sha256sum ${q(where)}`, { timeoutMs: 60_000 })).out.match(/^[0-9a-f]{64}\b/)?.[0];
+        if (hash) this.contents.set(where, hash);
+      }
+      const hash = this.contents.get(where);
+      const same = [];
+      if (hash) for (const x of files) if (x.pkg === pkg && (await apkHash(x.id)) === hash) same.push(x);
+      installed.push({ pkg, name: sent.get(hash)?.name || same[0]?.name || null, apks: same.map((x) => x.id), read: !!hash });
+    }
+    return { installed };
+  }
+
   async select(pkg) {
     const name = pkg ? packageName(pkg) : null;
     if (name !== this.pkg) this.pids.clear();
@@ -709,9 +753,16 @@ class DeviceSession {
     return this.pkg;
   }
 
+  /** From its start until its PIN is entered. Android then answers about most apps as if they were not installed. */
+  async locked() {
+    const { out } = await this.sh('am get-started-user-state 0', { timeoutMs: 15_000 }).catch(() => ({ out: '' }));
+    return /\b(BOOTING|RUNNING_LOCKED|RUNNING_UNLOCKING)\b/.test(out);
+  }
+
   async launch(pkg) {
     const main = '-a android.intent.action.MAIN -c android.intent.category.LAUNCHER';
     const comp = parseLauncher((await this.sh(`cmd package resolve-activity --brief ${main} ${q(pkg)}`)).out);
+    if (!comp?.startsWith(`${pkg}/`) && (await this.locked())) throw lockedPhone();
     if (!comp?.startsWith(`${pkg}/`)) throw mobileError(404, 'mb_no_launcher', { pkg }, `${pkg} is not installed, or has no screen to open.`);
     const { out, err } = await this.sh(`am start -W ${main} -n ${q(comp)}`, { timeoutMs: 40_000 });
     const r = parseAmStart(`${out}\n${err}`);
@@ -722,7 +773,10 @@ class DeviceSession {
 
   async openLink(url) {
     const { out, err } = await this.sh(`am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${q(deepLink(url))}`, { timeoutMs: 40_000 });
-    if (/unable to resolve Intent|No Activity found|^Error/im.test(`${out}\n${err}`)) throw mobileError(404, 'mb_link_unknown', {}, 'No app on this device opens this link.');
+    if (/unable to resolve Intent|No Activity found|^Error/im.test(`${out}\n${err}`)) {
+      if (await this.locked()) throw lockedPhone();
+      throw mobileError(404, 'mb_link_unknown', {}, 'No app on this device opens this link.');
+    }
     this.lastInput = Date.now();
   }
 
@@ -732,6 +786,7 @@ class DeviceSession {
     return this.turn(async () => {
       if (action === 'open') {
         await this.launch(pkg);
+        if (this.starting?.step === 'bad') this.tellStarting(null); // it opened after all
         if (this.recording) this.record({ type: 'launch', pkg, clear: false });
       } else if (action === 'stop') await this.sh(`am force-stop ${q(pkg)}`);
       else if (action === 'clear') {
@@ -773,18 +828,26 @@ class DeviceSession {
     }
   }
 
+  tellStarting(x) {
+    this.starting = x;
+    this.send({ t: 'starting', starting: x });
+  }
+
   /** The app this virtual phone was started for: install it and open it. Its permissions are asked for, as on a new phone. */
   async startApp({ id, name, pkg }) {
-    const tell = (x) => {
-      this.starting = x;
-      this.send({ t: 'starting', starting: x });
-    };
+    const tell = (x) => this.tellStarting(x);
     tell({ name, step: 'install' });
     try {
       const { file } = await findApk(id);
       await this.installFile(file, name);
       await this.turn(() => this.select(pkg));
       if (this.info.sdk >= 33) await this.sh(`cmd locale set-app-locales ${q(pkg)} --user 0`).catch(() => {}); // a language left from last time
+      // Somebody gave this phone a PIN: only the tester can enter it, on the screen.
+      if (await this.locked()) {
+        tell({ name, step: 'unlock' });
+        while (!this.closed && (await this.locked())) await sleep(1500);
+        if (this.closed) return;
+      }
       tell({ name, step: 'open' });
       await this.appAction({ action: 'open' });
       tell(null);
@@ -811,6 +874,8 @@ class DeviceSession {
       const added = apps.find((p) => !before.includes(p)) || null;
       // An app that was there already: its name is in the APK.
       const { pkg } = added ? { pkg: added } : await readApk(file).catch(() => ({}));
+      const hash = pkg && (await hashFile(file).catch(() => null));
+      if (hash) sent.set(hash, { name: String(name).slice(0, 120), pkg });
       if (apps.includes(pkg) || this.pkg) await this.select(apps.includes(pkg) ? pkg : this.pkg);
       this.note({ type: 'install', name: String(name).slice(0, 120) });
       return { apps, added, pkg: this.pkg, app: this.app };
@@ -1452,6 +1517,7 @@ const COMMANDS = {
   touch: (s, a) => s.touch(a),
   view: (s, a) => ((s.viewing = a.on === true), {}),
   apps: (s) => s.apps(),
+  installed: (s) => s.installed(),
   select: (s, a) => (s.free(), s.turn(() => s.select(a.pkg))),
   app: (s, a) => s.appAction(a),
   installApk: (s, a) => s.installUploaded(a),
