@@ -34,7 +34,7 @@ export const labBadge = () => {
   return `${result.phones.filter((p) => p.state === 'done').length}/${result.phones.length}`;
 };
 
-const when = (ms) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+export const when = (ms) => new Date(ms).toLocaleString(document.documentElement.lang || undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const nf = (v, digits = 0) => v.toLocaleString(document.documentElement.lang || undefined, { maximumFractionDigits: digits });
 const sizeText = (b) => (b >= 1e9 ? `${nf(b / 1e9, 1)} GB` : `${nf(Math.max(0.1, b / 1e6), b < 1e7 ? 1 : 0)} MB`);
 const btn = (label, onclick, cls = '', ico = '') => el('button', { type: 'button', className: `btn ${cls}${ico ? ' has-ico' : ''}`, onclick }, ico ? iconText(ico, label) : [label]);

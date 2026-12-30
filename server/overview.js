@@ -10,6 +10,7 @@ import { getLoadTest, listLoadTests } from './loadtest.js';
 import { getBatch, listBatches } from './batch.js';
 import { getAppTest, listAppTests } from './apptest.js';
 import { getRun, listRuns } from './mobile.js';
+import { getRun as getWebRun, listRuns as listWebRuns } from './webtest.js';
 import * as apiStore from './api-store.js';
 import { a11yScore, scoreLevel, securityScore, seoScore } from '../public/site-score.js';
 
@@ -70,6 +71,7 @@ const KINDS = {
   batch: { list: () => listBatches({ running: true }), url: (e) => e.start, health: (e) => flat(e.ok === e.urls * e.devices ? 'ok' : 'warn') },
   apptest: { list: listAppTests, health: (e) => flat({ ok: 'ok', warn: 'warn' }[e.verdict] || 'fail') },
   run: { list: listRuns, health: (e) => flat(e.pass ? 'ok' : 'fail') },
+  webtest: { list: listWebRuns, health: (e) => flat(e.pass ? 'ok' : 'fail') },
 };
 
 /** Finished results do not change: what was read once is kept. "kind/id" → health. */
@@ -143,19 +145,21 @@ export async function buildOverview(entries, health) {
     }
   }
 
-  // Apps: the newest test per app and per recorded test.
+  // Apps and recorded tests: the newest run of each.
   const seen = new Set();
   const apps = { n: 0, bad: 0 };
+  const flows = { n: 0, bad: 0 };
   for (const e of finished) {
-    if ((e.kind !== 'apptest' && e.kind !== 'run') || e.status === 'cancelled') continue;
-    const key = e.kind === 'apptest' ? `app ${e.pkg}` : `run ${e.testId}`;
+    if (!['apptest', 'run', 'webtest'].includes(e.kind) || e.status === 'cancelled') continue;
+    const key = e.kind === 'apptest' ? `app ${e.pkg}` : `${e.kind} ${e.testId}`;
+    const of = e.kind === 'webtest' ? flows : apps;
     if (seen.has(key)) continue;
     seen.add(key);
     const { level } = await health(e);
-    apps.n++;
+    of.n++;
     if (level === 'ok' || !level) continue;
-    apps.bad++;
-    attention.push({ kind: e.kind, id: e.id, name: nameOf(e), at: e.createdAt, level, why: [{ code: e.kind, passed: e.passed, total: e.kind === 'apptest' ? e.phones : e.steps }] });
+    of.bad++;
+    attention.push({ kind: e.kind, id: e.id, name: nameOf(e), at: e.createdAt, level, why: [{ code: e.kind, passed: e.passed, total: { apptest: e.phones, webtest: e.devices }[e.kind] ?? e.steps }] });
   }
   const order = (a, b) => RANK[b.level] - RANK[a.level] || b.at - a.at;
 
@@ -174,7 +178,7 @@ export async function buildOverview(entries, health) {
     attention: attention.sort(order),
     sites: sites.sort(order),
     recent,
-    modules: { sitecheck: count(AREAS.sitecheck), perf: count([...AREAS.perf, ...AREAS.loadtest]), mobile: apps },
+    modules: { sitecheck: count(AREAS.sitecheck), perf: count([...AREAS.perf, ...AREAS.loadtest]), webtest: flows, mobile: apps },
   };
 }
 
@@ -190,6 +194,10 @@ const PROGRESS = {
   batch: async (e) => share((await getBatch(e.id)).items, (it) => over(it.status)),
   apptest: async (e) => share((await getAppTest(e.id)).phones, (p) => p.state === 'done'),
   run: async (e) => ({ done: (await getRun(e.id)).results.length, total: e.steps }),
+  webtest: async (e) => {
+    const j = await getWebRun(e.id);
+    return { done: j.devices.reduce((n, d) => n + (['pending', 'running', 'waiting'].includes(d.status) ? d.results.length : j.steps.length), 0), total: j.steps.length * j.devices.length };
+  },
   loadtest: async (e) => {
     const j = await getLoadTest(e.id);
     return e.durationSec && j.startedAt ? { done: Math.min(e.durationSec, Math.round((Date.now() - j.startedAt) / 1000)), total: e.durationSec, unit: 's' } : null;

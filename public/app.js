@@ -21,6 +21,7 @@ import { initSiteCheck, renderSiteCheck, openSiteCheck, openSiteCheckWith, SITEC
 import { initPerf, renderPerf, openPerf, openPerfWith, openLoadTest, openLoadForm, PERF_ICON } from './perf.js';
 import { initMobile, renderMobile, hideMobile, openAppTest, openAppRun, MOBILE_ICON } from './mobile.js';
 import { initApi, renderApi, API_ICON } from './apitest.js';
+import { initWebTests, renderWebTests, hideWebTests, openWebRun, WEBTEST_ICON } from './webtest.js';
 import { initHome, renderHome, HOME_ICON } from './home.js';
 import { INSPECT_ICON, initInspect, attachInspect, renderInspectTexts, toggleInspect, onInspectMessage, refreshInspect, layoutInspect, isInspecting } from './inspect.js';
 
@@ -1516,6 +1517,7 @@ const MODULES = [
   { id: 'live', key: 'mod.live', icon: LIVE_ICON },
   { id: 'sitecheck', key: 'mod.sitecheck', icon: SITECHECK_ICON },
   { id: 'perf', key: 'mod.perf', icon: PERF_ICON },
+  { id: 'webtest', key: 'mod.webtest', icon: WEBTEST_ICON },
   { id: 'mobile', key: 'mod.mobile', icon: MOBILE_ICON },
   { id: 'api', key: 'mod.api', icon: API_ICON },
 ];
@@ -1568,6 +1570,7 @@ function showModule(id) {
   $('#mod-home').hidden = id !== 'home';
   $('#mod-sitecheck').hidden = id !== 'sitecheck';
   $('#mod-perf').hidden = id !== 'perf';
+  $('#mod-webtest').hidden = id !== 'webtest';
   $('#mod-mobile').hidden = id !== 'mobile';
   $('#mod-api').hidden = id !== 'api';
   if (!live) {
@@ -1580,6 +1583,8 @@ function showModule(id) {
   if (id === 'sitecheck') renderSiteCheck();
   if (id === 'perf') renderPerf();
   if (id === 'api') renderApi();
+  if (id === 'webtest') renderWebTests();
+  else if (was === 'webtest') hideWebTests();
   if (id === 'mobile') renderMobile();
   else if (was === 'mobile') hideMobile();
   // Sizes were measured while hidden: fit the devices again.
@@ -1616,6 +1621,7 @@ function initModules() {
       loadtest: openLoadTest,
       apptest: openAppTest,
       run: openAppRun,
+      webtest: openWebRun,
       batch: (id) => ((location.hash = '#/live'), openBatch(id)),
     },
   });
@@ -1631,6 +1637,13 @@ function initModules() {
     visible: () => moduleId === 'perf',
     badge: (text) => setModuleBadge('perf', text),
     show: () => (location.hash === '#/perf' ? showModule('perf') : (location.hash = '#/perf')),
+  });
+  initWebTests({
+    root: $('#mod-webtest'),
+    devices: () => state.devices,
+    visible: () => moduleId === 'webtest',
+    badge: (text) => setModuleBadge('webtest', text),
+    show: () => (location.hash === '#/webtest' ? showModule('webtest') : (location.hash = '#/webtest')),
   });
   initMobile({
     root: $('#mod-mobile'),
@@ -1685,6 +1698,7 @@ function refreshDynamicTexts() {
   if (moduleId === 'sitecheck') renderSiteCheck();
   if (moduleId === 'perf') renderPerf();
   if (moduleId === 'api') renderApi();
+  if (moduleId === 'webtest') renderWebTests();
   if (moduleId === 'mobile') renderMobile();
 }
 

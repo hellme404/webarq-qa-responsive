@@ -19,6 +19,7 @@ import * as sdk from './android-sdk.js';
 import * as virtual from './virtual.js';
 import * as apptest from './apptest.js';
 import { addApk, removeApk } from './apk.js';
+import * as webtest from './webtest.js';
 import { openStores, historyInfo } from './store.js';
 import * as apiStore from './api-store.js';
 import { sendRequest } from './api-send.js';
@@ -173,11 +174,25 @@ for (const [name, make] of [
     }),
   );
 }
-/* Mobile App module (see mobile.js). The device itself is driven over /ws/mobile below. */
+/* Pictures and files of the modules below. */
 const sendFile = (res, file) => {
   res.set('Cache-Control', 'private, no-store');
   return new Promise((resolve, reject) => res.sendFile(file, (err) => (err ? reject(err) : resolve())));
 };
+
+/* Web Tests module (see webtest.js) */
+app.get('/api/webtest', api(async () => ({ tests: await webtest.listTests(), runs: webtest.listRuns(), history: historyInfo() })));
+app.post('/api/webtest/tests', api((req) => webtest.saveTest(req.body)));
+app.get('/api/webtest/tests/:id', api((req) => webtest.getTest(req.params.id)));
+app.delete('/api/webtest/tests/:id', api((req) => purge(webtest.removeTest)(req.params.id)));
+app.post('/api/webtest/runs', api((req) => webtest.startRun(req.body)));
+app.get('/api/webtest/runs/:id', api((req) => webtest.getRun(req.params.id)));
+app.delete('/api/webtest/runs/:id', api((req) => (req.query.purge ? purge(webtest.removeRun)(req.params.id) : webtest.cancelRun(req.params.id))));
+app.post('/api/webtest/runs/:id/hand/:k', api((req) => webtest.answerHand(req.params.id, req.params.k, req.body)));
+app.get('/api/webtest/runs/:id/film/:k', api(async (req, res) => sendFile(res.type('application/octet-stream'), await webtest.runFilm(req.params.id, req.params.k))));
+app.get('/api/webtest/runs/:id/shot/:k/:i', api(async (req, res) => sendFile(res, await webtest.runShot(req.params.id, req.params.k, req.params.i))));
+
+/* Mobile App module (see mobile.js). The device itself is driven over /ws/mobile below. */
 app.get('/api/mobile', api(() => mobile.listDevices()));
 app.post('/api/mobile/connect', api((req) => mobile.connectDevice(req.body)));
 app.post('/api/mobile/pair', api((req) => mobile.pairDevice(req.body)));
@@ -288,6 +303,10 @@ server.on('upgrade', (req, socket, head) => {
     wss.handleUpgrade(req, socket, head, (ws) => mobileSocket(ws, searchParams.get('serial') || '', /^(::1|(::ffff:)?127\.)/.test(req.socket.remoteAddress || ''), { here: fromHere(req), take: searchParams.get('take') === '1' }));
     return;
   }
+  if (pathname === '/ws/webtest' && authorized(req.headers.authorization) && sameOrigin(req)) {
+    wss.handleUpgrade(req, socket, head, (ws) => handSocket(ws, searchParams.get('run'), searchParams.get('device')));
+    return;
+  }
   if (pathname !== '/ws' || !authorized(req.headers.authorization)) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
@@ -345,6 +364,32 @@ async function mobileSocket(ws, serial, local, { here, take }) {
     json({ t: 'closed', ...problem(err) });
     ws.close();
   }
+}
+
+/** The screen of a web test that waits for a step by hand (see webtest.js). Same messages as a live device. */
+function handSocket(ws, run, device) {
+  const client = {
+    sendJson: (obj) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(obj)),
+    sendFrame: (buf) => new Promise((resolve) => (ws.readyState === ws.OPEN ? ws.send(buf, { binary: true }, () => resolve()) : resolve())),
+    end: () => ws.close(),
+  };
+  ws.on('error', () => {});
+  let hand;
+  try {
+    hand = webtest.handOf(run, device);
+  } catch {
+    return ws.close();
+  }
+  ws.on('close', () => hand.leave(client));
+  ws.on('message', (data, isBinary) => {
+    if (isBinary) return;
+    try {
+      hand.input(client, JSON.parse(data.toString())).catch(() => {}); // a page that is just changing
+    } catch {
+      /* not a message of ours */
+    }
+  });
+  return hand.show(client);
 }
 
 wss.on('connection', (ws) => {

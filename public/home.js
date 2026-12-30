@@ -11,7 +11,7 @@ addStrings({
   en: {
     'mod.home': 'Home',
     'home.title': 'QA Dashboard Tools',
-    'home.lead': 'Test websites, mobile apps and APIs from one place: live devices, site audits, performance, APK tests and API requests. This page sums up the newest results of every tester on this server.',
+    'home.lead': 'Test websites, mobile apps and APIs from one place: live devices, site audits, performance, web tests, APK tests and API requests. This page sums up the newest results of every tester on this server.',
     'home.start': 'Start a check',
     'home.url': 'Address of the site',
     'home.start.live': 'Open on devices',
@@ -57,6 +57,7 @@ addStrings({
     'home.kind.batch': 'Screenshots',
     'home.kind.apptest': 'APK test',
     'home.kind.run': 'Recorded app test',
+    'home.kind.webtest': 'Web test',
     'home.why.unreachable': 'the site could not be opened',
     'home.why.security': 'security score {score}',
     'home.why.links': ({ n }) => s(n, 'broken link'),
@@ -71,10 +72,12 @@ addStrings({
     'home.why.load.stopped': 'stopped before the end',
     'home.why.apptest': 'passed on {passed} of {total} phones',
     'home.why.run': '{passed} of {total} steps passed',
+    'home.why.webtest': 'passed on {passed} of {total} devices',
     'home.mod.live': 'One page on many devices at once',
     'home.mod.sitecheck': 'Security, links, SEO and accessibility',
     'home.mod.perf': 'Lighthouse scores and load tests',
     'home.mod.mobile': 'Test an APK on virtual or real phones',
+    'home.mod.webtest': 'Record a flow, play it back on many devices',
     'home.mod.api': 'Requests, collections and tests',
     'home.mod.unused': 'Not used yet',
     'home.mod.devices': ({ n }) => (n ? `${s(n, 'device')} open` : 'No device open'),
@@ -82,12 +85,14 @@ addStrings({
     'home.mod.sitesOk': ({ n }) => `${s(n, 'site')}, no problems`,
     'home.mod.appsBad': ({ n, bad }) => `${bad} of ${s(n, 'app test')} to look at`,
     'home.mod.appsOk': ({ n }) => `${s(n, 'app test')} passed`,
+    'home.mod.flowsBad': ({ n, bad }) => `${bad} of ${s(n, 'web test')} failed`,
+    'home.mod.flowsOk': ({ n }) => `${s(n, 'web test')} passed`,
     'home.mod.apis': ({ n, requests }) => `${s(n, 'collection')}, ${s(requests, 'request')}`,
   },
   id: {
     'mod.home': 'Beranda',
     'home.title': 'QA Dashboard Tools',
-    'home.lead': 'Uji website, aplikasi mobile, dan API dari satu tempat: perangkat live, audit situs, performa, uji APK, dan request API. Halaman ini merangkum hasil terbaru dari semua tester di server ini.',
+    'home.lead': 'Uji website, aplikasi mobile, dan API dari satu tempat: perangkat live, audit situs, performa, tes web, uji APK, dan request API. Halaman ini merangkum hasil terbaru dari semua tester di server ini.',
     'home.start': 'Mulai cepat',
     'home.url': 'Alamat situs',
     'home.start.live': 'Buka di perangkat',
@@ -133,6 +138,7 @@ addStrings({
     'home.kind.batch': 'Screenshot',
     'home.kind.apptest': 'Uji APK',
     'home.kind.run': 'Tes aplikasi terekam',
+    'home.kind.webtest': 'Tes web',
     'home.why.unreachable': 'situs tidak bisa dibuka',
     'home.why.security': 'skor keamanan {score}',
     'home.why.links': '{n} link rusak',
@@ -147,10 +153,12 @@ addStrings({
     'home.why.load.stopped': 'berhenti sebelum selesai',
     'home.why.apptest': 'lulus di {passed} dari {total} HP',
     'home.why.run': '{passed} dari {total} langkah lulus',
+    'home.why.webtest': 'lulus di {passed} dari {total} perangkat',
     'home.mod.live': 'Satu halaman di banyak perangkat sekaligus',
     'home.mod.sitecheck': 'Keamanan, link, SEO, dan aksesibilitas',
     'home.mod.perf': 'Skor Lighthouse dan load test',
     'home.mod.mobile': 'Uji APK di HP virtual atau HP asli',
+    'home.mod.webtest': 'Rekam satu alur, putar ulang di banyak perangkat',
     'home.mod.api': 'Request, collection, dan tes',
     'home.mod.unused': 'Belum dipakai',
     'home.mod.devices': ({ n }) => (n ? `${n} perangkat terbuka` : 'Tidak ada perangkat terbuka'),
@@ -158,6 +166,8 @@ addStrings({
     'home.mod.sitesOk': '{n} situs, tanpa masalah',
     'home.mod.appsBad': '{bad} dari {n} uji aplikasi perlu dilihat',
     'home.mod.appsOk': '{n} uji aplikasi lulus',
+    'home.mod.flowsBad': '{bad} dari {n} tes web gagal',
+    'home.mod.flowsOk': '{n} tes web lulus',
     'home.mod.apis': '{n} collection, {requests} request',
   },
 });
@@ -167,7 +177,7 @@ export const HOME_ICON =
 
 const COLUMNS = ['security', 'links', 'seo', 'a11y', 'lighthouse', 'load'];
 const START = { security: 'audit', links: 'audit', seo: 'audit', a11y: 'audit', lighthouse: 'lighthouse', load: 'load' };
-const KIND_ICON = { sitecheck: 'audit', perf: 'gauge', loadtest: 'load', batch: 'both', apptest: 'mobile', run: 'mobile' };
+const KIND_ICON = { sitecheck: 'audit', perf: 'gauge', loadtest: 'load', batch: 'both', apptest: 'mobile', run: 'mobile', webtest: 'webtest' };
 const LEVEL_ICON = { ok: 'check', warn: 'alert', fail: 'cross', info: 'check', cancelled: 'cross' };
 const SHOWN = { attention: 5, sites: 8 };
 
@@ -308,7 +318,7 @@ const shown = (part, list) => (all[part] ? list : list.slice(0, SHOWN[part]));
 
 function attentionCard() {
   const list = data.attention;
-  const tested = data.sites.length || data.modules.mobile.n;
+  const tested = data.sites.length || data.modules.mobile.n || data.modules.webtest?.n;
   return card(
     'attention',
     t('home.attention'),
@@ -336,7 +346,7 @@ function moduleState(id) {
   if (!m) return null;
   if (id === 'api') return ['info', m.collections ? t('home.mod.apis', { n: m.collections, requests: m.requests }) : t('home.mod.unused')];
   if (!m.n) return ['info', t('home.mod.unused')];
-  const of = id === 'mobile' ? 'apps' : 'sites';
+  const of = { mobile: 'apps', webtest: 'flows' }[id] || 'sites';
   return m.bad ? ['fail', t(`home.mod.${of}Bad`, m)] : ['ok', t(`home.mod.${of}Ok`, m)];
 }
 

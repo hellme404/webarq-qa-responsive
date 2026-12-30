@@ -87,7 +87,7 @@ test('summary: the newest result per check counts, a fixed problem is gone, all 
     ],
     'worst first, then newest; the three broken links and the app that failed before are fixed',
   );
-  assert.deepEqual(o.modules, { sitecheck: { n: 1, bad: 1 }, perf: { n: 2, bad: 1 }, mobile: { n: 2, bad: 1 } });
+  assert.deepEqual(o.modules, { sitecheck: { n: 1, bad: 1 }, perf: { n: 2, bad: 1 }, webtest: { n: 0, bad: 0 }, mobile: { n: 2, bad: 1 } });
   assert.deepEqual(o.sites.map((s) => s.site), ['b.test', 'a.test'], 'a site without any result has no row');
   assert.deepEqual(o.recent.map((r) => [r.id, r.level]), [['b1', 'fail'], ['links', 'ok'], ['down', 'fail'], ['app2', 'ok'], ['run1', 'fail']]);
   assert.ok(!read.includes('busy') && !read.includes('shots'));
@@ -134,7 +134,7 @@ async function openHome({ answer, width = 1300, hash = '' } = {}) {
 test('the first page of an empty server: the landing page, no live device is started', { timeout: 60_000 }, async () => {
   const { page, errors } = await openHome();
   await page.getByText('No site has been checked yet').first().waitFor();
-  assert.equal(await page.locator('.hm-module').count(), 5);
+  assert.equal(await page.locator('.hm-module').count(), 6);
   assert.equal(await page.locator('#live-bar').isVisible(), false);
   assert.equal((await (await fetch(`${API}/api/health`)).json()).sessions, 0);
 
@@ -186,7 +186,7 @@ test('a filled landing page: every part, languages, a phone, opening a result', 
 test('a server from before the landing page: says so, the modules still open', { timeout: 60_000 }, async () => {
   const { page } = await openHome({ answer: { status: 404, contentType: 'text/html', body: 'Cannot GET /api/overview' } });
   await page.getByText('older version without this overview').waitFor();
-  await page.locator('.hm-module').nth(4).click();
+  await page.locator('.hm-module').last().click();
   await page.waitForURL(/#\/api$/);
 });
 

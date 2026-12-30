@@ -5,6 +5,7 @@
  * log (logcat.txt) and every shell line it was asked to run (calls.txt), which the tests read.
  * The printed texts follow what Android 14 prints. It cannot prove that a real phone behaves so. */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { encodePng } from '../server/png.js';
@@ -185,7 +186,13 @@ function run(s, w) {
   if (w[0] === 'echo') return `${w.slice(1).join(' ')}\n`;
   if (cmd === 'getprop sys.boot_completed') return '1\n';
   if (w[0] === 'getprop') return `[ro.build.version.release]: [14]\n[ro.build.version.sdk]: [34]\n[ro.product.cpu.abi]: [arm64-v8a]\n[ro.product.manufacturer]: [Webarq]\n[ro.product.model]: [Fake Phone]\n`;
-  if (cmd.startsWith('dumpsys window displays')) return `mCurrentRotation=ROTATION_${s.settings['system/accelerometer_rotation'] === '0' && s.settings['system/user_rotation'] === '1' ? 90 : 0}\n`;
+  if (cmd.startsWith('dumpsys window displays') && !cmd.includes('mFocusedApp')) return `mCurrentRotation=ROTATION_${s.settings['system/accelerometer_rotation'] === '0' && s.settings['system/user_rotation'] === '1' ? 90 : 0}\n`;
+  if (/^dumpsys window.*mFocusedApp/.test(cmd)) return `  mCurrentFocus=Window{1a2b3c u0 NotificationShade}\n  mFocusedApp=ActivityRecord{3f72626 u0 ${s.pid && s.screen !== 'launcher' ? `${SHOP}/.MainActivity` : 'com.google.android.apps.nexuslauncher/.NexusLauncherActivity'} t28}\n`;
+  if (w[0] === 'pm' && w[1] === 'path' && w[2] !== 'android') return app(w[2]) ? `package:/data/app/~~${app(w[2]).at || 0}==/${w[2]}-x_y==/base.apk\n` : '';
+  if (w[0] === 'sha256sum') {
+    const a = Object.values(s.apps).find((x) => w[1].includes(`~~${x.at || 0}==`));
+    return a ? `${a.sha || '0'.repeat(64)}  ${w[1]}\n` : '';
+  }
   if (w[0] === 'dumpsys' && w[1] === 'meminfo') return s.pid ? meminfo(s) : 'No process found\n';
   if (cmd === 'pm path android') return 'package:/system/framework/framework-res.apk\n';
   if (w[0] === 'pidof') return s.pid && w[1] === SHOP ? `${s.pid}\n` : '';
@@ -215,7 +222,10 @@ function run(s, w) {
     if (!a) return `Unable to find package: ${w[2]}\n`;
     return `Packages:\n  Package [${w[2]}] (abc):\n    versionCode=${a.code} minSdk=24 targetSdk=34\n    versionName=${a.version}\n    flags=[ DEBUGGABLE HAS_CODE ALLOW_CLEAR_USER_DATA ]\n    install permissions:\n      android.permission.INTERNET: granted=true\n    User 0: ceDataInode=1 installed=true\n      runtime permissions:\n${Object.entries(a.perms).map(([p, g]) => `        ${p}: granted=${g}, flags=[ USER_SET ]\n`).join('')}\n`;
   }
-  if (cmd.startsWith('cmd package resolve-activity')) return app(w.at(-1)) ? `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${w.at(-1)}/.MainActivity\n` : 'No activity found\n';
+  // A phone with a PIN that nobody entered since its start: a file "locked" in its folder.
+  const locked = fs.existsSync(file('locked'));
+  if (cmd === 'am get-started-user-state 0') return locked ? 'RUNNING_LOCKED\n' : 'RUNNING_UNLOCKED\n';
+  if (cmd.startsWith('cmd package resolve-activity')) return app(w.at(-1)) && !locked ? `priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\n${w.at(-1)}/.MainActivity\n` : 'No activity found\n';
   if (cmd.startsWith('am force-stop')) {
     s.pid = 0;
     s.screen = 'launcher';
@@ -311,7 +321,7 @@ async function main(args) {
       process.exitCode = 1;
       return;
     }
-    s.apps[apk.match(/package=([\w.]+)/)?.[1] || SHOP] = { version: '1.0', code: 1, perms: {}, crash: apk.includes('CRASH-ON-OPEN') };
+    s.apps[apk.match(/package=([\w.]+)/)?.[1] || SHOP] = { version: '1.0', code: 1, perms: {}, crash: apk.includes('CRASH-ON-OPEN'), at: Date.now(), sha: crypto.createHash('sha256').update(apk, 'latin1').digest('hex') };
     store(s);
     return out('Performing Streamed Install\nSuccess\n');
   }

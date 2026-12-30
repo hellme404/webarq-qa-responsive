@@ -188,6 +188,16 @@ export function parseProps(text) {
 
 export const parsePackages = (text) => [...String(text).matchAll(/^package:(\S+)/gm)].map((m) => m[1]).filter((p) => PACKAGE.test(p)).sort();
 
+/** `dumpsys window`: the app in front; null when Android did not say. A question for a permission belongs to the app that asks. */
+export function parseFront(text) {
+  const s = String(text);
+  const pkg = (s.match(/mFocusedApp=.*?\bu\d+ ([\w.]+)\//) || s.match(/mCurrentFocus=.*?\bu\d+ ([\w.]+)\//))?.[1] || null;
+  return pkg && /\.permissioncontroller$|\.packageinstaller$/.test(pkg) ? null : pkg;
+}
+
+/** `pm path <pkg>`: where its APK is. The folder gets a new name at every install. */
+export const parsePath = (text) => String(text).match(/^package:(\/[\w./~=+-]+\/base\.apk)\s*$/m)?.[1] || null;
+
 /** `dumpsys package <pkg>`: version, SDK levels and the permissions a user is asked for. */
 export function parsePackageInfo(text) {
   const s = String(text);

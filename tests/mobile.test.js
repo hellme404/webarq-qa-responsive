@@ -42,6 +42,17 @@ test('device list: states, emulators and phones on the network', () => {
   assert.equal(d[3].model, 'Pixel 8');
 });
 
+test('the app in front, and where its APK is', () => {
+  const focus = (app, win = 'NotificationShade') => `  mCurrentFocus=Window{ba6d722 u0 ${win}}\n  mFocusedApp=${app}\n`;
+  assert.equal(A.parseFront(focus('ActivityRecord{3f72626 u0 id.shop.uat/id.shop.MainActivity t28}')), 'id.shop.uat', 'also under the notifications');
+  assert.equal(A.parseFront(focus('AppWindowToken{1 token=Token{2 ActivityRecord{3 u10 id.shop/.Main t5}}}')), 'id.shop', 'Android 9 and older');
+  assert.equal(A.parseFront(focus('null', 'id.shop/id.shop.Main')), 'id.shop');
+  assert.equal(A.parseFront(focus('ActivityRecord{3 u0 com.google.android.permissioncontroller/.Grant t5}')), null);
+  assert.equal(A.parseFront(''), null);
+  assert.equal(A.parsePath('package:/data/app/~~rm-ks_9Q==/id.shop-nYs_5==/base.apk\npackage:/data/app/~~rm-ks_9Q==/id.shop-nYs_5==/split_x.apk\n'), '/data/app/~~rm-ks_9Q==/id.shop-nYs_5==/base.apk');
+  assert.equal(A.parsePath(''), null);
+});
+
 test('app start, memory, frames, CPU and install results', () => {
   const r = A.parseAmStart('Status: ok\nLaunchState: COLD\nActivity: a/.B\nTotalTime: 812\nWaitTime: 830\nComplete');
   assert.deepEqual([r.ok, r.state, r.totalMs], [true, 'COLD', 812]);
@@ -269,6 +280,8 @@ test('use an app: screen, install, evidence, conditions, performance, record and
     const send = (body, name) => json(`/api/mobile/session/${p.state.id}/apk?name=${encodeURIComponent(name)}`, { method: 'POST', headers: { 'content-type': 'application/vnd.android.package-archive' }, body });
     const r = await send('PK\x03\x04 package=id.webarq.other', 'other 1.apk');
     assert.deepEqual([r.added, r.apps], ['id.webarq.other', [SHOP, 'id.webarq.other']]);
+    // Not kept as an upload, and it says nothing about itself: still known by the name of its file.
+    assert.deepEqual((await p.call('installed')).installed.find((x) => x.pkg === 'id.webarq.other'), { pkg: 'id.webarq.other', name: 'other 1.apk', apks: [], read: true });
     await assert.rejects(send('PK\x03\x04 TOO-OLD', 'old.apk'), (e) => e.code === 'mb_install_failed' && e.params.reason === 'INSTALL_FAILED_VERSION_DOWNGRADE');
     await assert.rejects(send('hello', 'x.apk'), code('mb_not_apk'));
     await assert.rejects(send('PK\x03\x04', 'bundle.aab'), code('mb_not_apk'));
@@ -279,6 +292,9 @@ test('use an app: screen, install, evidence, conditions, performance, record and
 
   await t.test('record: elements, a password that is not kept, a check', async () => {
     await p.call('app', { action: 'stop' });
+    // Locked since its start: not "not installed", which is what Android says.
+    fs.writeFileSync(fake('locked'), '');
+    await assert.rejects(p.call('app', { action: 'open' }), code('mb_locked')).finally(() => fs.rmSync(fake('locked')));
     await p.call('record');
     await p.call('app', { action: 'open' });
     await p.tap(100, 160);
