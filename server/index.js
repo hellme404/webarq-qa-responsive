@@ -9,7 +9,7 @@ import { DEVICES } from './devices.js';
 import { Session, closeAllBrowsers, engineOfError } from './session.js';
 import { getReport } from './lighthouse.js';
 import { createBatch, getBatch, summary, cancelBatch, removeBatch, shotPath, itemFileName, streamZip, readSitemap, listBatches } from './batch.js';
-import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadSample, loadTestRunning, tryLoadPlan, timelineCsv, aggregateCsv, errorsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
+import { createLoadTest, getLoadTest, cancelLoadTest, removeLoadTest, listLoadTests, loadSummary, loadRequests, loadSample, loadTestRunning, tryLoadPlan, timelineCsv, aggregateCsv, errorsCsv, requestsCsv, loadFileStem, LOAD_LIMITS } from './loadtest.js';
 import { CodedError } from './session.js';
 import { createPerfCheck, getPerfCheck, summary as perfSummary, cancelPerfCheck, removePerfCheck, listPerfChecks, perfRunning, itemDetail, reportPath, reportFileName, lighthouseCsv, streamPerfZip, fileStem as perfStem } from './perf.js';
 import { createSiteCheck, getSiteCheck, summary as siteSummary, cancelSiteCheck, removeSiteCheck, listSiteChecks, pageDetail, linksCsv, securityCsv, seoCsv, a11yCsv, pagesCsv, fileStem } from './sitecheck.js';
@@ -20,6 +20,7 @@ import * as virtual from './virtual.js';
 import * as apptest from './apptest.js';
 import { addApk, removeApk } from './apk.js';
 import * as webtest from './webtest.js';
+import * as loadPlans from './load-plans.js';
 import { openStores, historyInfo } from './store.js';
 import * as apiStore from './api-store.js';
 import { sendRequest } from './api-send.js';
@@ -68,6 +69,7 @@ const api = (fn) => async (req, res) => {
   }
 };
 app.use('/api/apitest', express.json({ limit: '80mb' })); // files to upload travel in the request
+app.use(['/api/loadtest', '/api/loadplans'], express.json({ limit: '12mb' })); // the requests, and the form they come from
 app.use('/api', express.json({ limit: '4mb' }));
 /* Landing page (see overview.js) */
 app.get('/api/overview', api(async () => ({ ...(await overview()), devices: sessions.size, history: historyInfo() })));
@@ -154,16 +156,24 @@ app.get(
 );
 app.get('/api/perf/:id/zip', api(async (req, res) => streamPerfZip(await getPerfCheck(req.params.id), res)));
 /* Performa module, Load test (see loadtest.js) */
-app.post('/api/loadtest', api((req) => createLoadTest(req.body, { busy: perfRunning })));
+app.post('/api/loadtest', api(async (req) => createLoadTest(req.body, { busy: perfRunning, saved: await loadPlans.planLabel(req.body?.saved), form: loadPlans.formToKeep(req.body?.form) })));
+app.get('/api/loadplans', api(async () => ({ plans: await loadPlans.listPlans() })));
+app.post('/api/loadplans', api((req) => loadPlans.createPlan(req.body)));
+app.get('/api/loadplans/:id', api((req) => loadPlans.getPlan(req.params.id)));
+app.put('/api/loadplans/:id', api((req) => loadPlans.updatePlan(req.params.id, req.body)));
+app.delete('/api/loadplans/:id', api((req) => purge(loadPlans.removePlan)(req.params.id)));
 app.post('/api/loadtest/try', api((req) => tryLoadPlan(req.body)));
 app.get('/api/loadtests', api(() => ({ tests: listLoadTests(), limits: LOAD_LIMITS, history: historyInfo() })));
 app.get('/api/loadtest/:id', api(async (req) => loadSummary(await getLoadTest(req.params.id))));
+app.get('/api/loadtest/:id/form', api(async (req) => loadPlans.formOfRun(await getLoadTest(req.params.id))));
+app.get('/api/loadtest/:id/requests', api(async (req) => loadRequests(await getLoadTest(req.params.id), req.query)));
 app.get('/api/loadtest/:id/sample/:n', api(async (req) => loadSample(await getLoadTest(req.params.id), req.params.n)));
 app.delete('/api/loadtest/:id', api((req) => (req.query.purge ? purge(removeLoadTest)(req.params.id) : cancelLoadTest(req.params.id))));
 for (const [name, make] of [
   ['timeline', timelineCsv],
   ['aggregate', aggregateCsv],
   ['errors', errorsCsv],
+  ['requests', requestsCsv],
 ]) {
   app.get(
     `/api/loadtest/:id/${name}.csv`,

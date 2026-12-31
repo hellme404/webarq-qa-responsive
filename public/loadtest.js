@@ -11,11 +11,12 @@ import { loadAuth, startExtras, usesLogins } from './logins.js';
 import { explainVerdict } from './load-verdict.js';
 import { reportButton, reportPart } from './report-html.js';
 import { readJmx, csvWithHeader } from './jmx.js';
-import { requestEditor, dataEditor, trial, panel, scenarioState, scenarioBody, scenarioCount, fullUrl, newStep, openSample, failText, stepTitle, okChip, testData, setTestData } from './scenario.js';
+import { formLibrary, askPlanName, askOverwritePlan, planTitle, plainForm, formPrint, rememberSecrets, fillSecrets, forgetSecrets, openSecrets } from './load-projects.js';
+import { requestEditor, dataEditor, trial, panel, scenarioState, scenarioBody, scenarioCount, fullUrl, newStep, sampleModal, bytesText, failText, stepTitle, okChip, testData, setTestData } from './scenario.js';
 
 addStrings({
   en: {
-    'lt.jmx.lead': 'Already have a JMeter test plan? Choose the .jmx file, together with its CSV file if it has one, or drop them here.',
+    'lt.jmx.lead': 'Already have a JMeter test plan? Choose the .jmx file, together with its CSV file if it has one, or drop them on this card.',
     'lt.jmx.pick': 'Import .jmx',
     'lt.jmx.done': ({ name, n }) => `Read from ${name}: ${n} request${n === 1 ? '' : 's'}. Check the form, then try it with 1 user.`,
     'lt.jmx.notes': 'To check, or not taken over',
@@ -138,7 +139,7 @@ addStrings({
     'lt.why.login': 'The server asks for a login or the session has expired. Check the test account, the Login menu and the order of the requests.',
     'lt.why.blocked': 'The server or its firewall refused the requests. Ask for the QA server to be allowed, then run the test again.',
     'lt.why.refused': 'The server did not accept the request. Check the method, parameters, headers and body.',
-    'lt.why.check': 'There was an answer, but not the one asked for under Check response or Take values. Click a failed request in the Sample requests tab to see the answer.',
+    'lt.why.check': 'There was an answer, but not the one asked for under Check response or Take values. Click a failed request in the All requests tab to see the answer.',
     'lt.why.timeout': 'The server did not answer in time. Try again with fewer users to find out how many it can take.',
     'lt.why.network': 'The connection failed before there was an answer. Check that the site is up and can be reached from the QA server.',
     'lt.why.few': ({ n }) => `This test had only ${n} request${n === 1 ? '' : 's'}, so one slow answer decides the result. Run it again with more loops, for example 10, to be more certain.`,
@@ -190,9 +191,9 @@ addStrings({
     'lt.ask.errors': 'What went wrong?',
     'lt.tab.errorsFine': 'no errors',
     'lt.tab.errorsBad': ({ pct }) => `${pct} of the requests`,
-    'lt.tab.samples': 'Sample requests',
+    'lt.tab.samples': 'All requests',
     'lt.ask.samples': 'What did the server answer?',
-    'lt.tab.samplesStatus': 'click one to see it in full',
+    'lt.tab.samplesStatus': ({ n }) => `${n} response${n === '1' ? '' : 's'} to open`,
     'lt.spread': 'From the fastest to the slowest answer',
     'lt.spreadLead': 'The time until the HTML or API answer has arrived, over all requests.',
     'lt.spread.min': 'Fastest',
@@ -211,9 +212,35 @@ addStrings({
     'lt.cols.all': 'All columns',
     'lt.cols.less': 'Fewer columns',
     'lt.errorsLead': 'Grouped by kind of error and request, the most common first.',
-    'lt.samples': 'Sample requests',
-    'lt.samplesLead': 'The first good answer to each request and its first failures, with the request, the response and the values taken (JMeter: View Results Tree).',
-    'lt.sampleWhen': ({ t: s, user }) => `at ${s} s · user #${user}`,
+    'lt.samples': 'All requests',
+    'lt.samplesLead': 'Every request that was sent, in the order the answers came. Click one for its response, the request and the values taken (JMeter: View Results Tree).',
+    'lt.log.open': 'View response',
+    'lt.log.notKept': 'not kept',
+    'lt.log.notKeptTitle': 'The room for responses was full. The first good answer to each request and the failures go first.',
+    'lt.log.room': ({ all, lines, responses }) => `${all === lines ? `All ${lines} requests are listed` : `${lines} of ${all} requests are listed`}; the response is kept for ${responses} of them. There is a limit so that the test itself is not slowed down.`,
+    'lt.log.few': 'This result is from before every request was kept: only a few examples can be opened. Run the test again to see them all.',
+    'lt.log.old': 'The server still runs the version before this list. Restart the dashboard, then run the test again.',
+    'lt.log.allSteps': 'All requests',
+    'lt.log.allUsers': 'All users',
+    'lt.log.user': ({ n }) => `User ${n}`,
+    'lt.log.result': 'Result',
+    'lt.log.all': 'All',
+    'lt.log.ok': 'OK',
+    'lt.log.fail': 'Failed',
+    'lt.log.none': 'No request matches this choice.',
+    'lt.log.page': ({ from, to, total }) => `${from}–${to} of ${total}`,
+    'lt.log.at': ({ i, total }) => `${i} of ${total} on this page`,
+    'lt.log.prev': 'Previous',
+    'lt.log.next': 'Next',
+    'lt.log.show': 'View requests',
+    'lt.log.col.t': 'Second',
+    'lt.log.col.user': 'User',
+    'lt.log.col.loop': 'Loop',
+    'lt.log.col.step': 'Request',
+    'lt.log.col.status': 'Status',
+    'lt.log.col.ms': 'Time',
+    'lt.log.col.bytes': 'Size',
+    'lt.log.col.response': 'Response',
     'lt.aggregate': 'Load time per page',
     'lt.col.url': 'Page or request',
     'lt.col.codes': 'Answers',
@@ -226,6 +253,9 @@ addStrings({
     'lt.errCol.count': 'Count',
     'lt.errCol.ofErrors': '% of errors',
     'lt.errCol.ofAll': '% of requests',
+    'lt.useAgain': 'Open in the form',
+    'lt.useAgainTitle': 'Fill the form with all URLs and settings of this test',
+    'lt.needSecret': ({ where }) => `${where}: type the password or token again where it says •••.`,
     'lt.history': 'Earlier load tests',
     'lt.noHistory': 'No earlier load tests on the server.',
     'lt.histItem': ({ users, s, p95, err }) => `${users} users · ${s} · p95 ${p95} · ${err} errors`,
@@ -284,10 +314,10 @@ addStrings({
     'err.load_csv_bad_column': ({ name }) => `The CSV column “${name}” cannot be a variable name (or appears twice): letters, digits and _ only, starting with a letter.`,
     'err.load_csv_too_many_rows': ({ max }) => `The CSV file can have at most ${max} rows.`,
     'err.load_try_busy': 'Other trial runs are going: try again in a few seconds.',
-    'err.load_sample_gone': 'This request is not kept.',
+    'err.load_sample_gone': 'The response of this request is not kept.',
   },
   id: {
-    'lt.jmx.lead': 'Sudah punya test plan JMeter? Pilih file .jmx, bersama file CSV-nya bila ada, atau tarik ke sini.',
+    'lt.jmx.lead': 'Sudah punya test plan JMeter? Pilih file .jmx, bersama file CSV-nya bila ada, atau tarik ke kartu ini.',
     'lt.jmx.pick': 'Import .jmx',
     'lt.jmx.done': ({ name, n }) => `Diambil dari ${name}: ${n} request. Periksa form ini, lalu coba dulu dengan 1 pengguna.`,
     'lt.jmx.notes': 'Perlu dicek, atau tidak ikut terbawa',
@@ -410,7 +440,7 @@ addStrings({
     'lt.why.login': 'Server meminta login, atau sesinya sudah habis. Periksa akun uji, menu Login, dan urutan request.',
     'lt.why.blocked': 'Server atau firewall-nya menolak request. Minta agar server QA diizinkan, lalu ulangi tes.',
     'lt.why.refused': 'Server tidak menerima request-nya. Periksa metode, parameter, header, dan body.',
-    'lt.why.check': 'Ada jawaban, tetapi tidak sesuai dengan yang diminta di Cek respons atau Ambil nilai. Klik request yang gagal di tab Contoh request untuk melihat jawabannya.',
+    'lt.why.check': 'Ada jawaban, tetapi tidak sesuai dengan yang diminta di Cek respons atau Ambil nilai. Klik request yang gagal di tab Semua request untuk melihat jawabannya.',
     'lt.why.timeout': 'Server tidak menjawab tepat waktu. Coba lagi dengan pengguna lebih sedikit untuk tahu berapa yang sanggup dilayani.',
     'lt.why.network': 'Koneksi gagal sebelum ada jawaban. Pastikan situsnya menyala dan bisa dibuka dari server QA.',
     'lt.why.few': ({ n }) => `Tes ini hanya ${n} request, jadi satu jawaban lambat sudah menentukan hasilnya. Ulangi dengan putaran lebih banyak, misalnya 10, supaya lebih pasti.`,
@@ -462,9 +492,9 @@ addStrings({
     'lt.ask.errors': 'Apa yang salah?',
     'lt.tab.errorsFine': 'tidak ada error',
     'lt.tab.errorsBad': ({ pct }) => `${pct} dari semua request`,
-    'lt.tab.samples': 'Contoh request',
+    'lt.tab.samples': 'Semua request',
     'lt.ask.samples': 'Apa jawaban servernya?',
-    'lt.tab.samplesStatus': 'klik satu untuk melihat isinya',
+    'lt.tab.samplesStatus': '{n} respons bisa dibuka',
     'lt.spread': 'Dari jawaban tercepat sampai paling lambat',
     'lt.spreadLead': 'Waktu sampai jawaban HTML atau API diterima, dari semua request.',
     'lt.spread.min': 'Tercepat',
@@ -483,9 +513,35 @@ addStrings({
     'lt.cols.all': 'Semua kolom',
     'lt.cols.less': 'Lebih sedikit kolom',
     'lt.errorsLead': 'Dikelompokkan per jenis error dan request, yang terbanyak di atas.',
-    'lt.samples': 'Contoh request',
-    'lt.samplesLead': 'Jawaban pertama yang berhasil untuk tiap request dan beberapa yang gagal, lengkap dengan request, respons, dan nilai yang diambil (JMeter: View Results Tree).',
-    'lt.sampleWhen': ({ t: s, user }) => `detik ${s} · pengguna #${user}`,
+    'lt.samples': 'Semua request',
+    'lt.samplesLead': 'Setiap request yang dikirim, urut sesuai jawabannya datang. Klik salah satu untuk melihat respons, request, dan nilai yang diambil (JMeter: View Results Tree).',
+    'lt.log.open': 'Lihat respons',
+    'lt.log.notKept': 'tidak disimpan',
+    'lt.log.notKeptTitle': 'Tempat untuk respons sudah penuh. Jawaban pertama yang berhasil untuk tiap request dan yang gagal didahulukan.',
+    'lt.log.room': ({ all, lines, responses }) => `${all === lines ? `Semua ${lines} request tercatat` : `${lines} dari ${all} request tercatat`}; responsnya disimpan untuk ${responses} request. Dibatasi supaya tesnya sendiri tidak melambat.`,
+    'lt.log.few': 'Hasil ini dari sebelum setiap request disimpan: hanya beberapa contoh yang bisa dibuka. Jalankan lagi tesnya untuk melihat semuanya.',
+    'lt.log.old': 'Server masih memakai versi sebelum daftar ini ada. Restart dashboard, lalu jalankan lagi tesnya.',
+    'lt.log.allSteps': 'Semua request',
+    'lt.log.allUsers': 'Semua pengguna',
+    'lt.log.user': 'Pengguna {n}',
+    'lt.log.result': 'Hasil',
+    'lt.log.all': 'Semua',
+    'lt.log.ok': 'Berhasil',
+    'lt.log.fail': 'Gagal',
+    'lt.log.none': 'Tidak ada request yang cocok dengan pilihan ini.',
+    'lt.log.page': '{from}–{to} dari {total}',
+    'lt.log.at': '{i} dari {total} di halaman ini',
+    'lt.log.prev': 'Sebelumnya',
+    'lt.log.next': 'Berikutnya',
+    'lt.log.show': 'Lihat request',
+    'lt.log.col.t': 'Detik',
+    'lt.log.col.user': 'Pengguna',
+    'lt.log.col.loop': 'Putaran',
+    'lt.log.col.step': 'Request',
+    'lt.log.col.status': 'Status',
+    'lt.log.col.ms': 'Waktu',
+    'lt.log.col.bytes': 'Ukuran',
+    'lt.log.col.response': 'Respons',
     'lt.aggregate': 'Load time per halaman',
     'lt.col.url': 'Halaman atau request',
     'lt.col.codes': 'Jawaban',
@@ -498,6 +554,9 @@ addStrings({
     'lt.errCol.count': 'Jumlah',
     'lt.errCol.ofErrors': '% dari error',
     'lt.errCol.ofAll': '% dari request',
+    'lt.useAgain': 'Buka di form',
+    'lt.useAgainTitle': 'Isi form dengan semua URL dan pengaturan tes ini',
+    'lt.needSecret': ({ where }) => `${where}: ketik ulang password atau token di bagian yang bertuliskan •••.`,
     'lt.history': 'Load test sebelumnya',
     'lt.noHistory': 'Belum ada load test di server.',
     'lt.histItem': ({ users, s, p95, err }) => `${users} pengguna · ${s} · p95 ${p95} · ${err} error`,
@@ -556,7 +615,7 @@ addStrings({
     'err.load_csv_bad_column': ({ name }) => `Kolom CSV “${name}” tidak bisa menjadi nama variabel (atau muncul dua kali): hanya huruf, angka, dan _, diawali huruf.`,
     'err.load_csv_too_many_rows': ({ max }) => `File CSV paling banyak ${max} baris.`,
     'err.load_try_busy': 'Ada percobaan lain yang sedang berjalan: coba lagi beberapa detik lagi.',
-    'err.load_sample_gone': 'Request ini tidak disimpan.',
+    'err.load_sample_gone': 'Respons request ini tidak disimpan.',
   },
 });
 
@@ -572,13 +631,19 @@ let limits = null;
 let pollTimer = null;
 let view = null;
 const JMX_MB = 5;
-let imported = null; // the last .jmx file: { name, count, notes, before, data }, to show and to undo
+let plans = null; // load tests saved per project; null until the server has answered
+let histProject = ''; // earlier results shown: '' all, '-' without a project, or the name of a project
+let filled = null; // what filled the form last: { jmx, title(), notes(), needs(), before, data }, to show and to undo
 let dataOpen = false; // the test data section stays closed until needed
 let consent = false; // never remembered: asked again for every test
 const form = loadForm();
 
+/** An empty form. `saved`: the saved test in it, { id, rev, print }; `draft`: a name for it until then. */
+function blankForm() {
+  return { v: 2, kind: 'requests', urls: '', sitemap: '', users: 5, rampSec: 1, loops: 1, infinite: false, durationSec: 60, pauseSec: 0, passSec: 1, passErrorPct: 1, saved: null, draft: '', scenario: scenarioState() };
+}
+
 function loadForm() {
-  const base = { v: 2, kind: 'requests', urls: '', sitemap: '', users: 5, rampSec: 1, loops: 1, infinite: false, durationSec: 60, pauseSec: 0, passSec: 1, passErrorPct: 1 };
   let saved = {};
   try {
     saved = JSON.parse(localStorage.getItem(FORM_KEY) || '{}') || {};
@@ -587,7 +652,7 @@ function loadForm() {
   }
   if (saved.v !== 2) saved = fromOldForm(saved);
   return {
-    ...base,
+    ...blankForm(),
     ...saved,
     kind: saved.kind === 'list' ? 'list' : 'requests',
     scenario: scenarioState(saved.scenario),
@@ -725,16 +790,18 @@ function updateBadge() {
 
 /** Read the history again. The list is filled in place: drawing the whole form would lose what is being typed. */
 function refreshHistory() {
-  api('/loadtests')
-    .then((res) => {
-      const same = JSON.stringify([res.tests, res.history]) === JSON.stringify([history, historyInfo]);
+  Promise.all([api('/loadtests'), api('/loadplans').catch(() => null)])
+    .then(([res, saved]) => {
+      const next = saved ? saved.plans : plans;
+      const same = JSON.stringify([res.tests, res.history, next]) === JSON.stringify([history, historyInfo, plans]);
       const first = !limits; // the form needs these
       history = res.tests;
+      plans = next;
       historyInfo = res.history || null;
       limits = res.limits;
       if (first && ctx.active() && !current) return draw();
       if (same) return;
-      if (current) view?.history && fillHistory(view.history);
+      if (current) view?.fillSaved();
       else fillSetup?.();
     })
     .catch(() => {});
@@ -866,8 +933,11 @@ function drawSetup() {
           criteria: { p95Ms: Math.round(Number(form.passSec) * 1000), errorPct: Number(form.passErrorPct) },
           consent,
           ...extras(),
+          form: plainForm(form), // to open it again from the result
+          saved: savedPlan()?.id,
         },
       });
+      keepSecrets(current.id, plainForm(form));
       consent = false;
       sessionStorage.setItem(SESSION_KEY, current.id);
       updateBadge();
@@ -902,6 +972,8 @@ function drawSetup() {
     const bad = badNumber();
     if (bad) return bad;
     if (!counted().steps) return { text: t('lt.needUrl'), input: what.querySelector(list ? 'textarea' : '.lt-step-url') };
+    const secret = openSecrets(form)[0];
+    if (secret) return { text: t('lt.needSecret', secret), input: secret.step === null ? what.querySelector('textarea') : what.querySelectorAll('.lt-step-url')[secret.step] };
     return badCriterion() || (consent ? null : { text: t('lt.needConsent'), input: box });
   }
 
@@ -920,26 +992,31 @@ function drawSetup() {
     missing.textContent = missingPart()?.text || '';
     missing.classList.remove('over');
     loginsNote.hidden = !usesLogins(list ? parseUrls(form.urls) : form.scenario.steps.map((s) => s.url));
-    if (attempt) attempt.button.disabled = !count.steps;
+    if (attempt) attempt.button.disabled = !count.steps || openSecrets(form).length > 0;
+    projects.update();
   }
 
-  const historyBox = el('div', { className: 'sc-history' });
-  fillSetup = () => fillHistory(historyBox);
-  fillSetup();
+  const projects = formProjects(redraw);
+  const results = historyCard();
+  fillSetup = () => (projects.fill(), results.fill());
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
-      importBar(redraw),
-      group,
-      what,
-      pass,
-      el('section', { className: 'sc-card sc-form lt-launch' }, [
-        consentRow,
-        el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [limitsNote, loginsNote]), attempt?.button, start]),
-        missing,
-        attempt?.box,
+      projects.library,
+      el('div', { className: 'lp-work' }, [
+        projects.bar,
+        filled ? filledNote(redraw) : null,
+        group,
+        what,
+        pass,
+        el('section', { className: 'sc-card sc-form lt-launch' }, [
+          consentRow,
+          el('div', { className: 'sc-foot' }, [el('div', { className: 'pf-foot-notes' }, [limitsNote, loginsNote]), attempt?.button, start]),
+          missing,
+          attempt?.box,
+        ]),
       ]),
-      el('section', { className: 'sc-card' }, [el('h3', { textContent: t('lt.history') }), historyBox]),
+      results.box,
     ]),
   );
   update();
@@ -947,51 +1024,54 @@ function drawSetup() {
 
 /* ---------- Import from JMeter ---------- */
 
-/** The bar above the form: choose or drop a .jmx file; after that what was read, and what was not. */
-function importBar(redraw) {
+/** The button to choose a .jmx file. `acceptDrop(box)` lets the tester drop the file on that box as well. */
+function importButton(redraw) {
   const file = el('input', { type: 'file', multiple: true, accept: '.jmx,.csv,.txt', hidden: true });
   file.addEventListener('change', async () => {
     const files = [...file.files];
     file.value = '';
     if (files.length && (await importJmx(files))) redraw();
   });
-  const pick = el('button', { type: 'button', className: 'btn small', textContent: t('lt.jmx.pick'), onclick: () => file.click() });
-  const bar = el('section', { className: 'lt-import' }, [el('p', {}, t('lt.jmx.lead')), pick, file]);
+  const button = el('button', { type: 'button', className: 'btn small ghost has-ico', title: t('lt.jmx.lead'), onclick: () => file.click() }, iconText('upload', t('lt.jmx.pick')));
   const isFile = (e) => e.dataTransfer?.types.includes('Files');
-  bar.addEventListener('dragover', (e) => {
-    if (!isFile(e)) return;
-    e.preventDefault();
-    bar.classList.add('over');
-  });
-  bar.addEventListener('dragleave', (e) => !bar.contains(e.relatedTarget) && bar.classList.remove('over'));
-  bar.addEventListener('drop', async (e) => {
-    if (!isFile(e)) return;
-    e.preventDefault();
-    bar.classList.remove('over');
-    if (await importJmx([...e.dataTransfer.files])) redraw();
-  });
-  if (!imported) return bar;
+  const acceptDrop = (box) => {
+    box.append(file);
+    box.addEventListener('dragover', (e) => {
+      if (!isFile(e)) return;
+      e.preventDefault();
+      box.classList.add('over');
+    });
+    box.addEventListener('dragleave', (e) => !box.contains(e.relatedTarget) && box.classList.remove('over'));
+    box.addEventListener('drop', async (e) => {
+      if (!isFile(e)) return;
+      e.preventDefault();
+      box.classList.remove('over');
+      if (await importJmx([...e.dataTransfer.files])) redraw();
+    });
+  };
+  return { button, acceptDrop };
+}
 
-  const { name, count, notes, before, data } = imported;
+/** What filled the form, what is still to check, and the way back to what was in it before. */
+function filledNote(redraw) {
+  const { jmx, title, notes, before, data } = filled;
   const undo = () => {
     Object.assign(form, before);
     setTestData(data);
-    imported = null;
+    filled = null;
     toast(t('lt.jmx.undone'), 'info');
     redraw();
   };
-  bar.append(
-    el('div', { className: 'lt-import-done', role: 'status' }, [
-      el('div', { className: 'sc-row' }, [
-        el('strong', { textContent: t('lt.jmx.done', { name, n: count }) }),
-        el('button', { type: 'button', className: 'btn small ghost', textContent: t('lt.jmx.undo'), onclick: undo }),
-        el('button', { type: 'button', className: 'btn small ghost', textContent: t('lt.jmx.close'), onclick: () => ((imported = null), redraw()) }),
-      ]),
-      notes.length ? el('h4', { textContent: t('lt.jmx.notes') }) : el('p', { className: 'sc-note', textContent: t('lt.jmx.clean') }),
-      notes.length ? el('ul', {}, notes.map((n) => el('li', { textContent: jmxNote(n) }))) : null,
+  const list = notes();
+  return el('section', { className: 'lt-filled', role: 'status' }, [
+    el('div', { className: 'sc-row' }, [
+      el('strong', { textContent: title() }),
+      el('button', { type: 'button', className: 'btn small ghost', textContent: t(jmx ? 'lt.jmx.undo' : 'lp.back'), onclick: undo }),
+      el('button', { type: 'button', className: 'btn small ghost', textContent: t('lt.jmx.close'), onclick: () => ((filled = null), redraw()) }),
     ]),
-  );
-  return bar;
+    list.length ? el('h4', { textContent: t(jmx ? 'lt.jmx.notes' : 'lp.check') }) : jmx ? el('p', { className: 'sc-note', textContent: t('lt.jmx.clean') }) : null,
+    list.length ? el('ul', {}, list.map((n) => el('li', { textContent: n }))) : null,
+  ]);
 }
 
 function jmxNote({ id, ...n }) {
@@ -1025,9 +1105,191 @@ async function importJmx(files) {
     }
     dataOpen = !testData();
   }
-  Object.assign(form, numbers, { kind: 'requests', scenario: scenarioState(scenario) });
-  imported = { name: plan.name, count: scenario.steps.length, notes, before, data };
+  Object.assign(form, numbers, { kind: 'requests', saved: null, draft: plan.name.replace(/\.[^.]*$/, ''), scenario: scenarioState(scenario) });
+  filled = { jmx: true, title: () => t('lt.jmx.done', { name: plan.name, n: scenario.steps.length }), notes: () => notes.map(jmxNote), needs: () => !!scenario.dataName && !testData(), before, data };
   return true;
+}
+
+/* ---------- Saved per project (load-projects.js) ---------- */
+
+/** The saved test in the form, as the server knows it now; null when there is none (any more). */
+const savedPlan = () => (form.saved && plans?.find((p) => p.id === form.saved.id)) || null;
+const projectNames = () => [...new Set((plans || []).map((p) => p.project))];
+/** The saved test a result belongs to: started from it, or saved from the result. */
+const planOf = (h) => plans?.find((p) => p.id === h.saved?.id || p.runs.includes(h.id)) || null;
+const projectOf = (h) => planOf(h)?.project || h.saved?.project || '';
+
+/** What the server left out of the form it keeps with a result stays in this browser. */
+const keepSecrets = (id, raw) => api(`/loadtest/${id}/form`).then((res) => rememberSecrets(id, raw, res.form)).catch(() => {});
+
+/** A form from the server as the form on screen has it, with the secrets this browser knows. */
+function formFrom(key, kept) {
+  const got = fillSecrets(key, kept);
+  const next = { ...blankForm(), ...got, scenario: scenarioState(got.scenario) };
+  for (const { step } of openSecrets(next)) if (step !== null) next.scenario.steps[step].open = true;
+  return next;
+}
+
+const isBlank = (f) => !(f.kind === 'list' ? parseUrls(f.urls).length : scenarioCount(f.scenario).steps);
+const isDirty = (f) => !!f.saved && f.saved.print !== formPrint(f);
+
+/** Puts another form on screen. It says so only when there is something to do about it: a part to fill in,
+ * or work that was not saved, which can be brought back. `always`: say what was opened anyway. */
+function fillForm(next, title, { cut = [], always = false } = {}) {
+  const lost = !isBlank(form) && (!savedPlan() || isDirty(form));
+  const before = structuredClone(form);
+  const data = testData();
+  const csv = next.kind === 'requests' ? next.scenario.dataName : '';
+  if (data && data.name !== csv) setTestData(null);
+  Object.assign(form, next);
+  if (csv && !testData()) dataOpen = true;
+  const notes = () => [
+    ...(cut.length ? [t('lp.note.cut', { list: cut.join(', ') })] : []),
+    ...openSecrets(form).map((s) => t('lp.note.secret', s)),
+    ...(csv && !testData() ? [t('lp.note.csv', { file: csv })] : []),
+  ];
+  const needs = () => notes().length > 0;
+  filled = always || lost || needs() ? { title, notes, needs, before, data } : null;
+  consent = false;
+  saveForm();
+}
+
+async function openPlan(p) {
+  const plan = await api(`/loadplans/${p.id}`);
+  const next = formFrom(plan.id, plan.form);
+  next.saved = { id: plan.id, rev: plan.rev, print: formPrint(next) };
+  fillForm(next, () => t('lp.opened', { what: planTitle(plan) }));
+}
+
+/** Every URL and setting of an earlier result, back in the form. */
+async function openResult(s) {
+  const { form: kept, cut } = await api(`/loadtest/${s.id}/form`);
+  const next = formFrom(s.id, kept);
+  const plan = planOf(s) && (await api(`/loadplans/${planOf(s).id}`).catch(() => null));
+  next.saved = plan ? { id: plan.id, rev: plan.rev, print: formPrint(formFrom(plan.id, plan.form)) } : null;
+  const what = `${plan ? planTitle(plan) : hostOf(s.origin, s.origin)} · ${timeLabel(s.createdAt)}`;
+  fillForm(next, () => t('lp.opened', { what }), { cut, always: true });
+  current = null;
+  sessionStorage.removeItem(SESSION_KEY);
+  updateBadge();
+  draw();
+  refreshHistory();
+  ctx.root.scrollTop = 0;
+}
+
+async function planSaved(plan) {
+  plans = (await api('/loadplans')).plans;
+  toast(t('lp.saved', { what: planTitle(plan) }), 'info');
+}
+
+/** After saving the form: it is the saved test from now on. */
+async function formSaved(plan, raw) {
+  rememberSecrets(plan.id, raw, plan.form);
+  form.saved = { id: plan.id, rev: plan.rev, print: formPrint(form) };
+  if (filled && !filled.needs()) filled = null; // saved: nothing left to say about where it came from
+  saveForm();
+  await planSaved(plan);
+}
+
+const siteOf = (url) => hostOf(fullUrl(url || ''), '');
+
+/** The dialog to save the form `raw` as a new test. The name and the project are filled in already: the
+ * project that has tests of this site, or else the site. */
+function askNewPlan(raw, { name = '', project = '', notes = [], onSave }) {
+  const urls = raw.kind === 'list' ? parseUrls(raw.urls) : raw.scenario.steps.map((s) => s.url.trim()).filter(Boolean);
+  const site = siteOf(urls[0]);
+  const base = name || t('lp.suggest', { n: urls.length, users: raw.users ?? '?' });
+  const taken = (x) => plans?.some((p) => p.name.toLowerCase() === x.toLowerCase());
+  let free = base;
+  for (let i = 2; taken(free); i++) free = `${base} (${i})`;
+  const length = raw.infinite ? { durationSec: raw.durationSec } : { loops: raw.loops };
+  askPlanName({
+    title: t('lp.saveTitle'),
+    value: { name: free, project: project || (site && plans?.find((p) => siteOf(p.first) === site)?.project) || site },
+    projects: projectNames(),
+    about: [t('lp.requests', { n: urls.length }), t('lp.users', { n: raw.users ?? '?' }), length.loops || length.durationSec ? lengthText(length) : ''].filter(Boolean).join(', '),
+    notes,
+    secrets: true,
+    onSave,
+  });
+}
+
+function formProjects(redraw) {
+  const done = () => (redraw(), refreshHistory());
+  const act = (fn) => async (...args) => {
+    try {
+      await fn(...args);
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+  const jmx = importButton(redraw);
+  const parts = formLibrary({
+    get: () => ({ plans, current: savedPlan(), dirty: isDirty(form), blank: isBlank(form), draft: form.draft }),
+    importButton: jmx.button,
+    lastRun: (p) => {
+      const h = history.find((x) => planOf(x)?.id === p.id && x.status !== 'running');
+      return h ? { time: timeLabel(h.createdAt), level: h.verdict || '', text: h.verdict ? t(`lt.histVerdict.${h.verdict}`) : '' } : null;
+    },
+    length: (p) => (p.loops || p.durationSec ? lengthText(p) : ''),
+    onOpen: act(async (p) => (await openPlan(p), redraw())),
+    onRename: (p) => askPlanName({ title: t('lp.rename'), value: p, projects: projectNames(), onSave: async (label) => (await planSaved(await api(`/loadplans/${p.id}`, { method: 'PUT', body: label })), done()) }),
+    onDelete: async (p) => {
+      await api(`/loadplans/${p.id}`, { method: 'DELETE' });
+      forgetSecrets(p.id);
+      if (form.saved?.id === p.id) form.draft = p.name;
+      plans = plans.filter((x) => x.id !== p.id);
+      done();
+    },
+    onSave: act(async () => {
+      const raw = plainForm(form);
+      const now = savedPlan();
+      const put = (force) => api(`/loadplans/${now.id}`, { method: 'PUT', body: { form: raw, base: form.saved.rev, force } });
+      const plan = await put(false).catch(async (err) => {
+        if (err.body?.code !== 'load_plan_conflict') throw err;
+        return (await askOverwritePlan(now.name)) ? put(true) : null;
+      });
+      if (!plan) return;
+      await formSaved(plan, raw);
+      done();
+    }),
+    onSaveAs: () => {
+      const raw = plainForm(form);
+      askNewPlan(raw, {
+        name: savedPlan()?.name || form.draft,
+        project: savedPlan()?.project,
+        onSave: async (label) => (await formSaved(await api('/loadplans', { method: 'POST', body: { ...label, form: raw } }), raw), done()),
+      });
+    },
+    onNew: () => {
+      fillForm(blankForm(), () => t('lp.emptied'));
+      redraw();
+      ctx.root.querySelector('.lt-step-url')?.focus();
+    },
+  });
+  jmx.acceptDrop(parts.library);
+  return parts;
+}
+
+/** Save the URLs and settings of a result, also one from before projects existed. */
+async function saveResult(s) {
+  const { form: kept, cut } = await api(`/loadtest/${s.id}/form`);
+  const raw = plainForm(formFrom(s.id, kept));
+  askNewPlan(raw, {
+    notes: cut.length ? [t('lp.cutNote', { list: cut.join(', ') })] : [],
+    onSave: async (label) => {
+      const plan = await api('/loadplans', { method: 'POST', body: { ...label, form: raw, run: s.id } });
+      rememberSecrets(plan.id, raw, plan.form);
+      // The form this test was started from is the saved test now.
+      if (!savedPlan() && formPrint(form) === formPrint(formFrom(plan.id, plan.form))) {
+        form.saved = { id: plan.id, rev: plan.rev, print: formPrint(form) };
+        saveForm();
+      }
+      await planSaved(plan);
+      view?.fillSaved();
+      refreshHistory();
+    },
+  });
 }
 
 /** Why a saved test did not pass, in a word or two. */
@@ -1038,12 +1300,31 @@ function histWhy(h) {
   return [failed.includes('p95') && h.p95 !== null ? t('lt.histWhy.slow') : '', failed.includes('errors') ? t('lt.histWhy.errors') : ''].filter(Boolean).join(', ');
 }
 
+/** The card with earlier results; with saved tests, a choice of project above it. */
+function historyCard() {
+  const box = el('div', { className: 'sc-history' });
+  const pick = el('select', { ariaLabel: t('lp.filter'), title: t('lp.filter'), onchange: () => ((histProject = pick.value), fillHistory(box)) });
+  let shown = '';
+  const fill = () => {
+    const names = projectNames();
+    if (histProject && histProject !== '-' && !names.includes(histProject)) histProject = '';
+    pick.hidden = !names.length;
+    const now = JSON.stringify([names, histProject]);
+    if (now !== shown) pick.replaceChildren(...[['', t('lp.all')], ...names.map((n) => [n, n]), ['-', t('lp.none')]].map(([value, textContent]) => el('option', { value, textContent, selected: value === histProject })));
+    shown = now;
+    fillHistory(box);
+  };
+  fill();
+  return { box: el('section', { className: 'sc-card' }, [el('div', { className: 'lt-head lp-hist-head' }, [el('h3', { className: 'has-ico' }, iconText('history', t('lt.history'))), pick]), box]), fill };
+}
+
 function fillHistory(box) {
+  const picked = histProject && plans?.length;
   historyList(box, {
-    items: history,
+    items: picked ? history.filter((h) => projectOf(h) === (histProject === '-' ? '' : histProject)) : history,
     activeId: current?.id,
     info: historyInfo,
-    empty: t('lt.noHistory'),
+    empty: t(picked && history.length ? 'lp.noResults' : 'lt.noHistory'),
     render: (h) => [
       el('strong', { textContent: h.origin }),
       el('small', { textContent: timeLabel(h.createdAt) }),
@@ -1051,7 +1332,8 @@ function fillHistory(box) {
       h.verdict && h.status !== 'running'
         ? el('small', { className: `bchk-chip ${h.verdict}`, textContent: [t(`lt.histVerdict.${h.verdict}`), h.verdict === 'fail' ? histWhy(h) : ''].filter(Boolean).join(': ') })
         : el('small', { textContent: h.status === 'running' ? '…' : h.status === 'done' ? '' : h.status === 'cancelled' ? t('lt.cancelled') : '!' }),
-    ],
+      planOf(h) || h.saved ? el('small', { className: 'lp-tag', textContent: planTitle(planOf(h) || h.saved) }) : null,
+    ].filter(Boolean),
     onOpen: (h) => ((view = null), load(h.id)),
     describe: (h) => `${hostOf(h.origin, h.origin)} · ${timeLabel(h.createdAt)}`,
     onDelete: async (h) => {
@@ -1071,7 +1353,7 @@ function fillHistory(box) {
 /* ---------- Results ---------- */
 
 const TABS = ['requests', 'chart', 'errors', 'samples'];
-const ui = { id: null, tab: 'requests', allCols: false, metric: 'meanMs', sort: null }; // sort: { key, up }, null = the order of the test
+const ui = { id: null, tab: 'requests', allCols: false, metric: 'meanMs', sort: null, log: { step: '', result: '', user: '', from: 0 } }; // sort: { key, up }, null = the order of the test; log: what the list of requests shows
 
 function statusText(s) {
   if (s.status === 'running' && s.loops) return t('lt.runningLoops', { done: s.loops.done, total: s.loops.total, s: s.elapsedSec, users: s.active });
@@ -1082,7 +1364,7 @@ function statusText(s) {
 }
 
 function buildResults(s) {
-  if (ui.id !== s.id) Object.assign(ui, { id: s.id, tab: s.endpoints.length > 1 ? 'requests' : 'chart', sort: null });
+  if (ui.id !== s.id) Object.assign(ui, { id: s.id, tab: s.endpoints.length > 1 ? 'requests' : 'chart', sort: null, log: { step: '', result: '', user: '', from: 0 } });
   const cancel = el('button', { type: 'button', className: 'btn small', textContent: t('sc.cancel') });
   cancel.addEventListener('click', async () => {
     cancel.disabled = true;
@@ -1105,6 +1387,19 @@ function buildResults(s) {
     iconText('play', t('lt.new')),
   );
   const report = reportButton(() => loadReport(current));
+  const busy = (fn) => async (e) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    try {
+      await fn(current);
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      b.disabled = false;
+    }
+  };
+  const useAgain = el('button', { type: 'button', className: 'btn', textContent: t('lt.useAgain'), title: t('lt.useAgainTitle'), onclick: busy(openResult) });
+  const savePlan = el('button', { type: 'button', className: 'btn', textContent: t('lp.saveResult'), onclick: busy(saveResult) });
   const exportLink = (name) => el('a', { className: 'btn small ghost sc-export', href: `/api/loadtest/${s.id}/${name}.csv`, textContent: t('sc.exportCsv'), title: t('sc.exportTitle', { name: `${name}.csv` }), download: '' });
   const div = (className) => el('div', { className });
 
@@ -1116,11 +1411,12 @@ function buildResults(s) {
       [s.config.loops ? 'repeat' : 'clock', lengthText(s.config)],
       ['history', timeLabel(s.createdAt)],
     ],
-    actions: [cancel, report, again],
+    actions: [cancel, report, savePlan, useAgain, again],
   });
   const verdict = div('lt-verdict-box');
   const hints = div('lt-hints');
-  hero.box.append(verdict, hints);
+  const inPlan = el('p', { className: 'lp-tag' });
+  hero.box.append(inPlan, verdict, hints);
   const tiles = div('rs-tiles');
 
   /* The details, one tab each */
@@ -1131,7 +1427,7 @@ function buildResults(s) {
   const metrics = el('div', { className: 'sc-actions lt-metrics' });
   const table = div('pf-table-wrap');
   const errors = div('pf-table-wrap');
-  const samples = div('lt-sample-list');
+  const samples = div('lt-log');
   const allCols = el('button', {
     type: 'button',
     className: 'btn small ghost',
@@ -1149,11 +1445,19 @@ function buildResults(s) {
     chart: panelCard('chart', t('lt.spread'), t('lt.spreadLead'), [exportLink('timeline')], [spread, charts]),
     requests: panelCard('requests', t('lt.aggregate'), s.endpoints.length > 1 ? `${t('lt.aggregateLead')} ${t('lt.sortHint')}` : t('lt.aggregateLead'), [allCols, exportLink('aggregate')], [metrics, graph, table]),
     errors: panelCard('errors', t('lt.errors'), t('lt.errorsLead'), [exportLink('errors')], [errors]),
-    samples: panelCard('samples', t('lt.samples'), t('lt.samplesLead'), [], [samples]),
+    samples: panelCard('samples', t('lt.samples'), t('lt.samplesLead'), [exportLink('requests')], [samples]),
   };
 
-  const historyBox = el('div', { className: 'sc-history' });
-  view = { id: s.id, lang: getLang(), hero, cancel, again, report, hints, verdict, tiles, tabs, panels, spread, charts, graph, metrics, table, allCols, errors, samples, history: historyBox, sig: {} };
+  const results = historyCard();
+  const fillSaved = () => {
+    const plan = planOf(s) || s.saved;
+    inPlan.hidden = !plan;
+    if (plan) inPlan.replaceChildren(...iconText('folder', planTitle(plan)));
+    savePlan.hidden = !!planOf(s) || !plans;
+    results.fill();
+  };
+  fillSaved();
+  view = { id: s.id, lang: getLang(), hero, cancel, again, useAgain, report, hints, verdict, tiles, tabs, panels, spread, charts, graph, metrics, table, allCols, errors, samples, fillSaved, sig: {} };
   ctx.root.replaceChildren(
     el('div', { className: 'sc' }, [
       ctx.header(t('lt.lead')),
@@ -1161,10 +1465,9 @@ function buildResults(s) {
       tiles,
       tabs,
       ...Object.values(panels),
-      el('section', { className: 'sc-card' }, [el('h3', { className: 'has-ico' }, iconText('history', t('lt.history'))), historyBox]),
+      results.box,
     ]),
   );
-  fillHistory(historyBox);
   // The charts are drawn for the width they get, so their text is never stretched.
   const v = view;
   const resized = new ResizeObserver(() => {
@@ -1200,6 +1503,7 @@ function drawResults() {
   });
   v.cancel.hidden = !running;
   v.again.hidden = running;
+  v.useAgain.hidden = running;
   v.report.hidden = running || !s.total.requests;
 
   const quit = s.gaveUp?.users || [];
@@ -1219,15 +1523,11 @@ function drawResults() {
   fillGraph(v, s);
   fillTable(v, s);
   const answered = s.total.requests > 0;
-  v.errors.replaceChildren(s.errors?.length ? errorsTable(s) : answered ? emptyNote('check', t('lt.res.noErrors')) : emptyNote('clock', t('lt.res.nothing')));
-  const sampleSig = `${s.samples?.length}|${s.status}`;
-  if (v.sig.samples !== sampleSig) {
-    v.sig.samples = sampleSig;
-    v.samples.replaceChildren(...(s.samples?.length ? sampleRows(s) : [emptyNote('clock', t('lt.res.nothing'))]));
-  }
+  v.errors.replaceChildren(s.errors?.length ? errorsTable(s, s.log && ((step) => showLog({ step: String(step), result: 'fail' }))) : answered ? emptyNote('check', t('lt.res.noErrors')) : emptyNote('clock', t('lt.res.nothing')));
+  fillLog(v, s);
 }
 
-/** Everything but the sample requests (they hold what was sent and answered), for saveReport(). */
+/** Everything but the list of requests (it holds what was sent and answered), for saveReport(). */
 function loadReport(s) {
   const requests = [graphView(s, 1080, ui.metric), aggregateTable(s, { all: true })];
   return {
@@ -1320,7 +1620,7 @@ function fillTabs(v, s) {
       level: !requests ? '' : !errors ? 'good' : tooMany ? 'poor' : 'fair',
       status: !requests ? wait : errors ? t('lt.tab.errorsBad', { pct: pct(s.total.errorRate) }) : t('lt.tab.errorsFine'),
     },
-    samples: { n: s.samples?.length || 0, status: s.samples?.length ? t('lt.tab.samplesStatus') : wait },
+    samples: { n: s.log?.lines || 0, status: s.log?.lines ? t('lt.tab.samplesStatus', { n: int(s.log.responses) }) : wait },
   };
   const sig = JSON.stringify([ui.tab, info]);
   if (v.sig.tabs === sig) return;
@@ -1443,7 +1743,7 @@ function lineChart(s, W, { title, series, fmt, limit = null }) {
   return wrap;
 }
 
-/* ---------- Per step (JMeter's Aggregate Report), errors, sample requests ---------- */
+/* ---------- Per step (JMeter's Aggregate Report), errors, every request ---------- */
 
 function codesText(codes) {
   return Object.entries(codes || {})
@@ -1600,13 +1900,14 @@ function graphView(s, room, metric) {
   return el('figure', { className: 'lt-chart lt-graph' }, [el('figcaption', {}, [title, limit === null ? null : el('span', { className: 'lt-graph-limit' }, [el('i'), t('lt.chart.limit', { limit: ms(limit) })])]), el('div', { className: 'lt-graph-scroll' }, plot)]);
 }
 
-function errorsTable(s) {
+function errorsTable(s, open = null) {
   const head = el('tr', {}, [
     el('th', { textContent: t('lt.errCol.type') }),
     el('th', { textContent: t('lt.errCol.step') }),
     el('th', { className: 'num', textContent: t('lt.errCol.count') }),
     el('th', { textContent: t('lt.errCol.ofErrors') }),
     el('th', { className: 'num', textContent: t('lt.errCol.ofAll') }),
+    open ? el('th') : null,
   ]);
   const rows = s.errors.map((e) =>
     el('tr', {}, [
@@ -1615,25 +1916,133 @@ function errorsTable(s) {
       el('td', { className: 'num', textContent: int(e.count) }),
       barCell(pct(e.ofErrors), e.ofErrors, null, 'fail'),
       el('td', { className: 'num', textContent: pct(e.ofAll) }),
+      open ? el('td', { className: 'num' }, el('button', { type: 'button', className: 'btn small ghost', textContent: t('lt.log.show'), onclick: () => open(e.step) })) : null,
     ]),
   );
   return el('table', { className: 'sc-table lt-table' }, [el('thead', {}, head), el('tbody', {}, rows)]);
 }
 
-function sampleRows(s) {
-  const open = async (n) => {
+/* ---------- Every request, with its response (JMeter's View Results Tree) ---------- */
+
+const LOG_PAGE = 100;
+
+/** Open the list on these requests only, such as the failed ones of one step. */
+function showLog(only) {
+  Object.assign(ui, { tab: 'samples', log: { step: '', result: '', user: '', from: 0, ...only } });
+  drawResults();
+  view.panels.samples.scrollIntoView({ block: 'nearest' });
+}
+
+/** The list is asked for apart from the results, a page at a time: when it is on the screen and there is something new. */
+function fillLog(v, s) {
+  if (!s.log) return v.samples.replaceChildren(emptyNote('alert', t('lt.log.old')));
+  if (!s.log.lines) return v.samples.replaceChildren(emptyNote('clock', t('lt.res.nothing')));
+  if (ui.tab !== 'samples') return;
+  if (!v.log || !v.samples.contains(v.log.table)) buildLog(v, s);
+  const { lines, responses } = s.log;
+  const full = lines === s.total.requests && responses === lines;
+  v.log.note.hidden = full;
+  v.log.note.textContent = full ? '' : s.log.few ? t('lt.log.few') : t('lt.log.room', { all: int(s.total.requests), lines: int(lines), responses: int(responses) });
+  const sig = JSON.stringify([ui.log, lines, s.status]);
+  if (v.sig.log === sig || v.log.busy) return;
+  v.sig.log = sig;
+  v.log.busy = true;
+  api(`/loadtest/${s.id}/requests?${new URLSearchParams({ ...ui.log, limit: LOG_PAGE })}`)
+    .then((found) => view === v && drawLog(v, s, found))
+    .catch((err) => {
+      if (view === v) v.log.table.replaceChildren(emptyNote('alert', err.message));
+    })
+    .finally(() => {
+      v.log.busy = false;
+      if (view === v && current?.id === s.id) fillLog(v, current); // another choice, or more requests since
+    });
+}
+
+function buildLog(v, s) {
+  const choose = (change) => {
+    Object.assign(ui.log, { from: 0 }, change);
+    marks();
+    fillLog(v, current);
+  };
+  const select = (key, all, options) =>
+    el('select', { ariaLabel: all, onchange: (e) => choose({ [key]: e.target.value }) }, [['', all], ...options].map(([value, textContent]) => el('option', { value, textContent, selected: value === ui.log[key] })));
+  const results = ['', 'ok', 'fail'].map((r) => el('button', { type: 'button', textContent: t(`lt.log.${r || 'all'}`), onclick: () => choose({ result: r }) }));
+  const marks = () => results.forEach((b, i) => (b.ariaPressed = String(['', 'ok', 'fail'][i] === ui.log.result)));
+  marks();
+  const page = (by) => () => {
+    ui.log.from = Math.max(0, ui.log.from + by * LOG_PAGE);
+    fillLog(v, current);
+  };
+  const prev = el('button', { type: 'button', className: 'btn small ghost', textContent: `← ${t('lt.log.prev')}`, onclick: page(-1) });
+  const next = el('button', { type: 'button', className: 'btn small ghost', textContent: `${t('lt.log.next')} →`, onclick: page(1) });
+  const place = el('span', { className: 'sc-note' });
+  v.log = { note: el('p', { className: 'sc-note' }), table: el('div', { className: 'pf-table-wrap' }), prev, next, place, pager: el('div', { className: 'lt-log-pager' }, [prev, place, next]), busy: false };
+  v.sig.log = null;
+  v.samples.replaceChildren(
+    el('div', { className: 'lt-log-bar' }, [
+      el('div', { className: 'sc-modes', role: 'group', ariaLabel: t('lt.log.result') }, results),
+      s.endpoints.length > 1 ? select('step', t('lt.log.allSteps'), s.endpoints.map((e) => [String(e.i), stepTitle(s.config, e.i)])) : null,
+      s.config.users > 1 ? select('user', t('lt.log.allUsers'), Array.from({ length: s.config.users }, (_, i) => [String(i + 1), t('lt.log.user', { n: i + 1 })])) : null,
+    ]),
+    v.log.note,
+    v.log.table,
+    v.log.pager,
+  );
+}
+
+function drawLog(v, s, { total, rows }) {
+  const L = v.log;
+  const from = ui.log.from;
+  L.pager.hidden = total <= LOG_PAGE;
+  L.place.textContent = t('lt.log.page', { from: int(from + 1), to: int(from + rows.length), total: int(total) });
+  L.prev.disabled = from === 0;
+  L.next.disabled = from + rows.length >= total;
+  if (!rows.length) return L.table.replaceChildren(emptyNote('clock', t('lt.log.none')));
+  // While the test runs the first page soon stays the same: leave it, and the place of the reader in it.
+  const sig = JSON.stringify([ui.log, rows]);
+  if (L.shown === sig && L.table.querySelector('table')) return;
+  L.shown = sig;
+  const scenario = s.mode === 'scenario';
+  const num = (text) => el('td', { className: 'num', textContent: text });
+  const head = ['#', t('lt.log.col.t'), t('lt.log.col.user'), scenario ? t('lt.log.col.loop') : null, [t('lt.log.col.step')], [t('lt.log.col.status')], t('lt.log.col.ms'), t('lt.log.col.bytes'), t('lt.log.col.response')];
+  const opened = rows.filter((x) => x.kept);
+  const body = rows.map((x) => {
+    const open = x.kept ? () => openRequest(s, opened, opened.indexOf(x)) : null;
+    return el('tr', { className: open ? '' : 'lt-log-off', onclick: open }, [
+      num(int(x.n + 1)),
+      num(dec(x.t)),
+      num(int(x.user)),
+      scenario ? num(int(x.iteration)) : null,
+      el('td', { className: 'lt-req' }, [stepTitle(s.config, x.step), x.fail && x.fail !== String(x.status) ? el('small', { className: 'lt-err', textContent: failText(s.config, x.step, x.fail) }) : null]),
+      el('td', { className: 'lt-log-status' }, [okChip(x), x.ok && x.status ? ` ${x.status}` : '']),
+      num(ms(x.ms)),
+      num(x.bytes ? bytesText(x.bytes) : '–'),
+      el('td', { className: 'num' }, open ? el('button', { type: 'button', className: 'btn small ghost lt-log-open', textContent: t('lt.log.open') }) : el('small', { className: 'sc-note', textContent: t('lt.log.notKept'), title: s.log.few ? '' : t('lt.log.notKeptTitle') })),
+    ]);
+  });
+  L.table.replaceChildren(
+    el('table', { className: 'sc-table lt-table lt-log-table' }, [el('thead', {}, el('tr', {}, head.filter(Boolean).map((h) => (Array.isArray(h) ? el('th', { textContent: h[0] }) : el('th', { className: 'num', textContent: h }))))), el('tbody', {}, body)]),
+  );
+}
+
+/** One request in a dialog, with the ones before and after it in the list a click away. */
+function openRequest(s, list, i) {
+  const m = sampleModal(s.config);
+  const at = el('span', { className: 'sc-note' });
+  const prev = el('button', { type: 'button', className: 'btn small ghost', textContent: `← ${t('lt.log.prev')}`, onclick: () => go(i - 1) });
+  const next = el('button', { type: 'button', className: 'btn small ghost', textContent: `${t('lt.log.next')} →`, onclick: () => go(i + 1) });
+  if (list.length > 1) m.dialog.append(el('div', { className: 'lt-log-pager lt-log-nav' }, [prev, at, next]));
+  const go = async (to) => {
+    i = to;
+    prev.disabled = i === 0;
+    next.disabled = i === list.length - 1;
+    at.textContent = t('lt.log.at', { i: int(i + 1), total: int(list.length) });
     try {
-      openSample(await api(`/loadtest/${s.id}/sample/${n}`), s.config);
+      const sample = await api(`/loadtest/${s.id}/sample/${list[to].n}`);
+      if (i === to) m.show(sample);
     } catch (err) {
-      toast(err.message);
+      if (i === to) m.body.replaceChildren(emptyNote('alert', err.message));
     }
   };
-  return s.samples.map((x) =>
-    el('button', { type: 'button', className: 'lt-sample', title: t('ls.open'), onclick: () => open(x.n) }, [
-      okChip(x),
-      el('span', { className: 'lt-sample-what' }, [el('strong', { textContent: stepTitle(s.config, x.step) }), x.fail ? el('small', { className: 'lt-err', textContent: failText(s.config, x.step, x.fail) }) : null]),
-      el('small', { textContent: [x.status ? `HTTP ${x.status}` : '', x.ms === null ? '' : ms(x.ms), t('lt.sampleWhen', { t: dec(x.t), user: x.user })].filter(Boolean).join(' · ') }),
-      icon('next'),
-    ]),
-  );
+  go(i);
 }

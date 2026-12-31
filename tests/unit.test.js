@@ -18,6 +18,9 @@ import { isStagingHost, classifyLink, createLinkChecker, isUnsafeLink } from '..
 import { crawlTarget, siteKey, mergeLinks, securityLevel } from '../server/sitecheck.js';
 import { overLimits, medianRun, regressions, metricValues, LIMITS } from '../server/perf.js';
 import { newStats, record, mergeStats, percentile, statsView, stopReason, planFrom, encodeStats, decodeStats, verdictOf, contentTypeFor, LOAD_LIMITS } from '../server/loadtest.js';
+import { cleanForm, formOfRun, formToKeep } from '../server/load-plans.js';
+import { fillSecrets, formPrint, maskedParts, openSecrets, plainForm, secretsOf, withSecrets } from '../public/load-projects.js';
+import { LOG, createLog, decodeLines, encodeLines, findLines } from '../server/load-log.js';
 import { explainVerdict, errorKind } from '../public/load-verdict.js';
 import { ADVICE_STRINGS, ADVICE_KEYS, groupLinks, securityAdvice, headerSnippet, seoAdvice, robotsAdvice, sitemapAdvice, a11yAdvice } from '../public/site-advice.js';
 import { securityScore, seoScore, a11yScore, scoreLevel } from '../public/site-score.js';
@@ -726,6 +729,7 @@ test('masking: passwords, tokens and session cookies are never shown, ${variable
   assert.equal(maskText('email=${email}&password=${password}'), 'email=${email}&password=${password}', 'a reference, not a secret');
   assert.equal(maskText('https://x.test/cb?q=a&token=zzz'), `https://x.test/cb?q=a&token=${MASK}`);
   assert.equal(maskText('spin=1&pinned=2&pin=3'), `spin=1&pinned=2&pin=${MASK}`);
+  assert.equal(maskText('<meta content="t1" name="csrf-token"><input name=\'_token\' value=\'t2\'><input name="q" value="tea">'), `<meta content="${MASK}" name="csrf-token"><input name='_token' value="${MASK}"><input name="q" value="tea">`);
   assert.deepEqual(maskHeaders({ authorization: 'Bearer x', 'x-xsrf-token': '${xsrf}', 'x-api-key': 'k', accept: 'a' }), { authorization: MASK, 'x-xsrf-token': '${xsrf}', 'x-api-key': MASK, accept: 'a' });
   assert.deepEqual(maskResponseHeaders({ 'set-cookie': ['sid=abc; Path=/; HttpOnly', 'lang=id'], 'content-type': 'text/html' }), { 'set-cookie': [`sid=${MASK}; Path=/; HttpOnly`, `lang=${MASK}`], 'content-type': 'text/html' });
   assert.equal(shownValue('password', 'x'), MASK);
@@ -1355,4 +1359,90 @@ test('addresses checked before: one line each, newest first, found by any part o
   assert.deepEqual(find('('), []);
   assert.deepEqual(markParts('https://a.test/', 'A.te'), [['https://', false], ['a.te', true], ['st/', false]]);
   assert.deepEqual(markParts('https://a.test/', ''), [['https://a.test/', false]]);
+});
+
+test('requests of a load test: room for the failures and for the first answer to each step, a page at a time', () => {
+  const line = (step, fail = null) => ({ t: 1, user: 1 + (step % 2), iteration: 1, step, fail, status: fail ? 500 : 200, ms: 5, bytes: 10 });
+  const answer = (size = 10) => ({ raw: Buffer.alloc(size), request: { body: '' }, decoded: 'left out' });
+  const log = createLog(3);
+  for (let i = 0; i < LOG.okResponses + 50; i++) log.add(line(0), answer());
+  assert.equal(log.kept.size, LOG.okResponses);
+  assert.deepEqual([log.wants(0, 200), log.wants(0, 500), log.wants(1, 200)], [false, true, true]);
+  log.add(line(1), answer());
+  assert.ok(log.kept.has(log.lines.length - 1), 'the first good answer to a step always');
+  for (let i = 0; i < LOG.responses; i++) log.add(line(2, '500'), answer());
+  assert.equal(log.kept.size, LOG.responses, 'failures up to the whole room');
+  log.add(line(2), answer());
+  assert.ok(log.kept.has(log.lines.length - 1));
+  assert.equal(log.kept.get(0).decoded, undefined);
+
+  const big = createLog(1);
+  const sent = answer(LOG.perResponse + 5);
+  for (let i = 0; i * LOG.perResponse <= LOG.okBytes; i++) big.add(line(0), sent);
+  assert.deepEqual([big.kept.get(0).raw.length, big.kept.get(0).truncated, big.wants(0, 200), big.wants(0, 404)], [LOG.perResponse, true, false, true]);
+  assert.equal(sent.raw.length, LOG.perResponse + 5, 'the answer itself is left as it is');
+
+  const many = createLog(2);
+  for (let i = 0; i < LOG.okLines + 10; i++) many.add(line(0), answer());
+  many.add(line(0, 'timeout'), answer());
+  many.add(line(1), answer());
+  assert.equal(many.lines.length, LOG.okLines + 2, 'full for good answers, not for a failure or a new step');
+
+  const lines = [line(0), line(1, 'timeout'), line(2), { ...line(1), at: [0, 7] }, { ...line(0, 'bad_url'), status: null, ms: null }];
+  assert.deepEqual(decodeLines(JSON.parse(JSON.stringify(encodeLines(lines)))), lines);
+  const found = (q) => findLines(lines, q, (x) => !!x.at).rows.map((x) => x.n);
+  assert.deepEqual([found({}), found({ step: '1' }), found({ result: 'fail' }), found({ result: 'ok', user: '2' }), found({ step: '', from: '1', limit: '2' })], [[0, 1, 2, 3, 4], [1, 3], [1, 4], [3], [1, 2]]);
+  assert.equal(findLines(lines, { from: '9' }).total, 5);
+  assert.deepEqual(findLines(lines, { step: '1' }, (x) => !!x.at).rows.map((x) => x.kept), [false, true]);
+});
+
+/* ---------- Load tests saved per project ---------- */
+
+const planStep = (over) => ({ name: '', method: 'GET', url: '', once: false, follow: true, params: [], headers: '', body: '', extract: [], assert: [], ...over });
+const planForm = (steps, over) => ({ kind: 'requests', users: '5', rampSec: 1, loops: 2, infinite: false, durationSec: 60, pauseSec: 0, passSec: 1, passErrorPct: 1, urls: '', sitemap: '', ...over, scenario: { onError: 'continue', dataMode: 'user', dataName: '', steps: steps.map(planStep) } });
+
+test('a saved load test keeps every setting, and no passwords or tokens', () => {
+  const raw = plainForm(
+    planForm([
+      { url: 'https://a.test/?api_key=k-1', params: [{ name: 'q', value: 'x' }, { name: 'token', value: 'p-1' }] },
+      { method: 'POST', url: '/login', once: true, headers: 'Authorization: Bearer h-1\nX-Shop: 7', body: '{"user":"u","password":"b-1"}', extract: [{ name: 'token', from: 'json', expr: '$.t', pick: 'random', fallback: 'f-1' }], assert: [{ type: 'status', value: '2xx' }] },
+      { url: '/me', headers: 'Authorization: Bearer ${token}' },
+    ]),
+  );
+  const kept = cleanForm({ ...raw, extra: 'x' });
+  assert.doesNotMatch(JSON.stringify(kept), /[kphbf]-1|"extra"/);
+  assert.equal(kept.users, 5);
+  const [first, login, me] = kept.scenario.steps;
+  assert.deepEqual(first.params, [{ name: 'q', value: 'x' }, { name: 'token', value: MASK }]);
+  assert.equal(login.headers, `Authorization: ${MASK}\nX-Shop: 7`);
+  assert.deepEqual([login.once, login.assert, login.extract[0].pick], [true, [{ type: 'status', value: '2xx' }], 'random']);
+  assert.equal(me.headers, 'Authorization: Bearer ${token}', 'a reference is not a secret');
+
+  // The browser that saved it knows what is behind the •••; another one is told where they are.
+  const secrets = secretsOf(raw, kept);
+  assert.equal(secrets.length, maskedParts(kept).length);
+  assert.equal(formPrint(withSecrets(kept, secrets)), formPrint(raw));
+  assert.deepEqual(openSecrets(kept).map((s) => s.step), [0, 1]);
+  assert.deepEqual(openSecrets(fillSecrets('unknown', kept)).map((s) => s.step), [0, 1]);
+  // Somebody else changed that request since: an old password is not put in the new text.
+  const changed = structuredClone(kept);
+  changed.scenario.steps[1].headers = `Cookie: ${MASK}`;
+  assert.equal(withSecrets(changed, secrets).scenario.steps[1].headers, `Cookie: ${MASK}`);
+  // Saved again with a ••• nobody filled in: what was known stays known.
+  assert.deepEqual(secretsOf(kept, kept, secrets), secrets);
+
+  assert.throws(() => cleanForm(planForm([{}])), { code: 'load_plan_empty' });
+  assert.equal(formToKeep(planForm([{}])), null, 'never a reason not to run the test');
+});
+
+test('the form of a result: as it was filled in, or put together from what was sent', () => {
+  const form = cleanForm(planForm([{ url: 'https://a.test/' }]));
+  assert.deepEqual(formOfRun({ form }), { form, cut: [] });
+  const plan = { mode: 'scenario', users: 7, rampSec: 3, loops: null, durationSec: 90, thinkMs: 1500, onError: 'next', criteria: { p95Ms: 2500, errorPct: 5 }, data: { name: 'users.csv', mode: 'iteration' } };
+  const old = formOfRun({ plan: { ...plan, steps: [{ name: 'A', method: 'GET', url: 'https://a.test/', headers: {} }, { name: 'B', method: 'POST', url: 'https://a.test/b', headers: { 'x-a': '1', 'x-b': '2' }, body: 'x'.repeat(500), extract: [], assert: [] }] } });
+  assert.deepEqual(old.cut, [2], 'the rest of that body is gone');
+  assert.deepEqual([old.form.users, old.form.rampSec, old.form.infinite, old.form.durationSec, old.form.pauseSec, old.form.passSec, old.form.passErrorPct], [7, 3, true, 90, 1.5, 2.5, 5]);
+  assert.deepEqual([old.form.scenario.onError, old.form.scenario.dataMode, old.form.scenario.dataName, old.form.scenario.steps[1].headers], ['next', 'iteration', 'users.csv', 'x-a: 1\nx-b: 2']);
+  const list = formOfRun({ plan: { ...plan, mode: 'list', loops: 4, steps: ['/', '/b'].map((p) => ({ method: 'GET', url: `https://a.test${p}` })) } }).form;
+  assert.deepEqual([list.kind, list.urls, list.loops, list.infinite], ['list', 'https://a.test/\nhttps://a.test/b', 4, false]);
 });
