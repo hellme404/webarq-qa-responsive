@@ -116,13 +116,14 @@ addStrings({
     'ls.s.request': 'Request',
     'ls.s.redirects': 'Redirects',
     'ls.s.response': 'Response',
+    'ls.s.headers': 'Response headers',
     'ls.s.vars': 'Values taken',
     'ls.s.meta': ({ user, iteration, t: sec }) => `User ${user} · loop ${iteration} · second ${sec}`,
     'ls.s.noBody': 'No body.',
     'ls.s.binary': 'Not text (an image, a file): not shown.',
     'ls.s.notKept': 'The body of this response was not kept.',
     'ls.s.undecodable': 'The body could not be decompressed.',
-    'ls.s.truncated': 'Shortened: the first 8,000 characters. Passwords, tokens and session cookies are shown as •••.',
+    'ls.s.truncated': 'Shortened: only the start of this response is kept. Passwords, tokens and session cookies are shown as •••.',
     'ls.s.masked': 'Passwords, tokens and session cookies are shown as •••.',
     'ls.s.final': 'Final URL',
     'ls.s.notSent': 'Not sent.',
@@ -235,13 +236,14 @@ addStrings({
     'ls.s.request': 'Request',
     'ls.s.redirects': 'Redirect',
     'ls.s.response': 'Respons',
+    'ls.s.headers': 'Header respons',
     'ls.s.vars': 'Nilai yang diambil',
     'ls.s.meta': ({ user, iteration, t: sec }) => `Pengguna ${user} · putaran ${iteration} · detik ${sec}`,
     'ls.s.noBody': 'Tanpa body.',
     'ls.s.binary': 'Bukan teks (gambar, file): tidak ditampilkan.',
     'ls.s.notKept': 'Body respons ini tidak disimpan.',
     'ls.s.undecodable': 'Body tidak bisa didekompresi.',
-    'ls.s.truncated': 'Dipotong: 8.000 karakter pertama. Password, token, dan cookie sesi ditampilkan sebagai •••.',
+    'ls.s.truncated': 'Dipotong: hanya bagian awal respons ini yang disimpan. Password, token, dan cookie sesi ditampilkan sebagai •••.',
     'ls.s.masked': 'Password, token, dan cookie sesi ditampilkan sebagai •••.',
     'ls.s.final': 'URL akhir',
     'ls.s.notSent': 'Tidak dikirim.',
@@ -354,7 +356,7 @@ function csvPreview(text) {
 
 const varRef = (name) => `\${${name}}`;
 /** Bytes of one response: B, KB or MB (sizeText of dom.js counts in MB, for screenshots). */
-const bytesText = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
+export const bytesText = (n) => (n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`);
 
 /* ---------------- Editor ---------------- */
 
@@ -584,7 +586,7 @@ function trialView(res) {
       el('td', { className: 'num', textContent: s.ms === null ? '–' : `${s.ms} ms` }),
       el('td', {}, [s.fail ? el('div', { className: 'lt-err', textContent: failText(res.config, s.step, s.fail, s.detail) }) : null, varsLine(s.vars)]),
     ]);
-    tr.addEventListener('click', () => openSample(s, res.config));
+    tr.addEventListener('click', () => sampleModal(res.config).show(s));
     return tr;
   });
   const vars = Object.entries(res.vars || {});
@@ -637,22 +639,39 @@ const headerText = (h) =>
     .flatMap(([k, v]) => [].concat(v).map((x) => `${k}: ${x}`))
     .join('\n');
 
-/** The request, redirects, response and values taken of one kept request (JMeter: View Results Tree). */
-export function openSample(s, config) {
-  const m = openModal({ title: stepTitle(config, s.step), className: 'audit-modal lt-sample-modal' });
+/** JSON with a line for each value; anything else as it came. */
+function readable(body, headers) {
+  if (!/json/i.test(headers?.['content-type'] || '') && !/^\s*[[{]/.test(body)) return body;
+  try {
+    return JSON.stringify(JSON.parse(body), null, 2);
+  } catch {
+    return body; // not JSON after all, or cut off
+  }
+}
+
+/** A dialog for one request at a time: show(sample) fills it. */
+export function sampleModal(config) {
+  const m = openModal({ title: '', className: 'audit-modal lt-sample-modal' });
+  return { ...m, show: (s) => showSample(m, s, config) };
+}
+
+/** What came back, then what was sent, redirects and values taken (JMeter: View Results Tree). */
+function showSample(m, s, config) {
+  m.title.textContent = stepTitle(config, s.step);
   const section = (title, children) => el('section', { className: 'modal-section' }, [el('h4', { textContent: title }), ...children]);
   const pre = (text) => el('pre', { className: 'lt-pre', textContent: text });
   const head = el('p', { className: 'lt-sample-head' }, [okChip(s), ' ', [s.status ? `HTTP ${s.status}` : s.error ? failText(config, s.step, s.error) : '', s.ms === null ? '' : `${s.ms} ms`, s.bytes ? bytesText(s.bytes) : ''].filter(Boolean).join(' · ')]);
   const out = [head, el('p', { className: 'sc-note', textContent: t('ls.s.meta', { user: s.user, iteration: s.iteration, t: Number(s.t).toLocaleString(document.documentElement.lang || undefined) }) })];
-  if (s.fail) out.push(el('p', { className: 'sc-note over', textContent: failText(config, s.step, s.fail, s.detail) }));
-  out.push(section(t('ls.s.request'), [pre(`${s.method} ${s.url}`), s.request?.headers && Object.keys(s.request.headers).length ? pre(headerText(s.request.headers)) : null, s.request?.body ? pre(s.request.body) : null].filter(Boolean)));
-  if (s.hops?.length) out.push(section(t('ls.s.redirects'), [pre([...s.hops.map((h) => `${h.status}  ${h.url}`), `→ ${s.finalUrl}`].join('\n'))]));
+  if (s.fail && s.fail !== String(s.status)) out.push(el('p', { className: 'sc-note over', textContent: failText(config, s.step, s.fail, s.detail) }));
   const r = s.response;
   if (r) {
-    const body = r.binary ? el('p', { className: 'sc-note', textContent: t('ls.s.binary') }) : r.undecodable ? el('p', { className: 'sc-note', textContent: t('ls.s.undecodable') }) : r.body === null ? el('p', { className: 'sc-note', textContent: t('ls.s.notKept') }) : r.body === '' ? el('p', { className: 'sc-note', textContent: t('ls.s.noBody') }) : pre(r.body);
-    out.push(section(t('ls.s.response'), [pre(headerText(r.headers)), body, el('p', { className: 'modal-note', textContent: r.truncated ? t('ls.s.truncated') : t('ls.s.masked') })]));
+    const body = r.binary ? el('p', { className: 'sc-note', textContent: t('ls.s.binary') }) : r.undecodable ? el('p', { className: 'sc-note', textContent: t('ls.s.undecodable') }) : r.body === null ? el('p', { className: 'sc-note', textContent: t('ls.s.notKept') }) : r.body === '' ? el('p', { className: 'sc-note', textContent: t('ls.s.noBody') }) : pre(readable(r.body, r.headers));
+    out.push(section(t('ls.s.response'), [body, el('p', { className: 'modal-note', textContent: r.truncated ? t('ls.s.truncated') : t('ls.s.masked') }), el('h5', { textContent: t('ls.s.headers') }), pre(headerText(r.headers))]));
   } else if (s.error) out.push(el('p', { className: 'sc-note', textContent: t('ls.s.notSent') }));
+  if (s.hops?.length) out.push(section(t('ls.s.redirects'), [pre([...s.hops.map((h) => `${h.status}  ${h.url}`), `→ ${s.finalUrl}`].join('\n'))]));
   const vars = Object.entries(s.vars || {});
   if (vars.length) out.push(section(t('ls.s.vars'), [pre(vars.map(([k, v]) => `${varRef(k)} = ${v}`).join('\n'))]));
+  out.push(section(t('ls.s.request'), [pre(`${s.method} ${s.url}`), s.request?.headers && Object.keys(s.request.headers).length ? pre(headerText(s.request.headers)) : null, s.request?.body ? pre(s.request.body) : null].filter(Boolean)));
   m.body.replaceChildren(...out);
+  m.body.scrollTop = 0;
 }

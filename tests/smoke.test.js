@@ -634,9 +634,10 @@ test('load test (loops): a very slow page does not end the test; the recap has e
   // The first visit to a page is slow, one of them slower than what ends a test without loops.
   const first = { '/waits': 10_600, '/b': 1500 };
   const seen = new Set();
+  let hits = 0;
   const site = http.createServer((req, res) => {
     const wait = seen.has(req.url) ? 20 : (seen.add(req.url), first[req.url] || 60);
-    setTimeout(() => res.writeHead(200, { 'content-type': 'text/html' }).end('<h1>ok</h1>'), wait);
+    setTimeout(() => res.writeHead(200, { 'content-type': 'text/html' }).end(`<h1>${req.url} ${++hits}</h1>`), wait);
   });
   await new Promise((r) => site.listen(0, '127.0.0.1', r));
   const browser = await chromium.launch();
@@ -670,11 +671,142 @@ test('load test (loops): a very slow page does not end the test; the recap has e
     assert.equal((await names())[0], 'Page b', 'sorted by name');
     await table.getByRole('button', { name: 'Maximum' }).click();
     assert.deepEqual((await names()).slice(0, 2), ['Page waits', 'Page b'], 'the slowest first');
+
+    // Every request, each with its response a click away.
+    await page.getByRole('tab', { name: 'All requests' }).click();
+    const log = page.locator('.lt-log-table tbody tr');
+    await log.nth(19).waitFor();
+    assert.equal(await log.count(), 20);
+    assert.equal(await page.locator('.lt-log .sc-note').first().isVisible(), false, 'nothing is left out, so nothing to say about it');
+    await page.locator('.lt-log-bar select').selectOption('1');
+    await page.waitForFunction(() => document.querySelectorAll('.lt-log-table tbody tr').length === 5);
+    await log.nth(3).getByRole('button', { name: 'View response' }).click();
+    const dialog = page.locator('.lt-sample-modal');
+    const heard = await json(`/loadtest/${j.id}/requests?step=1`);
+    const answer = async (i) => (await json(`/loadtest/${j.id}/sample/${heard.rows[i].n}`)).response.body;
+    const shows = (i) => answer(i).then((text) => dialog.locator('.lt-pre').first().getByText(text, { exact: true }).waitFor());
+    await shows(3);
+    await dialog.getByText('4 of 5 on this page').waitFor();
+    await dialog.getByRole('button', { name: 'Next' }).click();
+    await dialog.getByText('User 1 · loop 5').waitFor();
+    await shows(4);
+    assert.equal(await dialog.getByRole('button', { name: 'Next' }).isDisabled(), true);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: 'Failed', exact: true }).click();
+    await page.getByText('No request matches this choice.').waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
     site.closeAllConnections();
     site.close();
+  }
+});
+
+test('load test: saved in a project, opened again after another test, and changed by two testers', { timeout: 90_000 }, async () => {
+  const send = (method, path, body) => fetch(`${API}/api${path}`, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  const origin = `http://127.0.0.1:${SITE_PORT}`;
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const step = (over) => ({ method: 'GET', params: [], extract: [], assert: [], ...over });
+    const first = { v: 2, kind: 'requests', users: 2, rampSec: 0, loops: 1, scenario: { steps: [step({ name: 'About', url: `${origin}/about` }), step({ name: 'Echo', method: 'POST', url: '/api/echo', headers: 'Authorization: Bearer kept-here', body: '{"q":1}' })] } };
+    await page.goto(`${API}/#/perf`);
+    await page.evaluate((f) => (localStorage.setItem('wqa:perf:tool', 'load'), localStorage.setItem('wqa:load:form', JSON.stringify(f))), first);
+    await page.reload();
+    const urls = () => page.locator('.lt-step-url').evaluateAll((all) => all.map((i) => i.value));
+    const card = page.locator('.lp-card');
+    const bar = page.locator('.lp-bar');
+    const run = async () => {
+      await page.locator('.lt-consent input').check();
+      await page.locator('.lt-start').click();
+      await page.getByRole('button', { name: 'Open in the form' }).waitFor({ timeout: 30_000 });
+    };
+
+    // A test that was run, and then a different one: the first is not lost.
+    await run();
+    await page.getByRole('button', { name: 'New load test' }).click();
+    await bar.getByText('Not saved yet').waitFor();
+    await card.getByRole('button', { name: 'New test' }).click();
+    assert.deepEqual(await urls(), ['']);
+    assert.equal(await bar.getByRole('button').count(), 0); // nothing to save
+    await page.getByRole('button', { name: 'Back to the previous form' }).click();
+    assert.deepEqual(await urls(), [`${origin}/about`, '/api/echo']);
+    await card.getByRole('button', { name: 'New test' }).click();
+    await page.locator('.lt-step-url').fill(`${origin}/other`);
+    await run();
+    await page.locator('.sc-hist-open').nth(1).click();
+    await page.locator('.rs-chips').getByText('2 users').waitFor();
+    await page.getByRole('button', { name: 'Save this test' }).click();
+    const dialog = page.locator('.confirm-modal');
+    assert.equal(await dialog.getByLabel('Name of the test').inputValue(), '2 URLs, 2 users');
+    assert.equal(await dialog.getByLabel('Project').inputValue(), '127.0.0.1');
+    await dialog.getByLabel('Project').fill('Shop');
+    await dialog.getByLabel('Name of the test').fill('Two requests');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await page.locator('.rs-hero .lp-tag').getByText('Shop / Two requests').waitFor();
+    await page.getByRole('button', { name: 'Open in the form' }).click();
+    await bar.getByText('Saved', { exact: true }).waitFor();
+    assert.equal(await bar.locator('strong').textContent(), 'Two requests');
+    assert.deepEqual(await urls(), [`${origin}/about`, '/api/echo']);
+    assert.equal(await card.locator('.lp-tile.on').getByText('Open now').count(), 1);
+
+    // The server has no secrets; this browser fills them in.
+    const [line] = (await json('/loadplans')).plans;
+    assert.deepEqual([line.project, line.name, line.requests, line.users, line.runs.length], ['Shop', 'Two requests', 2, 2, 1]);
+    const plan = await json(`/loadplans/${line.id}`);
+    assert.equal(plan.form.scenario.steps[1].headers, 'Authorization: •••');
+    assert.match(await page.evaluate(() => localStorage.getItem('wqa:load:form')), /Bearer kept-here/);
+
+    // Changed here, and by somebody else in the meantime.
+    assert.equal((await send('PUT', `/loadplans/${line.id}`, { form: { ...plan.form, users: 9 }, base: plan.rev })).rev, 2);
+    await page.locator('.lt-num').first().fill('4');
+    await bar.getByText('Changes not saved').waitFor();
+    await card.getByText('Open the saved version').waitFor();
+    await bar.getByRole('button', { name: 'Save changes' }).click();
+    await dialog.getByRole('button', { name: 'Overwrite' }).click();
+    await card.getByText('4 users').waitFor();
+    assert.deepEqual(await json(`/loadplans/${line.id}`).then((p) => [p.rev, p.form.users]), [3, 4]);
+
+    // Only the results of that project.
+    await page.locator('.lp-hist-head select').selectOption('Shop');
+    assert.equal(await page.locator('.sc-hist-open .lp-tag').count(), 1);
+
+    // Another browser is asked for the password instead of sending •••.
+    await page.evaluate(() => localStorage.removeItem('wqa:load:secrets'));
+    await card.locator('.lp-open').click();
+    await page.getByText('Request 2: type the password or token again').waitFor();
+
+    // A second test: the project of this site is picked already, and the name is free.
+    await bar.getByRole('button', { name: 'Save as another test' }).click();
+    assert.equal(await dialog.getByRole('radio', { name: 'Shop' }).isChecked(), true);
+    assert.equal(await dialog.getByLabel('Name of the test').inputValue(), 'Two requests (2)');
+    await dialog.getByRole('radio', { name: '+ New project' }).check();
+    await dialog.getByLabel('Name of the new project').fill('Office');
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await bar.getByText('Office').waitFor();
+    assert.equal(await card.locator('.lp-tile').count(), 2);
+    await card.getByRole('button', { name: 'Office' }).first().click();
+    assert.equal(await card.locator('.lp-tile').count(), 1);
+    await card.getByRole('button', { name: 'Delete this saved test' }).click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await bar.getByText('Not saved yet').waitFor();
+    await card.locator('.lp-open').click();
+    await bar.getByText('Shop').waitFor();
+
+    const same = await send('POST', '/loadplans', { project: 'shop', name: 'TWO requests', form: plan.form });
+    assert.deepEqual([same.status, same.code], [409, 'load_plan_exists']);
+    assert.equal((await send('PUT', '/loadplans/00000000-0000-4000-8000-000000000000', { name: 'x' })).status, 404);
+    await card.getByRole('button', { name: 'Delete this saved test' }).click();
+    await dialog.getByRole('button', { name: 'Delete' }).click();
+    await bar.getByText('Not saved yet').waitFor();
+    await card.getByText('Nothing saved yet.').waitFor();
+    assert.deepEqual((await json('/loadplans')).plans, []);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
   }
 });
 
@@ -755,12 +887,24 @@ test('load test (scenario): login with CSRF and cookies per user, CSV accounts, 
   assert.equal(j.config.data.rowCount, 2);
   assert.equal(j.config.data.rows, undefined, 'the rows of the CSV file are not shown back');
   assert.ok(passwords.every((pw) => !JSON.stringify(j).includes(pw)));
-  // Requests to look at: the first good one of each step.
-  assert.deepEqual(j.samples.map((s) => s.step).sort(), [0, 1, 2, 3]);
-  const sample = await json(`/loadtest/${j.id}/sample/${j.samples.find((s) => s.step === 1).n}`);
+  // Every request is listed, with its response.
+  assert.deepEqual(j.log, { lines: j.total.requests, responses: j.total.requests, few: false });
+  const list = (query) => json(`/loadtest/${j.id}/requests?${query}`);
+  const logins = await list('step=1');
+  assert.deepEqual([logins.total, logins.rows.map((x) => x.user).sort(), logins.rows.every((x) => x.ok && x.kept && x.status === 200)], [4, [1, 2, 3, 4], true]);
+  assert.equal((await list('result=fail')).total, 0);
+  const part = await list('user=2&from=1&limit=2');
+  assert.deepEqual([part.rows.length, part.rows.every((x) => x.user === 2)], [2, true]);
+  assert.equal((await list('limit=1000')).rows.length, j.total.requests);
+  const sample = await json(`/loadtest/${j.id}/sample/${logins.rows[0].n}`);
   assert.match(sample.request.body, /password=•••$/);
   assert.match(sample.response.body, /Welcome/);
-  assert.equal((await fetch(`${API}/api/loadtest/${j.id}/sample/99`)).status, 404);
+  const token = (await json(`/loadtest/${j.id}/sample/${(await list('step=0')).rows[0].n}`)).response.body;
+  assert.match(token, /name="csrf-token" content="•••"/, 'a token in a page is hidden too');
+  assert.equal((await fetch(`${API}/api/loadtest/${j.id}/sample/99999`)).status, 404);
+  const all = await (await fetch(`${API}/api/loadtest/${j.id}/requests.csv`)).text();
+  assert.equal(all.trim().split('\r\n').length, 1 + j.total.requests);
+  assert.match(all, /"Log in","POST","[^"]*\/shop\/login","200","ok"/);
   const agg = await (await fetch(`${API}/api/loadtest/${j.id}/aggregate.csv`)).text();
   assert.ok(agg.includes('"Log in",') && agg.includes('"Scenario iteration"') && agg.includes('"TOTAL"'), agg);
   saved.scenario = j.id;
@@ -1087,7 +1231,12 @@ test('saved results: no secrets on disk, all four modules open again after a res
   assert.equal(sc2.verdict.pass, true);
   assert.equal(sc2.config.data.rowCount, 2);
   assert.equal(sc2.iterations.requests, saved.scenarioIterations);
-  assert.equal((await json(`/loadtest/${saved.scenario}/sample/0`)).step, 0, 'the requests to look at are kept');
+  assert.deepEqual(sc2.log, { lines: sc2.total.requests, responses: sc2.total.requests, few: false }, 'every request is kept');
+  const [first] = (await json(`/loadtest/${saved.scenario}/requests?step=1`)).rows;
+  const login = await json(`/loadtest/${saved.scenario}/sample/${first.n}`);
+  assert.deepEqual([login.step, login.user, login.ms], [1, first.user, first.ms]);
+  assert.match(login.response.body, /Welcome/, 'with its response');
+  assert.match(login.request.body, /password=•••$/);
   assert.match(await (await fetch(`${API}/api/loadtest/${saved.scenario}/aggregate.csv`)).text(), /"Scenario iteration"/);
 
   // Before / after across the restart: the saved batch is the "before".

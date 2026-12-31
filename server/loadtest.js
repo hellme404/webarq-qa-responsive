@@ -20,15 +20,18 @@
  * time, and not while a Lighthouse measurement runs (the two would skew each other). A trial run
  * (tryLoadPlan: one user, one iteration, every request and response shown) checks a scenario first. */
 
+import fs from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { credentialsFor, sanitizeAuthList, sanitizeStorageState, normalizeUrl, CodedError } from './session.js';
 import { describeError } from './probe.js';
 import { isUnsafeLink } from './links.js';
 import { createStore, keepMs } from './store.js';
+import { createLog, decodeLines, encodeLines, findLines } from './load-log.js';
 import {
   fill,
   refsOf,
@@ -79,11 +82,13 @@ export const LOAD_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'];
 const LIST_METHODS = ['GET', 'POST'];
 const WINDOW_SEC = 5;
 const MAX_BODY = 64 * 1024;
-const CAPTURE_MAX = 2 * 1024 * 1024; // response bytes kept for extractors, assertions and samples
+export const PLAN_BODY = 500; // characters of a request body shown with a result
+const CAPTURE_MAX = 2 * 1024 * 1024; // response bytes kept for extractors, assertions and to look at
 const DECODED_MAX = 8 * 1024 * 1024;
 const REGEX_MAX = 1024 * 1024; // characters a regular expression reads
-const SAMPLE_MAX = 60; // requests kept to look at later: per step the first good one and a few failures
-const SAMPLE_FAILS = 3;
+const SAMPLE_TEXT = 100_000; // characters of a response to look at
+const SAMPLE_BODY = 10_000; // and of what was sent
+const RESPONSES = 'responses.bin'; // of every request there was room for, next to the result (load-log.js)
 const TRY_TIMEOUT_MS = 15_000;
 const TRY_TOTAL_MS = 60_000;
 const TRY_MAX = 3; // trial runs at the same time
@@ -94,6 +99,7 @@ const BLOCKED_HEADER = /^(host|content-length|connection|transfer-encoding|keep-
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
 const TEXT_TYPE = /^(text\/|application\/(json|[\w.+-]*\+json|xml|[\w.+-]*\+xml|javascript|ecmascript|x-www-form-urlencoded)|image\/svg)/i;
 const DEFAULT_APDEX = Object.freeze({ t: 500, f: 1500 }); // JMeter's defaults
+const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 const inflate = promisify(zlib.inflate);
 const inflateRaw = promisify(zlib.inflateRaw);
@@ -116,6 +122,7 @@ const store = createStore('loadtest', {
       durationSec: j.plan.durationSec,
       loops: j.plan.loops || null,
       requests: j.plan.steps.length,
+      saved: j.saved || null,
       p95: percentile(total, 0.95),
       errorRate: total.count ? total.errors / total.count : 0,
       verdict: v ? (v.pass ? 'pass' : 'fail') : null,
@@ -131,15 +138,17 @@ const store = createStore('loadtest', {
     finishedAt: j.finishedAt,
     durationMs: j.durationMs,
     plan: planView(j.plan),
+    saved: j.saved,
+    form: j.form,
     timeline: j.timeline.map((w) => ({ t: w.t, users: w.users, stats: encodeStats(w.stats) })),
     endpoints: j.endpoints.map(encodeStats),
     iterations: j.iterations ? encodeStats(j.iterations) : null,
-    samples: j.samples,
+    log: encodeLines(j.log.lines),
     gaveUp: j.gaveUp,
     loopsDone: j.loopsDone,
     timeUp: j.timeUp,
   }),
-  fromDisk: (data) => {
+  fromDisk: (data, dir) => {
     const plan = data.plan;
     // Results saved before scenarios had a list of requests instead of steps.
     const steps = plan.steps || (plan.requests || []).map((r) => ({ name: '', once: false, follow: false, extract: [], assert: [], ...r }));
@@ -149,7 +158,9 @@ const store = createStore('loadtest', {
       timeline: data.timeline.map((w) => ({ ...w, stats: decodeStats(w.stats) })),
       endpoints: data.endpoints.map(decodeStats),
       iterations: data.iterations ? decodeStats(data.iterations) : null,
-      samples: data.samples || [],
+      // Results saved before every request was listed hold a few of them, in full.
+      log: data.log ? { lines: decodeLines(data.log) } : { lines: (data.samples || []).map((s) => ({ ...s, full: s })), few: true },
+      responses: path.join(dir, RESPONSES),
       gaveUp: data.gaveUp || [],
       active: 0,
       inFlight: 0,
@@ -562,7 +573,7 @@ function planView(plan) {
       once: !!s.once,
       follow: !!s.follow,
       headers: maskHeaders(s.headers),
-      body: maskText(String(s.body || '').slice(0, 500)),
+      body: maskText(String(s.body || '').slice(0, PLAN_BODY)),
       extract: (s.extract || []).map((x) => ({ name: x.name, from: x.from, expr: x.expr, pick: x.pick, fallback: x.fallback && isSecretName(x.name) ? MASK : x.fallback })),
       assert: (s.assert || []).map((x) => ({ type: x.type, value: x.value })),
     })),
@@ -573,8 +584,9 @@ function planView(plan) {
 
 export const loadTestRunning = () => store.running().some((j) => j.status === 'running');
 
-/** Start a load test. `busy()` says whether something else that must not overlap is running. */
-export function createLoadTest(body = {}, { busy } = {}) {
+/** Start a load test. `busy()` says whether something else that must not overlap is running; `saved` is the
+ * saved test it comes from and `form` the form as it was filled in, to open it again (load-plans.js). */
+export function createLoadTest(body = {}, { busy, saved = null, form = null } = {}) {
   if (loadTestRunning()) throw httpError(409, 'load_busy', {}, 'A load test is already running. Wait for it to finish or stop it.');
   if (busy?.()) throw httpError(409, 'load_perf_running', {}, 'A Lighthouse measurement is running: the two would skew each other. Wait for it to finish.');
   const plan = planFrom(body);
@@ -587,12 +599,12 @@ export function createLoadTest(body = {}, { busy } = {}) {
     startedAt: Date.now(),
     finishedAt: null,
     plan,
+    saved, // { id, project, name }
+    form,
     timeline: [], // one entry a second: { t, users, stats }
     endpoints: plan.steps.map(() => newStats()),
     iterations: plan.mode === 'scenario' ? newStats() : null,
-    samples: [], // requests to look at (request, response, values taken)
-    sampled: plan.steps.map(() => ({ ok: false, fail: 0 })),
-    sampleSlots: 0,
+    log: createLog(plan.steps.length), // every request, to look at (load-log.js)
     dataCursor: 0,
     gaveUp: [], // numbers of the users that stopped: their steps "once" (log in) kept failing
     loopsDone: 0, // by all users together
@@ -609,6 +621,7 @@ export function createLoadTest(body = {}, { busy } = {}) {
       job.stop = { code: 'internal', params: {} };
       job.finishedAt = Date.now();
     })
+    .then(() => saveResponses(job).catch((err) => console.error(`[loadtest] responses of ${job.id}:`, err.message)))
     .then(() => store.finish(job));
   return loadSummary(job);
 }
@@ -632,11 +645,48 @@ export async function removeLoadTest(id) {
   await store.discard(id);
 }
 
-/** One request kept to look at, with its request, response and the values taken from it. */
-export function loadSample(j, n) {
-  const s = j.samples[Number(n)];
-  if (!s) throw httpError(404, 'load_sample_gone', {}, 'This request is not kept.');
-  return s;
+const hasResponse = (j) => (x, n) => !!(x.full || x.at || j.log.kept?.has(n));
+
+/** The requests of a load test, a page at a time (see findLines). */
+export const loadRequests = (j, query) => findLines(j.log.lines, query, hasResponse(j));
+
+/** One request with what was sent, the response and the values taken from it. */
+export async function loadSample(j, n) {
+  const x = j.log.lines[Number(n)];
+  if (!x || !hasResponse(j)(x, Number(n))) throw httpError(404, 'load_sample_gone', {}, 'The response of this request is not kept.');
+  if (x.full) return x.full;
+  if (j.log.kept) return sampleOf(j.plan, x, x.step, { ...j.log.kept.get(Number(n)) }, x.t);
+  const [from, length] = x.at;
+  const file = await fs.open(j.responses);
+  try {
+    const { buffer } = await file.read(Buffer.alloc(length), 0, length, from);
+    return JSON.parse((await gunzip(buffer)).toString('utf8'));
+  } finally {
+    await file.close();
+  }
+}
+
+/** The test is over: write the responses to disk, secrets masked, one after the other in one file. */
+async function saveResponses(job) {
+  const { lines, kept } = job.log;
+  if (job.removed || !kept.size) return;
+  const dir = store.dir(job.id);
+  await fs.mkdir(dir, { recursive: true });
+  const file = await fs.open(path.join(dir, RESPONSES), 'w');
+  const places = [];
+  try {
+    let from = 0;
+    for (const [n, r] of kept) {
+      if (job.removed) return;
+      const data = await gzip(JSON.stringify(await sampleOf(job.plan, lines[n], lines[n].step, { ...r }, lines[n].t)));
+      await file.write(data);
+      places.push([n, [from, data.length]]);
+      from += data.length;
+    }
+  } finally {
+    await file.close();
+  }
+  for (const [n, at] of places) lines[n].at = at;
 }
 
 /* ---------------- Run ---------------- */
@@ -870,14 +920,14 @@ async function evaluate(step, r, vu, url, ctx) {
 
 const clipMask = (s, n) => maskText(String(s ?? '').slice(0, n + 200)).slice(0, n);
 
-/** A request to look at later: what was sent, what came back, values taken; secrets masked. */
-async function sampleOf(plan, vu, k, r, t) {
+/** A request to look at: what was sent, what came back, values taken; secrets masked. `who`: the user and its loop. */
+async function sampleOf(plan, who, k, r, t) {
   const decoded = await bodyOf(r);
   const req = r.request || {};
   return {
     t: Math.round(t * 10) / 10,
-    user: vu.num,
-    iteration: vu.iteration,
+    user: who.user,
+    iteration: who.iteration,
     step: k,
     ok: !r.fail,
     fail: r.fail || null,
@@ -890,36 +940,18 @@ async function sampleOf(plan, vu, k, r, t) {
     error: r.error || null,
     ms: r.notSent ? null : Math.round(r.ms),
     bytes: r.bytes || 0,
-    request: { headers: maskHeaders(req.headers || {}), body: clipMask(req.body, 2000) },
+    request: { headers: maskHeaders(req.headers || {}), body: clipMask(req.body, SAMPLE_BODY) },
     response: r.headers
       ? {
           headers: maskResponseHeaders(r.headers),
-          body: decoded ? clipMask(decoded.text, 8000) : null,
+          body: decoded ? clipMask(decoded.text, SAMPLE_TEXT) : null,
           binary: !!decoded?.binary,
           undecodable: !!decoded?.undecodable,
-          truncated: !!r.truncated || (decoded?.text.length ?? 0) > 8000,
+          truncated: !!r.truncated || (decoded?.text.length ?? 0) > SAMPLE_TEXT,
         }
       : null,
     vars: Object.fromEntries(Object.entries(r.extracted || {}).map(([name, v]) => [name, shownValue(name, v)])),
   };
-}
-
-const lightSample = (s, n) => ({ n, t: s.t, user: s.user, iteration: s.iteration, step: s.step, ok: s.ok, fail: s.fail, status: s.status, ms: s.ms });
-
-/** Whether the body of this response may be wanted as a sample (decided when its status arrives). */
-function wantSample(job, k, status) {
-  const s = job.sampled[k];
-  return !s.ok || (status >= 400 && s.fail < SAMPLE_FAILS && job.sampleSlots < SAMPLE_MAX);
-}
-
-/** Keep the first good request of each step and its first few failures. */
-async function keepSample(job, vu, k, r, t) {
-  const s = job.sampled[k];
-  if (r.fail ? s.fail >= SAMPLE_FAILS || job.sampleSlots >= SAMPLE_MAX : s.ok) return;
-  if (r.fail) s.fail++;
-  else s.ok = true;
-  job.sampleSlots++;
-  job.samples.push(await sampleOf(job.plan, vu, k, r, t));
 }
 
 async function run(job) {
@@ -942,12 +974,12 @@ async function run(job) {
   /** One request of a user, counted; null when the end of the test cut it off (not a real answer). */
   const request = async (vu, k) => {
     job.inFlight++;
-    const r = await runStep(plan, vu, k, { agents, want: (status) => wantSample(job, k, status) });
+    const r = await runStep(plan, vu, k, { agents, want: (status) => job.log.wants(k, status) });
     job.inFlight--;
     if (stopping) return null;
     record(second, r);
     record(job.endpoints[k], r, plan.apdex, performance.now() - startedAt);
-    await keepSample(job, vu, k, r, (performance.now() - startedAt) / 1000);
+    job.log.add({ t: Math.round((performance.now() - startedAt) / 100) / 10, user: vu.num, iteration: vu.iteration, step: k, fail: r.fail || null, status: r.status ?? null, ms: r.notSent ? null : Math.round(r.ms), bytes: r.bytes || 0 }, r);
     return r;
   };
 
@@ -1067,7 +1099,7 @@ export async function tryLoadPlan(body = {}) {
         continue;
       }
       const r = await runStep(plan, vu, k, { agents, timeoutMs: TRY_TIMEOUT_MS, trial: true });
-      samples.push({ ...(await sampleOf(plan, vu, k, r, (Date.now() - started) / 1000)), n: samples.length });
+      samples.push({ ...(await sampleOf(plan, { user: vu.num, iteration: vu.iteration }, k, r, (Date.now() - started) / 1000)), n: samples.length });
       if (r.fail && plan.mode === 'scenario' && plan.onError === 'next') skip = 'failed';
     }
     return {
@@ -1125,6 +1157,7 @@ export function loadSummary(j) {
     elapsedSec: j.status === 'running' ? Math.round((Date.now() - j.startedAt) / 1000) : Math.round(secs),
     origin: j.plan.origin,
     mode: j.plan.mode,
+    saved: j.saved || null,
     config: planView(j.plan),
     active: j.active,
     loops: j.plan.loops ? { done: j.loopsDone || 0, total: j.plan.loops * j.plan.users, timeUp: !!j.timeUp } : null,
@@ -1137,7 +1170,8 @@ export function loadSummary(j) {
     // An iteration is a run of the scenario, not a request: no bytes, status codes or APDEX of its own.
     iterations: j.iterations ? { ...statsView(j.iterations, secs), apdex: null, kbps: null, sentKbps: null, codes: {}, fails: {} } : null,
     errors: errorRows(j, total),
-    samples: j.samples.map(lightSample),
+    // The requests themselves are asked for a page at a time (loadRequests).
+    log: { lines: j.log.lines.length, responses: j.log.lines.reduce((n, x, i) => n + hasResponse(j)(x, i), 0), few: !!j.log.few },
     timeline: j.timeline.map((w) => ({ t: w.t, users: w.users, requests: w.stats.count, errors: w.stats.errors, p50: percentile(w.stats, 0.5), p95: percentile(w.stats, 0.95) })),
   };
 }
@@ -1195,6 +1229,16 @@ function failText(step, key) {
     return x ? `Nothing found for \${${x.name}} (${x.from} ${x.expr})` : key;
   }
   return NETWORK_EN[key] || key;
+}
+
+/** Every request that is listed, in the order they were answered. */
+export function requestsCsv(j) {
+  const rows = [['#', 'Second', 'User', 'Loop', 'Step', 'Method', 'URL', 'Status', 'Result', 'Error', 'Time ms', 'Bytes']];
+  j.log.lines.forEach((x, n) => {
+    const step = j.plan.steps[x.step];
+    rows.push([n + 1, x.t, x.user, x.iteration, labelOf(step), step.method, step.url, x.status ?? '', x.fail ? 'failed' : 'ok', x.fail ? failText(step, x.fail) : '', x.ms ?? '', x.bytes || 0]);
+  });
+  return csvText(rows);
 }
 
 /** Errors by type and step: count, share of all errors, share of all requests. */

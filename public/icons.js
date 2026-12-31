@@ -55,6 +55,9 @@ const PATHS = {
   offline: '<path d="M3 3l18 18M8.5 15.5a5 5 0 0 1 7 0M5 12a10 10 0 0 1 4.5-2.5M19 12a10 10 0 0 0-5-2.7M12 19h.01"/>',
   // Actions and the rest
   upload: '<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M4.5 20h15"/>',
+  folder: '<path d="M3 18V6.5A1.5 1.5 0 0 1 4.5 5h4.7l2.3 2.5h8A1.5 1.5 0 0 1 21 9v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
   trash: '<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5"/>',
   next: '<path d="M9 6l6 6-6 6"/>',
   play: '<path d="M8 5l11 7-11 7z"/>',

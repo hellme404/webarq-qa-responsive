@@ -282,7 +282,8 @@ export function cookieValue(jar, name, url) {
 const SECRET_NAME = /pass(?:word|wd|phrase)?(?![a-z])|pwd|secret|token|api[-_]?key|(?<![a-z])otp(?![a-z])|(?<![a-z])pin(?![a-z])|authori[sz]ation|session|cookie|credential|private[-_]?key/i;
 const SECRET_HEADER = /authorization|cookie|token|secret|api[-_]?key|password|session|csrf|xsrf/i;
 export const isSecretName = (name) => SECRET_NAME.test(String(name ?? ''));
-const templateOnly = (v) => /^\$\{[^}]*\}$/.test(v);
+/** Nothing but ${variables}, such as ${password} or Bearer ${token}: that says where a secret comes from, not what it is. */
+export const onlyRefs = (v) => /^(?:(?:bearer|basic|token)\s+)?(?:\$\{(?:[^{}]|\{[^{}]*\})*\})+$/i.test(String(v).trim());
 const safeDecode = (s) => {
   try {
     return decodeURIComponent(s.replace(/\+/g, ' '));
@@ -291,16 +292,23 @@ const safeDecode = (s) => {
   }
 };
 
-/** Values of fields named like a password, token or session in JSON, a form body or a query string
- * → •••, unless the value is a ${variable} (a reference, not a secret). */
+const TAG_NAME = /\s(?:name|property)\s*=\s*(?:"([^"]*)"|'([^']*)')/i;
+const TAG_VALUE = /(\s(?:value|content)\s*=\s*)(?:"[^"]+"|'[^']+')/i;
+
+/** Values of fields named like a password, token or session in JSON, a form body, a query string or a
+ * page (<input>, <meta>) → •••, unless the value is a ${variable} (a reference, not a secret). */
 export function maskText(text) {
   return String(text ?? '')
-    .replace(/("((?:[^"\\]|\\.){1,80})"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*)/g, (all, pre, name, v) => (isSecretName(name) && !templateOnly(v.replace(/^"|"$/g, '')) ? `${pre}"${MASK}"` : all))
-    .replace(/(^|[?&;\s])([\w.%[\]-]{1,80})=([^&;\s"<>]*)/g, (all, pre, name, v) => (v && isSecretName(safeDecode(name)) && !templateOnly(safeDecode(v)) ? `${pre}${name}=${MASK}` : all));
+    .replace(/<(?:input|meta)\s[^<>]{1,2000}>/gi, (tag) => {
+      const name = TAG_NAME.exec(tag);
+      return name && isSecretName(name[1] ?? name[2]) ? tag.replace(TAG_VALUE, `$1"${MASK}"`) : tag;
+    })
+    .replace(/("((?:[^"\\]|\\.){1,80})"\s*:\s*)("(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*)/g, (all, pre, name, v) => (isSecretName(name) && !onlyRefs(v.replace(/^"|"$/g, '')) ? `${pre}"${MASK}"` : all))
+    .replace(/(^|[?&;\s])([\w.%[\]-]{1,80})=([^&;\s"<>]*)/g, (all, pre, name, v) => (v && isSecretName(safeDecode(name)) && !onlyRefs(safeDecode(v)) ? `${pre}${name}=${MASK}` : all));
 }
 
 /** Request headers with the values of secret ones (Authorization, Cookie, tokens, keys) as •••. */
-export const maskHeaders = (h = {}) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, SECRET_HEADER.test(k) && !templateOnly(String(v)) ? MASK : v]));
+export const maskHeaders = (h = {}) => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, SECRET_HEADER.test(k) && !onlyRefs(String(v)) ? MASK : v]));
 
 /** Response headers to show: Set-Cookie keeps the cookie's name and attributes, not its value. */
 export function maskResponseHeaders(h = {}) {
